@@ -3,6 +3,7 @@ import { http } from "msw";
 import { expect, test, vi } from "vitest";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
+import type { BoardChange } from "shared/domain/encounters/dnd5e/combat/changesNow.js";
 import { counterKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
@@ -767,4 +768,46 @@ test("Evasion of a character comes from the sheet", async () => {
   await choose(user, form, "Goblin", pc.name);
   expect(await within(form.getByRole("group", { name: pc.name })).findByText("Evasion · no damage on a success, half on a failure")).toBeVisible();
   expect(form.getAllByText(/^Evasion/)).toHaveLength(1);
+});
+
+/** The sheet while the board changes attacks. */
+const changed = (...changes: BoardChange[]): PcSheet => {
+  const { context } = sheet;
+  if (context.authority.kind !== "live") throw new Error("not live");
+  return reprojectSheet(sheet, { context: { ...context, authority: { ...context.authority, combat: { ...context.authority.combat, changes } } } });
+};
+const hex: BoardChange = { source: "Hex", id: "effect:hex", rows: [{ kind: "add", to: "damage", amount: { count: 1, sides: 6 }, type: "necrotic", of: "caster" }], on: { id: ORC, name: "Orc" } };
+
+test("an extra against one creature stands ready on that one alone, doubles on a critical hit and can stay empty", async () => {
+  table.sheet = changed(hex);
+  const { user } = open("phone");
+  const form = await useSpell(user, "Scorching Ray");
+  await choose(user, form, "Goblin", "Orc");
+  await user.click(form.getByRole("button", { name: "One fewer on Goblin" }));
+  await user.click(mark(form, "Goblin", "Hit"));
+  await user.click(mark(form, "Orc", "Crit"));
+  expect(form.queryByRole("textbox", { name: /Hex.*Goblin/ })).toBeNull();
+  const field = form.getByRole("textbox", { name: /Hex.*Orc/ });
+  expect(form.getByText("2d6", { exact: true })).toBeVisible();
+  await type(user, form.getByRole("textbox", { name: "Fire damage for Goblin" }), "7");
+  await type(user, form.getByRole("textbox", { name: "Fire damage for Orc" }), "15");
+  await type(user, field, "8");
+  await user.click(form.getByRole("button", { name: /^(Apply|Send to GM)$/ }));
+  await waitFor(() => expect(table.commands.length + requests().length).toBe(1));
+  const intent = table.commands[0]?.kind === "send" ? table.commands[0].intent : used()[0].intent;
+  expect(intent.rows[0]).not.toHaveProperty("extra");
+  expect(intent.rows.at(-1)).toMatchObject({ target: copy(ORC), outcome: "critical", extra: [{ amount: 8, damageType: "necrotic" }] });
+});
+
+test("a line that only the table can judge counts once it is ticked, and dice on the attack stand beside its number", async () => {
+  table.sheet = changed({ source: "Bless", id: "effect:bless", rows: [{ kind: "add", to: "attack", amount: { count: 1, sides: 4 } }] },
+    { source: "Brand", id: "effect:brand", rows: [{ kind: "add", to: "damage", amount: { count: 2, sides: 6 }, type: "fire", when: "while ablaze" }] });
+  const { user } = open("phone");
+  const form = await useSpell(user, "Chaos");
+  await choose(user, form, "Orc");
+  expect(form.getByText(/1d4/)).toBeVisible();
+  await user.click(mark(form, "Orc", "Hit"));
+  expect(form.queryByRole("textbox", { name: /Brand/ })).toBeNull();
+  await user.click(form.getByRole("checkbox", { name: /Brand/ }));
+  expect(form.getByRole("textbox", { name: /Brand.*Orc/ })).toBeVisible();
 });

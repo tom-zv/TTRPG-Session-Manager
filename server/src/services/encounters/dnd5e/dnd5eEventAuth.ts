@@ -20,6 +20,8 @@ export type DnD5eAuthContext = {
   isGm: boolean;
   /** Evaluated from the locked active slot and profiles for a standalone advance. */
   mayEndTurn?: boolean;
+  /** The server wrote this effect for the player's cast, so what it gives is not the player's wording. */
+  serverEffect?: boolean;
   /** Includes dependencies removed by the resolved change, not just explicit targets. */
   effect?: ApplicationReplay;
   /** Whether the user controls this entity instance. Always true for a GM. */
@@ -192,7 +194,7 @@ export function mayChangeEffects(context: DnD5eAuthContext, change: ApplicationR
 
 const DND5E_EVENT_AUTH_RULES = {
   effect: (context, event) => !!context.effect && (context.isGm ||
-    (event.values.type === "followed" ? settlesFollowUp(context, event.values) : !namesGmRules(event) && namesVisibleCaster(context, event) && mayChangeEffects(context, context.effect))),
+    (event.values.type === "followed" ? settlesFollowUp(context, event.values) : (context.serverEffect || !namesGmRules(event)) && namesVisibleCaster(context, event) && mayChangeEffects(context, context.effect))),
   effectChange: () => false,
   roster: gmOnly,
   rosterChange: () => false,

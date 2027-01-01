@@ -1,7 +1,7 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { UseResult, UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { ac, allBut, change, defend, impose, manual, minutes, next, remind, repeat } from "../effectRules.js";
+import { ac, allBut, change, defend, enchanted, impose, manual, minutes, next, remind, repeat } from "../effectRules.js";
 import { one, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
@@ -208,7 +208,7 @@ export const monk: ClassUses = {
   // As many ki as the bonus.
   "subclassFeature:sharpen the blade|monk|phb|kensei|xge|11|xge": [1, 2, 3].map((bonus): FeatureUse => ({
     key: `sharpen-${bonus}`, name: `Sharpen the Blade +${bonus}`, timing: "bonus action", ...ki(bonus), note: "Not for a magic weapon that already has a bonus.",
-    steps: [onSelf], effect: { duration: minutes(1), ...remind(`Attack and damage rolls with the touched Kensei weapon: +${bonus}. Using this again ends it.`) } })),
+    steps: [onSelf], effect: { duration: minutes(1), ...change(...enchanted(bonus)), ...remind("Using this again ends it.") } })),
 
   "subclassFeature:searing sunburst|monk|phb|sun soul|xge|11|xge": [{ key: "sunburst", name: "Searing Sunburst", timing: "action",
     note: "Within 20 feet of a point up to 150 feet away. Up to 3 ki, marked on the sheet, add 2d6 each. No save is needed behind opaque total cover.",

@@ -825,7 +825,7 @@ describe("Choosing what Actions and Limited uses show", () => {
       expect(row).toHaveTextContent("Rune Blade · +2d6 fire · while it is ablaze");
       await user.click(within(row).getByRole("button", { name: /^To hit/ }));
       const card = await screen.findByRole("dialog", { name: "Rune Blade, to hit" });
-      expect(within(card).getByRole("list", { name: "Counts" })).toHaveTextContent(`The attack itself+${Number(sheet.calculated.attacks[0].rollValue) - 1}Rune Blade+1`);
+      expect(within(card).getByRole("list", { name: "Counts" })).toHaveTextContent("The attack itself−1Rune Blade+1");
     });
 
     test("the player's own bonus is stored alone and counts on top", async () => {

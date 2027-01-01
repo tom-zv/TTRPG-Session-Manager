@@ -1,4 +1,4 @@
-import { defend, manual, minutes, remind } from "../effectRules.js";
+import { change, defend, extra, manual, minutes, remind } from "../effectRules.js";
 import { DAMAGE_TYPE_NAMES } from "shared/domain/dnd5e/statChange.js";
 import { always, creatures, damage, dice, effect, halved, heal, on, only, save, tempHp, affected } from "../spellRule.js";
 import { asSpell, bonusAction, day, drunk, hour, lasts, part, plus, target, use, usesOne, type ItemUses } from "./shared.js";
@@ -38,7 +38,7 @@ export const potions: ItemUses = {
     ...remind("Senses thinking creatures within 30 feet or reads one's thoughts, by a Magic action. Probing deeper forces a DC 13 Wisdom save.") })) })],
   "named:potion of poison|xdmg": [use("Drink", { ...bonusAction, ...usesOne, dc: 13,
     steps: [save(target, "con", damage("always", dice(4, 6), "poison"), effect("landed"))], effect: { duration: hour, conditions: [{ name: "poisoned" }] } })],
-  "named:potion of pugilism|xdmg": [use("Drink", drunk(lasts(minutes(10), "Unarmed Strikes deal an extra 1d6 Force damage on a hit.")))],
+  "named:potion of pugilism|xdmg": [use("Drink", drunk({ duration: minutes(10), ...change(extra("1d6", "force", { with: ["unarmed"] })) }))],
   "named:potion of speed|xdmg": [use("Drink", drunk(asSpell("Haste", {
     ...remind("Speed doubled, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. No lethargy when it ends.") })))],
   "named:potion of vitality|xdmg": [use("Drink", { ...drunk(lasts(day, "Hit Point Dice spent restore their highest number."), { on: "always", kind: "end", conditions: ["poisoned"] }), note: "Removes every Exhaustion level too." })],

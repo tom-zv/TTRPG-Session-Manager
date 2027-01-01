@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { ac, allBut, change, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
+import { ac, allBut, change, defend, extra, growing, HANDS, impose, manual, MELEE, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -141,9 +141,9 @@ export const fighter: ClassUses = {
 
   "subclassFeature:giant's might|fighter|phb|rune knight|tce|3|tce": [{
     key: "giants-might", name: "Giant's Might", timing: "bonus action", cost: { pool: "giant-s-might", amount: 1 }, steps: [gives(self, effect)],
-    effect: { duration: minutes(1), reminders: [
+    effect: { duration: minutes(1), ...change(extra(growing("classLevel", [3, "1d6"], [10, "1d8"], [18, "1d10"]), undefined, { with: HANDS, when: "once on each of your turns" })), reminders: [
       { context: "active", text: "Large if there is room. From Fighter level 18 it can be Huge, with 5 feet more reach." },
-      { context: "active", text: "Advantage on Strength checks and saves. Once on each of your turns a hit with a weapon or Unarmed Strike deals 1d6 more, at Fighter level 10 1d8 and at 18 1d10." }] },
+      { context: "active", text: "Advantage on Strength checks and saves." }] },
   }],
   "optionalFeature:fire rune|tce": [rune("fire-rune", "Fire Rune", { note: "On a hit with a weapon.",
     effect: { duration: minutes(1), ...impose("restrained"), ...repeat("str"), ...remind("2d6 Fire damage at the start of its turn.", "start") } }, [
@@ -175,9 +175,9 @@ export const fighter: ClassUses = {
   "optionalFeature:rally|xphb": [maneuver("rally", "Rally", [gives(one, { kind: "tempHp", amount: { ...printed, ...HALF_LEVEL } })], { timing: "bonus action", note: "An ally within 30 feet who sees or hears you." })],
   "optionalFeature:rally|phb": [maneuver("rally", "Rally", [gives(one, { kind: "tempHp", amount: printed })], { timing: "bonus action", note: "A friendly creature that sees or hears you." })],
   "optionalFeature:battle shout|wow": [maneuver("battle-shout", "Battle Shout", [gives(some, effect)], { timing: "bonus action", note: "Allies within 30 feet who hear you.",
-    effect: { duration: YOUR_TURN, ...remind("Its next melee hit deals one Superiority Die more. End this once it is rolled.") } })],
+    effect: { duration: YOUR_TURN, ...change(extra(growing("classLevel", [3, "1d8"], [10, "1d10"], [18, "1d12"]), undefined, { with: MELEE, when: "on the next melee hit" })), ...remind("End this once the die is rolled.") } })],
   "optionalFeature:demoralizing shout|wow": [maneuver("demoralizing-shout", "Demoralizing Shout", [gives(some, effect)], { timing: "bonus action", note: "Enemies within 30 feet who hear you.",
-    effect: { duration: YOUR_NEXT, ...remind("Its next melee hit on anybody but the one who shouted deals one Superiority Die less. End this once it is rolled.") } })],
+    effect: { duration: YOUR_NEXT, ...change(extra(growing("classLevel", [3, "-1d8"], [10, "-1d10"], [18, "-1d12"]), undefined, { with: MELEE, when: "on the next melee hit on anybody but the one who shouted" })), ...remind("End this once the die is rolled.") } })],
   "optionalFeature:mortal strike|wow": [maneuver("mortal-strike", "Mortal Strike", [gives(one, effect)], { note: HIT, effect: { duration: YOUR_NEXT, ...remind("Regains no Hit Points.") } })],
   "optionalFeature:heroic leap|wow": [maneuver("heroic-leap", "Heroic Leap", [saves("str", some, { kind: "damage", damageTypes: ["bludgeoning"], amount: printed, half: true })],
     { timing: "bonus action", note: "Jump as many feet as your Strength score. Everybody within 5 feet of where you land." })],

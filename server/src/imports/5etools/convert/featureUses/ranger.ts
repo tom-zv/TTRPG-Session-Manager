@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules } from "shared/domain/dnd5e/useRules.js";
-import { ac, allBut, change, defend, impose, manual, minutes, next, remind, repeat, whileConcentrating } from "../effectRules.js";
+import { ac, allBut, change, defend, extra, impose, manual, minutes, next, remind, repeat, WEAPON, whileConcentrating } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -62,7 +62,7 @@ export const ranger: ClassUses = {
   "classFeature:favored foe|ranger|phb|1|tce": [{
     key: "favored-foe", name: "Favored Foe", cost: { pool: "favored-foe", amount: 1 }, concentration: true, note: "When your attack hits it.",
     steps: [gives(one, effect)],
-    effect: { duration: minutes(1), shows: "printed", ...remind("The Ranger's first hit on it on each of their turns deals this much more.") },
+    effect: { duration: minutes(1), shows: "printed", ...change(extra({ printed: true }, undefined, { of: "caster", when: "on the first hit on each of your turns" })) },
   }],
 
   // Beast Master
@@ -125,7 +125,7 @@ export const ranger: ClassUses = {
   "subclassFeature:slayer's prey|ranger|phb|monster slayer|xge|3|xge": [{
     key: "slayers-prey", name: "Slayer's Prey", timing: "bonus action", note: "A creature you see within 60 feet. End the one on an earlier target.",
     steps: [gives(one, effect)],
-    effect: { duration: manual, ...remind("The Ranger's first weapon hit on it each turn deals 1d6 more. Until the Ranger's next rest.") },
+    effect: { duration: manual, ...change(extra("1d6", undefined, { of: "caster", with: WEAPON, when: "on the first hit each turn" })), ...remind("Until the Ranger's next rest.") },
   }],
   "subclassFeature:magic-user's nemesis|ranger|phb|monster slayer|xge|11|xge": [{
     key: "nemesis", name: "Magic-User's Nemesis", timing: "reaction", cost: { pool: "magic-user-s-nemesis", amount: 1 },

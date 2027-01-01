@@ -1,5 +1,5 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import { defend, impose, manual, minutes, next, remind, WEAPON_DAMAGE } from "../effectRules.js";
+import { ANY_DAMAGE, change, defend, extra, impose, manual, minutes, next, remind, WEAPON_DAMAGE } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { bond, HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -134,7 +134,7 @@ export const warlock: ClassUses = {
     key: "curse", name: "Hexblade's Curse", timing: "bonus action", cost: { pool: "hexblade-s-curse", amount: 1 }, note: "A creature you see within 30 feet. When it dies, regain Hit Points from the effect.",
     steps: [gives(one, effect), { when: ["trigger"], ...gives(self, { kind: "heal", amount: { plus: [{ of: "classLevel" }, { of: "cha" }], atLeast: 1 } }) }],
     effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated", "sourceDead"],
-      ...remind("The Warlock adds its Proficiency Bonus to damage against it, and crits on 19 or 20.") },
+      ...change(extra({ of: "proficiency" }, undefined, { of: "caster", with: ANY_DAMAGE })), ...remind("The Warlock's attacks against it crit on 19 or 20.") },
   }],
 
   "subclassFeature:tentacle of the deeps|warlock|phb|fathomless|tce|1|tce": [{

@@ -76,7 +76,10 @@ describe.skipIf(!existsSync(pinnedData))("moving Hunter's Mark to a new quarry",
     expect((await t.stored()).entityStates[0].isConcentrating).toBe(true);
     expect((await t.effects())!.pending).toEqual([check]);
     expect(await t.drops()).toEqual([]);
-    expect({ ...await app.read(), context: null }).toEqual({ ...sheet, context: null });
+    // Nothing is paid. The mark's die on the sheet is for the new quarry.
+    const hits = sheet.calculated.hits?.map(row => row.on ? { ...row, on: { id: t.ogre, name: "Ogre" } } : row);
+    expect(hits).toContainEqual(expect.objectContaining({ on: { id: t.ogre, name: "Ogre" } }));
+    expect({ ...await app.read(), context: null }).toEqual({ ...sheet, context: null, calculated: { ...sheet.calculated, hits } });
     // The same request again, and another one on the new board.
     await t.stays("Review the current board", undefined, {}, version);
     await t.stays(NOTHING, t.goblin);

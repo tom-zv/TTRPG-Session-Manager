@@ -1,5 +1,5 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import { ac, change, grappleEndings, impose, manual, minutes, next, remind } from "../effectRules.js";
+import { ac, ANY_DAMAGE, change, extra, grappleEndings, impose, manual, minutes, next, remind } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -14,7 +14,7 @@ const onHit = (key: string, name: string, note: string, text: string, limit?: "t
 const revelation = (key: string, name: string, type: string, text: string): FeatureUse => ({
   key, name: `Celestial Revelation: ${name}`, timing: "bonus action", cost: { pool: "celestial-revelation", amount: 1 }, note: "From character level 3.",
   steps: [gives(self, effect)],
-  effect: { duration: minutes(1), ...remind(`${text}Once on each own turn, one target it damages takes ${type} damage equal to the Proficiency Bonus as well. Ends when dismissed.`) },
+  effect: { duration: minutes(1), ...change(extra({ of: "proficiency" }, type.toLowerCase(), { with: ANY_DAMAGE, when: "once on each of your turns" })), ...remind(`${text}Ends when dismissed.`) },
 });
 const shroud = revelation("shroud", "Necrotic Shroud", "Necrotic", "");
 const radiance = revelation("radiance", "Inner Radiance", "Radiant", "Bright Light for 10 feet. ");

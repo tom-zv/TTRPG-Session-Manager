@@ -1,6 +1,6 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseAbility, UseResult } from "shared/domain/dnd5e/useRules.js";
-import { ac, change, impose, minutes, next, remind, repeat } from "../effectRules.js";
+import { ac, change, impose, minutes, next, remind, repeat, toHit } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -113,7 +113,7 @@ export const rogue: ClassUses = {
   ],
   "subclassFeature:dashing strikes|rogue|xphb|swashbuckler|wow|13|wow": [
     { key: "invigorate", name: "Cunning Strike: Invigorate", limit: "turn", note: "2d6 less Sneak Attack damage. Somebody you see within 30 feet.",
-      steps: [gives(one, effect)], effect: { duration: next("target", "end"), ...remind("Can add 1d6 to every attack roll and save.") } },
+      steps: [gives(one, effect)], effect: { duration: next("target", "end"), ...change(toHit("1d6")), ...remind("Can add 1d6 to every save.") } },
     { key: "parry", name: "Cunning Strike: Parrying Stance", limit: "turn", note: "2d6 less Sneak Attack damage. Roll 1d6 for the Armor Class.",
       steps: [gives(self, effect)], effect: { duration: next("source", "start"), ...change(ac({ ask: "the d6" })) } },
   ],

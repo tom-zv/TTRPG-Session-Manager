@@ -231,7 +231,7 @@ describe('item effects', () => {
       { kind: 'spell', name: 'Light', cost: { kind: 'perRest', uses: 1, rest: 'dawn' } },
       { kind: 'spell', name: 'Skull Call', level: 6, saveDc: 17, attackBonus: 9, cost: { kind: 'atWill' } },
     ];
-    const result = withEffects([{ ...effects[0], extra: 1 }, ...effects.slice(1, 5), { ...effects[5], value: ' FIRE ' }, ...effects.slice(6)]);
+    const result = withEffects([{ ...effects[0], extra: 1 }, ...effects.slice(1, 6), { ...effects[6], value: ' FIRE ' }, ...effects.slice(7)]);
     expect(result.ok && result.value.details.effects).toEqual(effects);
     expect(withEffects([])).toMatchObject({ ok: true, value: { details: { effects: [] } } });
   });

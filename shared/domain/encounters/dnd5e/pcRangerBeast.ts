@@ -207,7 +207,7 @@ export function primalBeastCasting(sheet: PcSheet, { classId }: PrimalBeastGrant
   return {
     wis, proficiency,
     attack: pcSpellAttack(proficiency + wis, { override: own?.attackOverride, ability: "wis" },
-      [...pcItemHits(itemModifiers, sheet.inventory.items, caster), ...pcFeatureHits(pcGrantedEffects(sheet.build))],
+      [...pcItemHits(itemModifiers, sheet.inventory.items, caster), ...pcFeatureHits(pcGrantedEffects(sheet.build), sheet.build, sheet.calculated)],
       { abilities: Object.fromEntries(ABILITY_KEYS.map(key => [key, abilities[key].modifier])) as Record<PcAbility, number>, proficiency })!.total,
     dc: own?.dcOverride ?? 8 + proficiency + wis + pcSpellItemDc(itemModifiers, caster),
   };

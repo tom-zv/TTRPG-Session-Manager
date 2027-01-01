@@ -1,6 +1,6 @@
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave } from "shared/DTO/effects/types.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, type ArmorAdd, type DefenseChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
+import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, type ArmorAdd, type AttackKind, type DefenseChange, type GrowingAmount, type HitAmount, type HitChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
 
 export function minutes(count: number): EffectDuration {
   return { kind: "minutes", count, anchor: "source", boundary: "start" };
@@ -23,6 +23,33 @@ export const WEAPON_DAMAGE = ["bludgeoning", "piercing", "slashing"];
 /** What the effect changes in numbers. Without anything, for a part that lies on somebody else. */
 export const change = (...changes: StatChange[]): Pick<EffectRules, "changes"> => ({ changes });
 export const ac = (amount: ArmorAdd["amount"], more: Pick<ArmorAdd, "when" | "group" | "needs"> = {}): ArmorAdd => ({ kind: "add", to: "ac", amount, ...more });
+
+type HitLimit = NonNullable<HitChange["only"]>;
+type HitMore = { with?: readonly NonNullable<HitLimit["with"]>[number][]; abilities?: HitLimit["abilities"] } & Pick<HitChange, "when" | "of">;
+export const WEAPON = ["meleeWeapon", "rangedWeapon"] as const satisfies AttackKind[];
+export const HANDS = [...WEAPON, "unarmed"] as const;
+export const MELEE = ["meleeWeapon", "unarmed", "meleeSpell"] as const satisfies AttackKind[];
+/** Every attack, and spells that ask for no attack roll too. */
+export const ANY_DAMAGE = [...HANDS, "spell"] as const;
+
+/** "1d6", "-1d4" or a number. */
+const amountOf = (amount: string | number | HitAmount): HitAmount => {
+  if (typeof amount !== "string") return amount;
+  const [count, sides] = amount.split("d").map(Number);
+  return { count, sides };
+};
+const changed = (to: HitChange["to"], amount: string | number | HitAmount, type: string | readonly string[] | undefined, { with: kinds, abilities, ...more }: HitMore = {}): HitChange => ({
+  kind: "add", to, amount: amountOf(amount), ...(typeof type === "string" ? { type } : type && { types: [...type] }),
+  ...((kinds || abilities) && { only: { ...(kinds && { with: [...kinds] }), ...(abilities && { abilities }) } }), ...more,
+});
+/** What the effect adds to attack rolls. */
+export const toHit = (amount: string | number | HitAmount, more?: HitMore) => changed("attack", amount, undefined, more);
+/** What it adds to damage rolls. Several types: one of them. None: more of what the attack deals. */
+export const extra = (amount: string | number | HitAmount, type?: string | readonly string[], more?: HitMore) => changed("damage", amount, type, more);
+/** The same number on both, for one weapon. */
+export const enchanted = (amount: number | HitAmount) => [toHit(amount, { with: ["this"] }), extra(amount, undefined, { with: ["this"] })];
+export const growing = (by: GrowingAmount["by"], ...steps: [from: number, amount: string | number][]): GrowingAmount =>
+  ({ by, steps: steps.map(([from, amount]) => [from, amountOf(amount) as GrowingAmount["steps"][number][1]]) });
 
 /** What the effect defends against, and what it changes beside that. */
 export function defend(rows: Partial<Record<DefenseChange["mode"], readonly string[]>> = {}, ...more: StatChange[]): Pick<EffectRules, "changes"> {

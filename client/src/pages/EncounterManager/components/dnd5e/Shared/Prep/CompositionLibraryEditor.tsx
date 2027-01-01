@@ -3,7 +3,7 @@ import { useUnsavedDraft } from "./useUnsavedDraft.js";
 import type { CompositionDefinition, CompositionMember, EncounterComposition, StartingEffect } from "shared/DTO/encounterLibrary.js";
 import { effectKey, type EffectOffer } from "shared/DTO/effects/library.js";
 import type { EffectOverrides, EffectRules } from "shared/DTO/effects/types.js";
-import { offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
+import { asksForSlot, offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
 import { leaveOut, omissionsOf } from "shared/domain/encounters/dnd5e/combat/composition.js";
 import { Button } from "src/components/Button/Button.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
@@ -178,7 +178,7 @@ function Policy({ label, value, change, rollable }: {
 
 /** The stored slot, unless the spell as it is now has no use for it. */
 const slotOf = (offer: EffectOffer, castLevel?: number) =>
-  castLevel !== undefined && offer.kind === "spell" && offer.bySlot?.length && castLevel >= offer.level ? castLevel : undefined;
+  castLevel !== undefined && asksForSlot(offer) && castLevel >= offer.level ? castLevel : undefined;
 const refOf = ({ kind, id, revision }: EffectOffer) => ({ kind, id, revision });
 
 /** Why the effect picker offers nothing but Manual. */

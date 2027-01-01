@@ -1,6 +1,9 @@
 import { MAX_WHOLE } from "../../../shapeChecks.js";
+import { settledHit } from "../../../dnd5e/hitNumbers.js";
 import { settledAmount } from "../../../dnd5e/reasons.js";
-import { isArmorChange, STAT_CHANGE_LIMITS, type StatChange } from "../../../dnd5e/statChange.js";
+import { printedAmount } from "../pcFeatureValues.js";
+import { withAmounts } from "../../../dnd5e/settledEffect.js";
+import { isArmorChange, isHitChange, type StatChange } from "../../../dnd5e/statChange.js";
 import type { AddedNumber, Amount, Growing, LastingEffect, UseRules, UseStep } from "../../../dnd5e/useRules.js";
 
 /** What the numbers of a cast grow with. */
@@ -49,18 +52,11 @@ export function plainAmount({ printed, plus, atLeast, ...own }: Amount, { dice: 
 /** The words of a number that somebody types for this use: "the Superiority Die". */
 const askedBy = (row: StatChange) => "amount" in row && typeof row.amount === "object" && "ask" in row.amount ? row.amount.ask : undefined;
 
-/** Every number that an effect changes something by, as `settle` has it. What comes to nothing is left out. */
-function withAmounts(effect: LastingEffect, settle: (row: StatChange) => number | undefined): LastingEffect {
-  const settled = <T extends Pick<LastingEffect, "changes">>(rules: T): T => !rules.changes ? rules : { ...rules, changes: rules.changes.flatMap(row => {
-    const amount = settle(row);
-    return amount === undefined ? [row] : amount === 0 ? [] : [{ ...row, amount: Math.max(-STAT_CHANGE_LIMITS.amount, Math.min(STAT_CHANGE_LIMITS.amount, amount)) } as StatChange];
-  }) };
-  return { ...settled(effect), ...(effect.variants && { variants: effect.variants.map(variant => ({ ...variant, rules: settled(variant.rules) })) }) };
-}
-
 /** With the numbers of its holder filled in, so that it stays as it was made. What nobody knows is still asked for. */
-export const heldEffect = (effect: LastingEffect, number: HolderNumbers["number"]): LastingEffect =>
-  withAmounts(effect, row => isArmorChange(row) && row.kind === "add" && typeof row.amount === "object" ? settledAmount(row.amount, number) : undefined);
+export const heldEffect = (effect: LastingEffect, { dice: card, number }: HolderNumbers): LastingEffect => withAmounts(effect, row => {
+  if (isArmorChange(row)) return row.kind === "add" && typeof row.amount === "object" ? settledAmount(row.amount, number) : undefined;
+  return isHitChange(row) ? settledHit(row.amount, number, { classLevel: number("classLevel"), printed: printedAmount({ dice: card }) }) : undefined;
+});
 
 /** With what was typed for it. Left empty it stays a line for the table to judge. */
 export const answeredEffect = (effect: LastingEffect, typed: Readonly<Record<string, number>>): LastingEffect =>

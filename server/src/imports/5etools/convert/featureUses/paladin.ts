@@ -1,7 +1,7 @@
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { Amount, UseAbility, UseResult, UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { allBut, defend, grappleEndings, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
+import { allBut, change, defend, grappleEndings, impose, manual, minutes, next, remind, repeat, toHit, WEAPON_DAMAGE } from "../effectRules.js";
 import { channel, HALF_LEVEL, one, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
@@ -54,6 +54,9 @@ const turn = (key: string, name: string, creatureTypes: string[], note: string, 
 });
 const TURNED = "Flees and stays more than 30 feet away. No reactions. Its action is Dash, breaking free, or Dodge where it cannot flee.";
 
+/** What the sacred weapon adds to its attack rolls. */
+const sacred = toHit({ of: "cha", atLeast: 1 }, { with: ["this"] });
+
 const afterSmite = "After Divine Smite.";
 const athlete = (count: number, extra = ""): FeatureUse => ({ key: "athlete", name: "Peerless Athlete", ...swiftly, steps: [onSelf],
   effect: { duration: minutes(count), ...remind(`Advantage on Athletics and Acrobatics checks. Long and High Jumps go 10 feet farther, which costs movement.${extra}`) } });
@@ -78,9 +81,9 @@ export const paladin: ClassUses = {
     note: "Only one effect, and only a spell, on yourself or on somebody willing.", steps: [always(one, { on: "always", kind: "end" })] }],
 
   "subclassFeature:sacred weapon|paladin|xphb|devotion|xphb|3|xphb": [{ key: "weapon", name: "Sacred Weapon", cost, note: "As you take the Attack action, on a Melee weapon you hold.", steps: [onSelf],
-    effect: { duration: minutes(10), ...remind("Attack rolls with the weapon add your Charisma modifier, at least 1. Its hits can deal Radiant damage. Bright Light for 20 feet and Dim Light for 20 more. Ends on another use or when you no longer carry it.") } }],
+    effect: { duration: minutes(10), ...change(sacred), ...remind("Its hits can deal Radiant damage. Bright Light for 20 feet and Dim Light for 20 more. Ends on another use or when you no longer carry it.") } }],
   "subclassFeature:sacred weapon|paladin|phb|devotion|phb|3|phb": [{ key: "weapon", name: "Sacred Weapon", ...channel, note: "On a weapon you hold.", steps: [onSelf],
-    effect: { duration: minutes(1), ...remind("Attack rolls with the weapon add your Charisma modifier, at least 1. It is magical. Bright light for 20 feet and dim light for 20 more. Ends when you no longer hold or carry it, or fall unconscious.") } }],
+    effect: { duration: minutes(1), ...change(sacred), ...remind("The weapon is magical. Bright light for 20 feet and dim light for 20 more. Ends when you no longer hold or carry it, or fall unconscious.") } }],
   "subclassFeature:turn the unholy|paladin|phb|devotion|phb|3|phb": [turn("turn-unholy", "Turn the Unholy", ["fiend", "undead"], "Every fiend and undead within 30 feet that sees or hears you.", TURNED)],
   "subclassFeature:smite of protection|paladin|xphb|devotion|xphb|15|xphb": [{ key: "shelter", name: "Smite of Protection", note: afterSmite, steps: [onSelf],
     effect: { duration: next("source", "start"), ...remind("You and your allies have Half Cover in your Aura of Protection.") } }],

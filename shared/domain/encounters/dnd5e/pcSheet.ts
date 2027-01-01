@@ -467,7 +467,7 @@ export function calculatePcSheet(
     dedicated: extraMonkWeapons(build, items, pcDedicatedRow(build, items, effects.weaponRules ?? new Set())?.rowId),
   }) : [];
   const hitContext: PcHitContext = { abilities: modifiers, proficiency };
-  const featureHits = [...pcFeatureHits(effects), ...boardHits(board?.changes ?? [])];
+  const featureHits = [...pcFeatureHits(effects, build, { abilities, proficiency, level, itemModifiers }), ...boardHits(board?.changes ?? [])];
   const hits: PcSharedHits = {
     items: pcItemHits(itemModifiers, wornRows),
     others: [...pcStyleHits(effects.weaponRules), ...pcBuiltInHits(effects.unarmedRules), ...monkGearHits(build, items), ...featureHits],

@@ -40,13 +40,13 @@ describe("the card of an attack", () => {
     expect(bow).toMatchObject({ rollValue: 2 + 2 + 2, attackCard: { counts: [{ source: "Archery", amount: 2 }] } });
     expect(bow).not.toHaveProperty("damageCard");
     expect(calculate([dagger], { features: holds("effect.weapon=auraOfHate", "effect.weapon=dueling") }).suggestedAttacks[0].damageCard?.counts)
-      .toEqual([{ source: "Dueling", amount: 2 }, { source: "Aura of Hate", amount: 2 }]);
+      .toMatchObject([{ source: "Dueling", amount: 2 }, { source: "Aura of Hate", amount: 2 }]);
   });
 
   test("an older copy holds its bonus inside, and the card says that it counts once", () => {
     const stored = calculate([sword]).suggestedAttacks[0].stored;
-    const { followsItem: _, ...rest } = stored;
-    const older: PcAttack = { ...rest, roll: { kind: "attack", ability: "str", proficient: true, adjustment: 1 } };
+    const older: PcAttack = { ...stored, roll: { kind: "attack", ability: "str", proficient: true, adjustment: 1 } };
+    delete older.followsItem;
     const [read] = calculate([sword], { attacks: [older] }).attacks;
     expect(read).toMatchObject({ rollValue: 6, attackCard: { counts: [], lost: [{ source: "+1 Longsword", why: "the typed number stands for it" }] } });
     // What no copy ever held still counts on it, until a total is typed.

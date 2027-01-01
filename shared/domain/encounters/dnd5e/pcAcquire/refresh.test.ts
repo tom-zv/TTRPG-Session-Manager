@@ -352,7 +352,7 @@ describe("catalog vitals are marks on their accepted owner (catalog-vitals 02)",
     expect(pcVitalEffects(shell).armor).toEqual([{ ...PC_ARMOR_FORMULAS.tortle, classGranted: false }]);
     const plated = acquire(warforged, { ...fighter3(), species: { name: warforged.name, catalogId: warforged.id, choices: [] } }).build;
     expect(plated.species?.applied).toEqual(['effect.change={"kind":"add","to":"ac","amount":1}']);
-    expect(pcVitalEffects(plated).changes).toEqual([{ source: warforged.name, rows: [{ kind: "add", to: "ac", amount: 1 }] }]);
+    expect(pcVitalEffects(plated).changes).toEqual([{ source: warforged.name, id: `option:${warforged.id}`, rows: [{ kind: "add", to: "ac", amount: 1 }] }]);
     // Refreshing to a catalog row without the rule drops the mark; an unchanged one keeps it as it was.
     expect(refreshPcOrigin(sized, "species", { ...verdan, revision: 2, metadata: {} })!.species?.applied).toBeUndefined();
     expect(refreshPcOrigin(sized, "species", { ...verdan, revision: 2 })!.species?.applied).toEqual(sized.species?.applied);

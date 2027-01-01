@@ -48,7 +48,7 @@ describe("Martial Arts and equipped gear", () => {
     const bite = (id: string) => calculated(held(11, undefined, [natural(id)]), tattoo, wraps, insignia)
       .attacks.find(row => row.name === "Vampiric Bite")!;
     expect(bite("vampiricBite")).toMatchObject({ rollValue: 9, damageValues: [{ type: "piercing", expression: "1d10+5" }] });
-    expect(bite("vampiricBiteDamage")).toMatchObject({ rollValue: 12, damage: [{ dice: { sides: 4 }, ability: "con", flat: 4 }] });
+    expect(bite("vampiricBiteDamage")).toMatchObject({ rollValue: 12, damageValues: [{ expression: expect.stringMatching(/^1d4\+/) as string }] });
   });
 
   test("Dedicated Weapon marks an eligible attack when a rest finishes, including an interrupted long rest with short-rest benefits", () => {

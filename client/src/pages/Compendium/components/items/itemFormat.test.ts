@@ -26,7 +26,7 @@ test("the two rolls of a magic weapon are one line to read and a row each to kee
 test("dice with a type and a condition read as they are written, and an edit keeps what the form does not show", () => {
   const ablaze = { kind: "add", to: "damage", amount: { count: 2, sides: 6 }, type: "fire", only: { with: ["this"] }, when: "while ablaze" } satisfies ItemEffect;
   expect(describeEffect(ablaze)).toBe("+2d6 Fire damage, while ablaze");
-  expect(formToEffects({ ...effectToForm(ablaze), damageBonus: "1d6", when: "" })).toEqual([{ ...ablaze, amount: { count: 1, sides: 6 }, when: undefined }].map(row => { const { when: _, ...rest } = row; return rest; }));
+  expect(formToEffects({ ...effectToForm(ablaze), damageBonus: "1d6", when: "" })).toEqual([{ ...ablaze, amount: { count: 1, sides: 6 }, when: undefined }]);
   const bow = { kind: "add", to: "damage", amount: { of: "cha" }, types: ["cold", "fire"], only: { with: ["rangedWeapon"] } } satisfies ItemEffect;
   expect(formToEffects(effectToForm(bow))).toEqual([bow]);
 });

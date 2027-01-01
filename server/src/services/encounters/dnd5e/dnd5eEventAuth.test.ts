@@ -68,11 +68,11 @@ test("A player cannot name a hidden source or anchor, nor end a hidden caster's 
   const base = context();
   const board = rosterState(base.state);
   const none = board.effects!;
-  function attempt(change: EffectChange, before = none) {
+  function attempt(change: EffectChange, before = none, serverEffect = false) {
     const next = changeEffects(before, board, change)!;
     const { keys, after, nextId } = effectDelta(before, next)!;
     base.state.effects = before;
-    return allowed({ ...base, effect: { kind: "manual", keys, resolved: after, nextId, affectedIds: [0], references: [2] } }, command(change));
+    return allowed({ ...base, serverEffect, effect: { kind: "manual", keys, resolved: after, nextId, affectedIds: [0], references: [2] } }, command(change));
   }
   const targets = [{ instanceId: 0 }];
   expect(attempt({ type: "apply", source: 1, preset, targets })).toBe(true);
@@ -87,6 +87,9 @@ test("A player cannot name a hidden source or anchor, nor end a hidden caster's 
     expect(attempt({ type: "apply", source: 1, preset, overrides: given, targets })).toBe(false);
     expect(attempt({ type: "apply", source: 1, preset, targets: [{ instanceId: 0, overrides: given }] })).toBe(false);
   }
+  // The server's own effect for a cast, such as the die of Hunter's Mark, may. Who is named in it is still judged.
+  expect(attempt({ type: "apply", source: 1, preset: { ...preset, changes }, targets }, none, true)).toBe(true);
+  expect(attempt({ type: "apply", source: 2, preset: { ...preset, changes }, targets }, none, true)).toBe(false);
 
   const curse = changeEffects(none, board, {
     type: "apply", source: 2, preset: { ...preset, ...anchored(2), concentration: true }, targets,

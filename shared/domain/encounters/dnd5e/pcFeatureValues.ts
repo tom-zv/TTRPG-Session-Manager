@@ -1,5 +1,6 @@
 import type { PcCatalogFeatureValue, PcCatalogValueTerm } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcCalculatedSheet, PcClass, PcFeature } from "shared/DTO/pcSheets/types.js";
+import type { ChangeDice } from "shared/domain/dnd5e/statChange.js";
 import { isPcOriginText, pcLinksOwnOrigin } from "./pcAcquire/origins.js";
 import { pcSpellItemDc } from "./pcCastingItems.js";
 import { pcDiceLabel, pcFeatureDice } from "./pcFeatureDice.js";
@@ -134,6 +135,10 @@ export function pcFeaturePrint(feature: PcFeature, build: PcBuild, numbers: Numb
   const plain = dice.length ? undefined : number("number");
   return { dice: plain === undefined ? only(dice) : { count: 0, faces: 0, plus: plain }, dc: number("dc"), attack: number("attack") };
 }
+
+/** The dice of a card as one amount. A die with a number beside it is none. */
+export const printedAmount = ({ dice }: Pick<PcFeaturePrint, "dice">): number | ChangeDice | undefined =>
+  !dice ? undefined : !dice.count ? dice.plus : dice.plus ? undefined : { count: dice.count, sides: dice.faces };
 
 /** The die and the values a held feature shows now, one short text each: `1d8`, `1d10+5`, `Breath Weapon DC 13`. */
 export function pcFeatureNumbers(feature: PcFeature, build: PcBuild, numbers: Numbers): string[] {

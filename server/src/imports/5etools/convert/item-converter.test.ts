@@ -327,7 +327,7 @@ describe("imported item effects", () => {
       conditionImmune: ["charmed"], ability: { static: { str: 21 }, con: 2 }, entries: ["Your Constitution increases by 2, to a maximum of 20."],
     })).toEqual([
       ...weaponBonus(1, 3),
-      { kind: "saves", bonus: -2 }, { kind: "abilityChecks", bonus: 1 }, spellAttackBonus(2), { kind: "spellDc", bonus: 3 },
+      { kind: "saves", bonus: -2 }, { kind: "abilityChecks", bonus: 1 }, { kind: "spellDc", bonus: 3 }, spellAttackBonus(2),
       { kind: "abilityScore", ability: "str", mode: "set", value: 21 },
       { kind: "abilityScore", ability: "con", mode: "bonus", value: 2, max: 20 },
       { kind: "defense", mode: "resist", value: "fire" }, { kind: "defense", mode: "conditionImmune", value: "charmed" },
@@ -417,7 +417,7 @@ describe("printed limits on standing item effects", () => {
       const effects = (key: string) => project(key).modifiers.map(modifier => modifier.effect);
       expect(effects("named:ioun stone of vitality|imr")).toEqual([]);
       expect(effects("named:ashen band of might|icc")).toEqual([]);
-      expect(effects("named:rod|hb")).toEqual(attuned ? [spellAttackBonus(2), { kind: "spellDc", bonus: 2 }] : []);
+      expect(effects("named:rod|hb")).toEqual(attuned ? [{ kind: "spellDc", bonus: 2 }, spellAttackBonus(2)] : []);
       expect(effects("named:hazirawn|hotdq")).toEqual([
         ...(equipped ? [...weaponBonus(1).map(row => ({ ...row, requires: "equipped" }))] : []),
         ...(attuned ? [...weaponBonus(1)] : []),

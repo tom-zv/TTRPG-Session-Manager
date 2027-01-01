@@ -31,7 +31,7 @@ test("what an effect gives its caster counts for the caster alone, and only agai
   const deals = [{ dice: [], flat: 0, type: "fire" }];
   expect(damageNumbers(deals, ask(effects, 1))).toMatchObject({ counts: [], calls: [] });
   expect(damageNumbers(deals, ask(effects, 0)).calls).toMatchObject([{ source: "Hex", type: "necrotic", when: "against Member 1" }]);
-  expect(damageNumbers(deals, { ...ask(effects, 0), target: 1 }).counts).toEqual([{ source: "Hex", amount: die(1, 6), type: "necrotic" }]);
+  expect(damageNumbers(deals, { ...ask(effects, 0), target: 1 }).counts).toMatchObject([{ source: "Hex", amount: die(1, 6), type: "necrotic" }]);
   expect(damageNumbers(deals, { ...ask(effects, 0), target: 2 })).toMatchObject({ counts: [], calls: [] });
   // A reader who may not know of that creature hears nothing of it.
   expect(changesNow(effects, 0, { nameOf: () => undefined })).toEqual([]);

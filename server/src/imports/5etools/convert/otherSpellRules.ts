@@ -1,4 +1,4 @@
-import { ac, allBut, change, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
+import { ac, allBut, ANY_DAMAGE, change, defend, extra, growing, impose, manual, MELEE, minutes, next, remind, repeat, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
 import {
   affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, humanoids, on, only, OUTSIDERS, released, save, self, SKILLS, SUMMON_GONE, tempHp,
   type SpellRule,
@@ -9,8 +9,8 @@ const ELEMENTS = ["acid", "cold", "fire", "lightning", "thunder"];
 const CHAOS = ["acid", "cold", "fire", "force", "lightning", "poison", "psychic", "thunder"];
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 /** A choice made at the cast: one part for each, whose reminder says everything. */
-const choices = (names: readonly string[], text: (name: string) => string): SpellRule["variants"] =>
-  names.map(capital).map(name => ({ name, rules: remind(text(name)) }));
+const choices = (names: readonly string[], text: (name: string) => string, more: (name: string) => ReturnType<typeof change> = () => ({})): SpellRule["variants"] =>
+  names.map(name => ({ name: capital(name), rules: { ...remind(text(capital(name))), ...more(name) } }));
 /** A part that a target gets, on its own clock while the caster concentrates. */
 const own = { concentration: false } as const;
 const whileHeld = { duration: manual, ...own, ...whileConcentrating() } as const;
@@ -28,7 +28,8 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
     },
     "Absorb Elements": {
       effect: { duration: next("source", "end"), ...remind("Resistance to the triggering type until your next turn starts; the first melee hit on that turn adds damage of it.") },
-      variants: choices(ELEMENTS, type => `Resistance to ${type} until your next turn starts. The first melee hit on that turn adds 1d6 ${type}, plus 1d6 per slot level above 1, and ends the spell.`),
+      variants: choices(ELEMENTS, type => `Resistance to ${type} until your next turn starts. The first melee hit on that turn ends the spell.`,
+        type => change(extra(growing("slot", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((slot): [number, string] => [slot, `${slot}d6`])), type, { with: MELEE, when: "on the first melee hit of your next turn" }))),
     },
     "Beast Bond": {
       effect: { duration: minutes(10), ...remind("While you see each other: a telepathic link, and Advantage on its attacks against anybody you see within 5 feet of you.") },
@@ -172,7 +173,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: manual, ...remind("Record form and type. You control it; telepathy within 1 mile, and while mounted a spell that targets only you can also target it. Gone at 0 HP or by an action, until recast brings it back whole. An action releases it for good. Only one bonded mount.") },
     },
     "Flame Arrows": {
-      effect: { duration: minutes(60), ...remind("Twelve pieces, plus two per slot level above 3. A hit with one adds 1d6 Fire; hit or miss, it is spent. Ends when all are drawn.") },
+      effect: { duration: minutes(60), ...change(extra("1d6", "fire", { with: ["rangedWeapon"], when: "with a piece from the quiver" })), ...remind("Twelve pieces, plus two per slot level above 3. Hit or miss, one is spent. Ends when all are drawn.") },
     },
     "Frostbite": {
       effect: { duration: next("target", "end"), ...remind("Spend Disadvantage on its next weapon attack.") },
@@ -180,7 +181,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
     "Guardian of Nature": {
       effect: { duration: minutes(1) },
       variants: [
-        { name: "Primal Beast", rules: { ...remind("Walking Speed +10 feet, Darkvision 120 feet, Advantage on Strength attack rolls, and melee weapon hits add 1d6 Force.") } },
+        { name: "Primal Beast", rules: { ...change(extra("1d6", "force", { with: ["meleeWeapon"] })), ...remind("Walking Speed +10 feet, Darkvision 120 feet and Advantage on Strength attack rolls.") } },
         { name: "Great Tree", rules: { ...remind("Add 10 Temporary HP at the cast. Advantage on Constitution saves and on Dexterity and Wisdom attack rolls. While you stand on the ground, 15 feet around you is Difficult Terrain for enemies.") } },
       ],
     },
@@ -205,9 +206,9 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         ],
         to: [held, on(["bonusAction"], save(area, "con", halved(dice(4, 8), "radiant"), effect("landed", "blinded")))],
       },
-      effect: { duration: minutes(60), ...remind("Hits with the weapon add 2d8 Radiant and it counts as magical. Bright Light 30 feet, Dim 30 more. A Bonus Action ends the spell in a burst against chosen creatures within 30 feet of it.") },
+      effect: { duration: minutes(60), ...change(extra("2d8", "radiant", { with: ["this"] })), ...remind("The weapon counts as magical. Bright Light 30 feet, Dim 30 more. A Bonus Action ends the spell in a burst against chosen creatures within 30 feet of it.") },
       variants: [
-        { name: "Blinded", rules: { duration: minutes(1), ...own, ...impose("blinded"), ...repeat("con"), ...remind("Lasts beyond the spell.") } },
+        { name: "Blinded", rules: { duration: minutes(1), ...own, ...change(), ...impose("blinded"), ...repeat("con"), ...remind("Lasts beyond the spell.") } },
       ],
     },
     "Immolation": {
@@ -469,7 +470,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [save(creatures(1), "con", effect("landed"))],
         to: [always(self, tempHp({ flat: { base: 50 } }), effect("always"))],
       },
-      effect: { duration: minutes(10), losesTempHp: true, afterwards: "The caster makes a Constitution save against DC 15, not the spell save DC. A failure gives 1 Exhaustion level.", ...remind("No spellcasting. Advantage with simple and martial weapons, and hits add 2d12 Force. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack. Proficiency with armor, shields, those weapons, and Strength and Constitution saves.") },
+      effect: { duration: minutes(10), losesTempHp: true, afterwards: "The caster makes a Constitution save against DC 15, not the spell save DC. A failure gives 1 Exhaustion level.", ...change(extra("2d12", "force", { with: WEAPON })), ...remind("No spellcasting. Advantage with simple and martial weapons. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack. Proficiency with armor, shields, those weapons, and Strength and Constitution saves.") },
     },
     "Tiny Servant": {
       effect: { duration: minutes(480), afterwards: "The servants are plain objects again. Take them off the board.", ...remind("One object, plus two per slot level above 3. A Bonus Action commands those within 120 feet; without orders they only defend themselves. At 0 HP it is an object again and takes the excess damage.") },
@@ -592,7 +593,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       ],
     },
     "Zephyr Strike": {
-      effect: { duration: minutes(1), ...remind("Your movement provokes no Opportunity Attacks. Once, on your turn: Advantage on one weapon attack, 1d8 extra Force on a hit, and walking Speed +30 feet until the turn ends either way.") },
+      effect: { duration: minutes(1), ...change(extra("1d8", "force", { with: WEAPON, when: "on that one attack" })), ...remind("Your movement provokes no Opportunity Attacks. Once, on your turn: Advantage on one weapon attack, and walking Speed +30 feet until the turn ends either way.") },
     },
   },
 
@@ -626,8 +627,9 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       note: "A failure pulls up to 10 feet toward you. Damage only if the target is then within 5 feet of you.",
     },
     "Spirit Shroud": {
-      effect: { duration: minutes(1), ...remind("Attacks within 10 feet add damage of the chosen type.") },
-      variants: choices(["radiant", "necrotic", "cold"], type => `Your attack hits within 10 feet add 1d8 ${type} (2d8 at slot 5, 3d8 at 7, 4d8 at 9), and the target can't regain HP until your next turn starts. Chosen creatures that start a turn within 10 feet lose 10 feet of Speed until then.`),
+      effect: { duration: minutes(1), ...remind("Choose the type.") },
+      variants: choices(["radiant", "necrotic", "cold"], () => "A target that takes the extra damage can't regain HP until your next turn starts. Chosen creatures that start a turn within 10 feet lose 10 feet of Speed until then.",
+        type => change(extra(growing("slot", [3, "1d8"], [5, "2d8"], [7, "3d8"], [9, "4d8"]), type, { when: "against a creature within 10 feet" }))),
     },
     "Summon Shadowspawn": {
       effect: { duration: minutes(60), afterwards: SUMMON_GONE, ...remind("Choose the emotion of the spirit.") },
@@ -1168,7 +1170,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       },
       effect: { duration: minutes(1), ...remind("Four 10-foot squares, Difficult Terrain for enemies. Only enemies are tested, at most once per turn.") },
       variants: [
-        { name: "Weakened", rules: { duration: next("target", "end"), ...own, ...remind("Subtract 1d6 from its damage rolls.") } },
+        { name: "Weakened", rules: { duration: next("target", "end"), ...own, ...change(extra("-1d6", undefined, { with: ANY_DAMAGE })) } },
       ],
     },
     "Hindsight": {
@@ -1399,7 +1401,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...repeat("con"), ...remind("Takes the damage at each repeat save, also when it succeeds. Each failure raises the die for the next: 1d6, 1d8, 1d10, at most 1d12.", "end") },
     },
     "Death and Decay": {
-      effect: { duration: next("source", "end"), ...remind("Damage from the caster's attack rolls adds 1d6 Necrotic.") },
+      effect: { duration: next("source", "end"), ...change(extra("1d6", "necrotic", { of: "caster" })) },
     },
     "Demon Spikes": {
       effect: { duration: minutes(1), ...change(ac(2)), ...remind("A creature within 5 feet that hits you with a melee attack roll takes the damage.") },
@@ -1422,7 +1424,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [always(area, effect("always"))],
       },
-      effect: { duration: next("source", "end"), ...remind("Hits with attack rolls add 1d4 Force.") },
+      effect: { duration: next("source", "end"), ...change(extra("1d4", "force")) },
     },
     "Emberstorm": {
       // Everybody in the area burns, whatever the save.
@@ -1590,7 +1592,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1) },
       variants: [
         { name: "Devourer", rules: { ...remind("On Force damage rolls, dice that show 1 or 2 count as 3.") } },
-        { name: "Havoc", rules: { ...remind("Hits with a Melee weapon add 1d6 Fire.") } },
+        { name: "Havoc", rules: change(extra("1d6", "fire", { with: ["meleeWeapon"] })) },
         { name: "Vengeance", rules: { ...change(ac(2)), ...remind("Hit Point maximum and HP +5; take them back at the end.") } },
       ],
     },
@@ -1630,7 +1632,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       ],
     },
     "Rain of Fire": {
-      effect: { duration: minutes(1), ...remind("20-foot radius. Your spell attack rolls against creatures inside have Advantage and add 1d6 Necrotic. A Magic action moves it 60 feet. A creature is tested at most once per turn, also when it moves onto them.") },
+      effect: { duration: minutes(1), ...change(extra("1d6", "necrotic", { with: ["meleeSpell", "rangedSpell"], when: "against a creature in the rain" })), ...remind("20-foot radius. Your spell attack rolls against creatures inside have Advantage. A Magic action moves it 60 feet. A creature is tested at most once per turn, also when it moves onto them.") },
     },
     "Regrowth": {
       effect: { duration: minutes(1), ...remind("Heals at each of the caster's turn starts. Ends once the spell has restored 24 HP.") },

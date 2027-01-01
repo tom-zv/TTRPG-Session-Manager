@@ -186,7 +186,7 @@ describe.skipIf(!existsSync(pinnedData))("damage on a Ranger who holds Hunter's 
     const t = await marked(app);
     await t.hit();
     expect(await t.checks()).toEqual([]);
-    expect(JSON.stringify((await t.marks())[0].snapshot.reminders)).toContain("1d10 Force");
+    expect((await t.marks())[0].snapshot.changes).toMatchObject([{ to: "damage", amount: { count: 1, sides: 10 }, type: "force" }]);
   });
 
   test("13 character levels with 12 as a Ranger, and a hand-made feature of that name, protect nothing", async () => {
@@ -200,6 +200,6 @@ describe.skipIf(!existsSync(pinnedData))("damage on a Ranger who holds Hunter's 
     const t = await marked(app);
     await t.hit();
     expect(await t.checks()).toHaveLength(1);
-    expect(JSON.stringify((await t.marks())[0].snapshot.reminders)).toContain("1d6 Force");
+    expect((await t.marks())[0].snapshot.changes).toMatchObject([{ to: "damage", amount: { count: 1, sides: 6 }, type: "force" }]);
   });
 });

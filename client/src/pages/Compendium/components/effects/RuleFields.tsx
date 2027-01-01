@@ -3,7 +3,7 @@ import type { RulesOwner } from "shared/domain/dnd5e/useRulesText.js";
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
 import { STANDARD_CONDITIONS, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import {
-  armorChangeText, DAMAGE_TYPE_NAMES, DEFENSE_MODES, isArmorChange, isDefenseChange, STAT_CHANGE_LIMITS, statChangeTexts, type ArmorChange, type DefenseChange,
+  armorChangeText, DAMAGE_TYPE_NAMES, DEFENSE_MODES, hitChangeText, isArmorChange, isDefenseChange, isHitChange, STAT_CHANGE_LIMITS, statChangeTexts, type ArmorChange, type DefenseChange, type HitChange,
 } from "shared/domain/dnd5e/statChange.js";
 import { ABILITY_NAMES } from "shared/domain/dnd5e/effects/words.js";
 import { Button } from "src/components/Button/Button.js";
@@ -184,6 +184,16 @@ function ArmorFields({ changes, change }: { changes: ArmorChange[]; change: (cha
   </>;
 }
 
+/** What it changes about attacks and damage is read or removed here. */
+function HitFields({ changes, change }: { changes: HitChange[]; change: (changes: HitChange[]) => void }) {
+  return changes.length > 0 && <ul className={styles.entries}>
+    {changes.map((row, i) => <li key={i} className={styles.entry}>
+      <div className={styles.sentence}>{hitChangeText(row)}</div>
+      <Remove label={`Remove change of ${row.to}`} onClick={() => change(changes.filter((_, index) => index !== i))} />
+    </li>)}
+  </ul>;
+}
+
 /** `owner`: what a use leaves. It needs no reference, and a feature’s takes no concentration, which a variant of any other can switch off. */
 export function RuleFields({ rules, change, base, owner, issue }: {
   rules: EffectRules; change: Change; base?: EffectRules; owner?: RulesOwner; issue?: RuleIssue;
@@ -254,9 +264,10 @@ export function RuleFields({ rules, change, base, owner, issue }: {
       </div>)}
     </RuleGroup>
 
-    <RuleGroup {...group} title="Armor Class and defenses" field="changes" hint="Counted for each target while the effect lasts">
-      <ArmorFields changes={changes.filter(isArmorChange)} change={next => change({ changes: list([...next, ...changes.filter(isDefenseChange)]) })} />
-      <DefenseFields changes={changes.filter(isDefenseChange)} change={next => change({ changes: list([...changes.filter(isArmorChange), ...next]) })} />
+    <RuleGroup {...group} title="Armor Class, attacks and defenses" field="changes" hint="Counted for each target while the effect lasts">
+      <ArmorFields changes={changes.filter(isArmorChange)} change={next => change({ changes: list([...next, ...changes.filter(row => !isArmorChange(row))]) })} />
+      <HitFields changes={changes.filter(isHitChange)} change={next => change({ changes: list([...changes.filter(isArmorChange), ...next, ...changes.filter(isDefenseChange)]) })} />
+      <DefenseFields changes={changes.filter(isDefenseChange)} change={next => change({ changes: list([...changes.filter(row => !isDefenseChange(row)), ...next]) })} />
     </RuleGroup>
 
     <section className={styles.rule}>

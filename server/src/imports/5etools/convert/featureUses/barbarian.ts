@@ -1,20 +1,25 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import { allBut, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
+import { allBut, change, defend, extra, growing, HANDS, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
+/** The Rage Damage column of both printings. */
+export const RAGE_DAMAGE: [level: number, bonus: number][] = [[1, 2], [9, 3], [16, 4]];
+
 type RageEffect = NonNullable<FeatureUse["effect"]>;
-/** The damage it adds stands on the sheet. Whether it goes on at the end of a turn is the table's to say. */
+/** What the class table gives to attacks with Strength. */
+const rageDamage = (older: boolean) => extra(growing("classLevel", ...RAGE_DAMAGE), undefined, { with: older ? ["meleeWeapon", "unarmed"] : HANDS, abilities: ["str"] });
+/** Whether it goes on at the end of a turn is the table's to say. */
 const rage = (key: string, minutes: number, reminders: RageEffect["reminders"], more: Pick<FeatureUse, "replaces" | "note"> & Pick<RageEffect, "endsWhen"> = {}): FeatureUse => {
   const { replaces, note = "Not in Heavy armor.", ...ends } = more;
   return {
     key, name: "Rage", timing: "bonus action", cost: { pool: "rages", amount: 1 }, endsConcentration: true, ...(replaces && { replaces }), note,
     steps: [gives(self, effect)],
-    effect: { duration: { kind: "minutes", count: minutes, anchor: "source", boundary: "end" }, ...defend({ resist: WEAPON_DAMAGE }), ...ends, reminders },
+    effect: { duration: { kind: "minutes", count: minutes, anchor: "source", boundary: "end" }, ...defend({ resist: WEAPON_DAMAGE }, rageDamage(minutes === 1)), ...ends, reminders },
   };
 };
-const RAGE = "Strength attacks add the Rage Damage. Advantage on Strength checks and saves. No spells and no Concentration.";
-const OLD_RAGE = "Outside Heavy armor: melee weapon attacks with Strength add the Rage Damage, Advantage on Strength checks and saves, and the Resistance. In any armor: no spells and no Concentration.";
+const RAGE = "Advantage on Strength checks and saves. No spells and no Concentration.";
+const OLD_RAGE = "Advantage on Strength checks and saves. In Heavy armor neither that nor the Rage Damage nor the Resistance counts. In any armor: no spells and no Concentration.";
 const OLD_NOTE = "In Heavy armor its benefits, the Resistance too, do not count.";
 
 const YOUR_TURN = next("source", "start");
@@ -165,7 +170,7 @@ export const barbarian: ClassUses = {
     key: "hunt", name: "Call the Hunt", cost: { pool: "call-the-hunt", amount: 1 },
     note: "As you start to rage. As many willing others that you see within 30 feet as your Constitution modifier, at least one. You get 5 for each.",
     steps: [gives(some, effect), gives(self, { kind: "tempHp", amount: "byHand" })],
-    effect: { duration: manual, ...remind("Once on each of your turns: 1d6 more damage when you hit with an attack roll. End this with the Barbarian's Rage.") },
+    effect: { duration: manual, ...change(extra("1d6", undefined, { when: "once on each of your turns" })), ...remind("End this with the Barbarian's Rage.") },
   }],
   "subclassFeature:bolstering magic|barbarian|phb|wild magic|tce|6|tce": [{
     key: "bolster", name: "Bolstering Magic", timing: "action", cost: { pool: "bolstering-magic", amount: 1 },

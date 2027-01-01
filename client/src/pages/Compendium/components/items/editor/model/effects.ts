@@ -145,7 +145,9 @@ const hitAmount = (value: string): unknown => {
 export function effectToForm(effect: ItemEffect): EffectForm {
   const limits = { requires: effect.requires ?? "", wielder: effect.wielder } as const;
   if (isHitChange(effect)) {
-    const { requires: _, wielder: __, ...keptHit } = effect;
+    const keptHit = { ...effect };
+    delete keptHit.requires;
+    delete keptHit.wielder;
     if (isSpellAttackBonus(effect) && typeof effect.amount === "number" && !effect.when) return { ...blankEffectForm("spellAttack"), ...limits, bonus: text(effect.amount) };
     return {
       ...blankEffectForm("attack"), ...limits, keptHit, when: effect.when ?? "", damageType: effect.type ?? "",

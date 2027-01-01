@@ -222,7 +222,7 @@ const diceText = ({ count, faces, plus }: NonNullable<PcFeaturePrint["dice"]>) =
 
 /** The rules with every number of the card and its holder filled in. A later step keeps those of the use. */
 const withNumbers = ({ steps, effect, note }: FeatureUse, numbers: HolderNumbers): UseRules => ({
-  ...(effect && { effect: heldEffect(effect, numbers.number) }), ...(note !== undefined && { note }),
+  ...(effect && { effect: heldEffect(effect, numbers) }), ...(note !== undefined && { note }),
   steps: steps.map(step => ({ ...step, results: step.results.map(result =>
     "amount" in result && typeof result.amount === "object" ? { ...result, amount: plainAmount(result.amount, numbers) } : result) })),
 });

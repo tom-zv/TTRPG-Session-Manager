@@ -28,6 +28,7 @@ import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weapo
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FIELD_CORRECTIONS } from "./fieldCorrections.js";
 import { attacksByLevel, FEATURE_BENEFITS, PACKAGE_RESISTANCES, type FeaturePick, type FixedTraining, type PickPool, type SavedQuestion } from "./featureBenefits.js";
+import { FEATURE_HITS } from "./featureHits.js";
 import {
   applyClassRecovery, consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, reviewedCost, vitalGrants, withPrintedClassPool,
 } from "./resourceGrants.js";
@@ -1252,7 +1253,8 @@ function reviewedPick(
  * edition cannot list leaves its pick out and says so.
  */
 function featureBenefits(context: NormalizeContext): void {
-  const benefit = FEATURE_BENEFITS[context.row.key];
+  const { key } = context.row, benefit = FEATURE_BENEFITS[key];
+  if (Object.hasOwn(FEATURE_HITS, key)) context.row.content.metadata.changes = FEATURE_HITS[key].map(row => ({ row }));
   if (!benefit) return;
   const { metadata, choices } = context.row.content;
   if (benefit.fixed) addFixed(context, ...benefit.fixed.map(entry => ({ ...entry })));
@@ -1279,7 +1281,7 @@ function featureBenefits(context: NormalizeContext): void {
     choices.push({ kind: "ability", key: PC_SAVE_DC_ABILITY, label, count: 1, values: valuesOf([...from], ABILITY_NAMES), context: "spellcasting" });
   }
   if (benefit.uses) (metadata.resources ??= []).push(...benefit.uses.map(entry => ({ ...entry })));
-  if (benefit.changes) metadata.changes = benefit.changes.map(entry => ({ ...entry }));
+  if (benefit.changes) metadata.changes = [...metadata.changes ?? [], ...benefit.changes.map(entry => ({ ...entry }))];
   if (benefit.unarmedBranches) metadata.unarmedBranches = { ...benefit.unarmedBranches };
   for (const key of benefit.expertisePicks ?? []) {
     const choice = choices.find(entry => entry.key === key);

@@ -1,7 +1,8 @@
-import type { PcAbility, PcAttack, PcCalculatedAttack, PcClass, PcDamageValue, PcInventoryRow, PcItemModifier } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAttack, PcBuild, PcCalculatedAttack, PcClass, PcDamageValue, PcInventoryRow, PcItemModifier } from "shared/DTO/pcSheets/types.js";
 import { attackNumber, damageNumbers, type AttackCard, type DamageCard, type DamagePart, type HitQuestion, type HitReason } from "shared/domain/dnd5e/hitNumbers.js";
 import { isHitChange, type AttackKind, type ChangeDice, type HitChange } from "shared/domain/dnd5e/statChange.js";
 import { castingItemReaches } from "./pcCastingItems.js";
+import { pcFeaturePrint, printedAmount } from "./pcFeatureValues.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 import { isPcUnarmedStrike } from "./pcUnarmedRules.js";
 import { isMeleeWeapon, isRangedWeapon } from "./pcWeaponRules.js";
@@ -68,10 +69,12 @@ export function pcItemHits(
   return [...rows.values()];
 }
 
-/** What the options that the character holds add. */
-export const pcFeatureHits = ({ changes = [] }: PcVitalEffects): HitReason[] => changes.flatMap(({ source, id, rows }) => {
+/** What the options that the character holds add, with the class level and the number on the card of the feature that holds each. */
+export const pcFeatureHits = ({ changes = [] }: PcVitalEffects, build: PcBuild, numbers: Parameters<typeof pcFeaturePrint>[2]): HitReason[] => changes.flatMap(({ source, id, rows, feature }) => {
   const hits = rows.filter(isHitChange);
-  return hits.length ? [{ source, id, rows: hits, later: true as const }] : [];
+  if (!hits.length) return [];
+  const classLevel = build.classes.find(entry => entry.id === feature?.classId)?.level, printed = feature && printedAmount(pcFeaturePrint(feature, build, numbers));
+  return [{ source, id, rows: hits, later: true as const, ...(classLevel !== undefined && { classLevel }), ...(printed !== undefined && { printed }) }];
 });
 
 const sign = (value: number) => value === 0 ? "" : value > 0 ? `+${value}` : String(value);
@@ -122,7 +125,8 @@ export function pcAttackNumbers({ attack, reasons = [], items, with: kinds, comp
       beams: printed?.dice?.cantripScaling === "beams" ? cantripMultiplier : undefined,
     };
   });
-  const { parts: _, ...why } = damage;
+  const why: Omit<DamageCard, "parts"> & Partial<Pick<DamageCard, "parts">> = { ...damage };
+  delete why.parts;
   const cards: Pick<PcCalculatedAttack, "attackCard" | "damageCard"> = { ...(saidCard(hit) && { attackCard: hit }), ...(saidCard(why) && { damageCard: why }) };
   return { hit, damage, damageValues, cards };
 }
@@ -140,8 +144,10 @@ export function pcCompleteAttack(plain: PcPlainAttack, shared: PcSharedHits, con
       const written = attack.damage[index];
       if (!written) return { type, ...(dice[0] && { dice: dice[0] }), ...(total ? { flat: total } : {}) };
       if (written.expression !== undefined) return { ...written, expression: withAdded(written.expression, total, dice) };
-      const { flat: _, ...rest } = written, flat = total - (written.ability ? context.abilities[written.ability] : 0);
-      return { ...rest, ...(flat ? { flat } : {}) };
+      const part = { ...written }, flat = total - (written.ability ? context.abilities[written.ability] : 0);
+      if (flat) part.flat = flat;
+      else delete part.flat;
+      return part;
     }),
   };
 }

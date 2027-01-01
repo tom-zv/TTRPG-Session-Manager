@@ -9,7 +9,7 @@ import { effectOf, effectSource, spellUse } from "shared/domain/encounters/dnd5e
 /** What the effect engine itself works out for a spell, while nobody has edited that spell. */
 const RIDERS: ReadonlyMap<string, SpellRider> = new Map([
   ["Blade Ward", "bladeWard"], ["Chill Touch", "chillTouch"], ["Vicious Mockery", "viciousMockery"], ["Guiding Bolt", "guidingBolt"],
-  ["Shocking Grasp", "shockingGrasp"], ["Arms of Hadar", "armsOfHadar"], ["Hex", "hex"], ["Death Ward", "deathWard"],
+  ["Shocking Grasp", "shockingGrasp"], ["Arms of Hadar", "armsOfHadar"], ["Death Ward", "deathWard"],
 ].map(([name, rider]) => [spellKey(name, "XPHB"), rider as SpellRider]));
 
 export type Application = Pick<Extract<EffectChange, { type: "apply" }>, "preset" | "origin" | "cast" | "part" | "variantKey">;

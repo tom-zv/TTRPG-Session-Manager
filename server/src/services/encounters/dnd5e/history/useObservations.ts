@@ -38,7 +38,7 @@ export function useObservations({ rules, concentration, endsConcentration, spend
         write.add(`vitals:${id}`);
         grantsTempHp.add(id);
       }
-      if (test) for (const name of ["guidingBolt", "bladeWard", "hex"] as const) read.add(riderKey(name, id));
+      if (test) for (const name of ["guidingBolt", "bladeWard"] as const) read.add(riderKey(name, id));
       if (life === "dead") read.add(deathWardKey(id));
       // A player acted on a friend in sight.
       if (!gm) read.add(`metadata:${id}`).add("settings:visibility");

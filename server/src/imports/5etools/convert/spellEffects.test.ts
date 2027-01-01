@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
+import { statChangeTexts } from "shared/domain/dnd5e/statChange.js";
 import { SPELL_RULES } from "./spellRules.js";
 import { castSpell } from "../../../../tests/fixtures/bookSpells.js";
 
@@ -138,7 +139,6 @@ test.each([
   ["Blade Barrier", undefined, /Three-Quarters Cover.*once per turn/i],
   ["Command", "drop", /holding and ends its turn/i],
   ["Death Ward", undefined, /drop to 0 HP it drops to 1.*instant death/i],
-  ["Elemental Weapon", "fire", /\+1 to attacks and 1d4 extra Fire.*\+3 and 3d4/i],
   ["Finger of Death", undefined, /only a Humanoid killed.*start of your next turn.*Zombie/i],
   ["Fire Shield", "warm", /within 5 feet.*melee attack roll takes Fire/i],
   ["Flaming Sphere", undefined, /stops the sphere for the turn, even on a success.*ending a turn within 5 feet/i],
@@ -174,4 +174,13 @@ test("unspent temporary HP from Heroism stay at the end while Polymorph's vanish
   expect(said("Heroism")).not.toMatch(/remove|expiry|vanish/i);
   const ending = (name: string) => { const { endsWithoutTempHp, losesTempHp } = SPELL_RULES[name].effect!; return [endsWithoutTempHp, losesTempHp]; };
   expect(["Heroism", "Polymorph", "Shapechange", "Armor of Agathys"].map(ending)).toEqual([[undefined, undefined], [true, true], [undefined, true], [true, undefined]]);
+});
+
+test("a slot decides what a spell adds, and the result holds plain numbers and dice", () => {
+  const rows = (name: string, castLevel: number, variant?: string) => statChangeTexts(apply(name, variant, { castLevel }).changes);
+  expect([2, 4, 7].map(slot => rows("Magic Weapon", slot)[0])).toEqual(["Attack +1 with this weapon", "Attack +2 with this weapon", "Attack +3 with this weapon"]);
+  expect(rows("Elemental Weapon", 5, "fire")).toEqual(["Attack +2 with this weapon", "Damage +2d4 Fire with this weapon"]);
+  expect(rows("Conjure Minor Elementals", 6)).toEqual(["Damage +4d8 Acid, Cold, Fire, or Lightning, against a creature within 15 feet"]);
+  // A success leaves the weaker part, which takes nothing off damage.
+  expect(rows("Ray of Enfeeblement", 2, "initial-success")).toEqual([]);
 });

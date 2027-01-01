@@ -995,25 +995,23 @@ describe.skipIf(!existsSync(data))("the armor models' weapons and speed, from th
       ...initialPcBuild(entity), classes: [{ id: "c" as never, origin: { name: "Artificer" }, level, hitDie: 8 }], features,
     }, initialPcPlayState(), items);
   }
-  const lines = (sheet: PcCalculatedSheet) => sheet.attacks.filter(({ id }) => id.startsWith("unarmed:")).map(({ name, rollValue, damage, range }) => {
-    const [{ dice, flat, type, ability }] = damage;
-    return `${name}: +${rollValue}, ${dice!.count}d${dice!.sides}${flat ? `+${flat}` : ""}+${ability} ${type}${range ? `, ${range}` : ""}`;
-  });
+  const lines = (sheet: PcCalculatedSheet) => sheet.attacks.filter(({ id }) => id.startsWith("unarmed:")).map(({ name, rollValue, damageValues: [{ expression, type }], range }) =>
+    `${name}: +${rollValue}, ${expression} ${type}${range ? `, ${range}` : ""}`);
 
   // EFA p15-16: [rows, level, line]. Int 20 is +5, the proficiency bonus 2 at level 3, 4 at 9, 5 at 15.
   test.each<[string, string[], number, string]>([
-    ["Dreadnaught", [EFA("dreadnaught")], 3, "Force Demolisher: +7, 1d10+int force"],
-    ["Dreadnaught", [EFA("dreadnaught")], 9, "Force Demolisher: +10, 1d10+1+int force"],
-    ["Dreadnaught", [EFA("dreadnaught")], 15, "Force Demolisher: +11, 2d6+1+int force"],
-    ["Guardian", [EFA("guardian")], 3, "Thunder Pulse: +7, 1d8+int thunder"],
-    ["Guardian", [EFA("guardian")], 9, "Thunder Pulse: +10, 1d8+1+int thunder"],
-    ["Guardian", [EFA("guardian")], 15, "Thunder Pulse: +11, 1d10+1+int thunder"],
-    ["Infiltrator", [EFA("infiltrator")], 3, "Lightning Launcher: +7, 1d6+int lightning, 90/300 ft."],
-    ["Infiltrator", [EFA("infiltrator")], 9, "Lightning Launcher: +10, 1d6+1+int lightning, 90/300 ft."],
-    ["Infiltrator", [EFA("infiltrator")], 15, "Lightning Launcher: +11, 2d6+1+int lightning, 90/300 ft."],
-    ["2020 Guardian", [TCE("thunder gauntlets")], 3, "Thunder Gauntlets: +7, 1d8+int thunder"],
-    ["2020 Guardian", [TCE("thunder gauntlets")], 15, "Thunder Gauntlets: +10, 1d8+int thunder"],
-    ["2020 Infiltrator", [TCE("lightning launcher"), TCE("powered steps")], 9, "Lightning Launcher: +9, 1d6+int lightning, 90/300 ft."],
+    ["Dreadnaught", [EFA("dreadnaught")], 3, "Force Demolisher: +7, 1d10+5 force"],
+    ["Dreadnaught", [EFA("dreadnaught")], 9, "Force Demolisher: +10, 1d10+6 force"],
+    ["Dreadnaught", [EFA("dreadnaught")], 15, "Force Demolisher: +11, 2d6+6 force"],
+    ["Guardian", [EFA("guardian")], 3, "Thunder Pulse: +7, 1d8+5 thunder"],
+    ["Guardian", [EFA("guardian")], 9, "Thunder Pulse: +10, 1d8+6 thunder"],
+    ["Guardian", [EFA("guardian")], 15, "Thunder Pulse: +11, 1d10+6 thunder"],
+    ["Infiltrator", [EFA("infiltrator")], 3, "Lightning Launcher: +7, 1d6+5 lightning, 90/300 ft."],
+    ["Infiltrator", [EFA("infiltrator")], 9, "Lightning Launcher: +10, 1d6+6 lightning, 90/300 ft."],
+    ["Infiltrator", [EFA("infiltrator")], 15, "Lightning Launcher: +11, 2d6+6 lightning, 90/300 ft."],
+    ["2020 Guardian", [TCE("thunder gauntlets")], 3, "Thunder Gauntlets: +7, 1d8+5 thunder"],
+    ["2020 Guardian", [TCE("thunder gauntlets")], 15, "Thunder Gauntlets: +10, 1d8+5 thunder"],
+    ["2020 Infiltrator", [TCE("lightning launcher"), TCE("powered steps")], 9, "Lightning Launcher: +9, 1d6+5 lightning, 90/300 ft."],
   ])("%s %#", (_, keys, level, line) => {
     expect(lines(model(keys, level))).toEqual([line]);
   });
@@ -1022,8 +1020,8 @@ describe.skipIf(!existsSync(data))("the armor models' weapons and speed, from th
   test("Archery adds 2 to the launcher's attack roll and nothing to its damage or to a melee model weapon", () => {
     const ARCHERY = "feat:archery|xphb";
     for (const [keys, level, plain, aimed] of [
-      [[EFA("infiltrator")], 8, "+8, 1d6+int", "+10, 1d6+int"], [[EFA("infiltrator")], 9, "+10, 1d6+1+int", "+12, 1d6+1+int"],
-      [[TCE("lightning launcher")], 8, "+8, 1d6+int", "+10, 1d6+int"], [[TCE("lightning launcher")], 9, "+9, 1d6+int", "+11, 1d6+int"],
+      [[EFA("infiltrator")], 8, "+8, 1d6+5", "+10, 1d6+5"], [[EFA("infiltrator")], 9, "+10, 1d6+6", "+12, 1d6+6"],
+      [[TCE("lightning launcher")], 8, "+8, 1d6+5", "+10, 1d6+5"], [[TCE("lightning launcher")], 9, "+9, 1d6+5", "+11, 1d6+5"],
     ] as [string[], number, string, string][]) {
       const line = (roll: string) => `Lightning Launcher: ${roll} lightning, 90/300 ft.`;
       expect(lines(model(keys, level))).toEqual([line(plain)]);
@@ -1035,8 +1033,8 @@ describe.skipIf(!existsSync(data))("the armor models' weapons and speed, from th
   });
 
   test("Strength or Dexterity above Intelligence is used instead, on the melee and the ranged weapon", () => {
-    expect(lines(model([EFA("guardian")], 3, { str: 20, int: 12 }))).toEqual(["Thunder Pulse: +7, 1d8+str thunder"]);
-    expect(lines(model([EFA("infiltrator")], 3, { dex: 18, int: 12 }))).toEqual(["Lightning Launcher: +6, 1d6+dex lightning, 90/300 ft."]);
+    expect(lines(model([EFA("guardian")], 3, { str: 20, int: 12 }))).toEqual(["Thunder Pulse: +7, 1d8+5 thunder"]);
+    expect(lines(model([EFA("infiltrator")], 3, { dex: 18, int: 12 }))).toEqual(["Lightning Launcher: +6, 1d6+4 lightning, 90/300 ft."]);
   });
 
   test("Infiltrator armor adds 5 feet of speed, and neither it nor a weapon counts without armor", () => {

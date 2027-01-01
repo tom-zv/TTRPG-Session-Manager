@@ -103,8 +103,8 @@ export function moveMark(effects: EffectsState, applicationId: number, quarryId:
 }
 
 const reminders = {
-  revised: "The caster's attack hits add 1d6 Force. Advantage on Perception and Survival checks to find the target. If it drops to 0 HP, a Bonus Action can move the mark.",
-  older: "The caster's weapon hits add 1d6 damage. Advantage on Perception and Survival checks to find the target. If it drops to 0 HP, a Bonus Action on a later turn can move the mark.",
+  revised: "The caster has Advantage on Perception and Survival checks to find the target. If it drops to 0 HP, a Bonus Action can move the mark.",
+  older: "The caster has Advantage on Perception and Survival checks to find the target. If it drops to 0 HP, a Bonus Action on a later turn can move the mark.",
 };
 
 /** Both printings last longer from a level 3 and a level 5 slot. `rimed`: a Winter Walker cast it. */
@@ -112,6 +112,8 @@ export function markEffect(castLevel: number, printing: MarkPrinting, die: "1d6"
   return {
     name: "Hunter's Mark", concentration: true,
     duration: { kind: "minutes", count: castLevel >= 5 ? 1440 : castLevel >= 3 ? 480 : 60, anchor: "source", boundary: "start" },
-    reminders: [{ context: "active", text: reminders[printing].replace("1d6", die) + (rimed ? " The target can't take the Disengage action." : "") }],
+    changes: [{ kind: "add", to: "damage", amount: { count: 1, sides: die === "1d10" ? 10 : 6 }, of: "caster",
+      ...(printing === "revised" ? { type: "force" } : { only: { with: ["meleeWeapon", "rangedWeapon", "unarmed"] } }) }],
+    reminders: [{ context: "active", text: reminders[printing] + (rimed ? " The target can't take the Disengage action." : "") }],
   };
 }

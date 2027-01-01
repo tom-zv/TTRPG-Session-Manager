@@ -678,13 +678,14 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return { ...replay, kind: "turn", results, explicitIds: [...explicitIds] };
     }
 
-    protected authorizeEvent(event: DnD5eEncounterEvent, user: UserDB): void {
+    protected authorizeEvent(event: DnD5eEncounterEvent, user: UserDB, serverEffect = false): void {
         const viewer = { userId: user.id, isGm: Boolean(user.is_gm) };
         authorizeDnD5eEvent({
             state: this.state,
             isGm: viewer.isGm,
             mayEndTurn: this.turn?.eligible,
             effect: this.effect,
+            serverEffect,
             controls: (instanceId) => {
                 if (viewer.isGm) return true;
                 const profile = this.profileOf(instanceId);
@@ -1073,7 +1074,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (!judged) return;
         try {
             this.effect = judged;
-            for (const event of events) this.authorizeEvent(event, user);
+            for (const event of events) this.authorizeEvent(event, user, true);
         } catch (error) {
             if (!(error instanceof EncounterAuthorizationError)) throw error;
             // The quarry was checked before, so this is about what ends. Why is for the GM alone.

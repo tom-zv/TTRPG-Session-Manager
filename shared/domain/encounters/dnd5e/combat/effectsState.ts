@@ -8,8 +8,7 @@ import type { SlotId } from "./rosterTypes.js";
 import type { BuriedTurn, EffectClock } from "./timing.js";
 
 export type ApplicationSource = number | "manual" | "environment";
-export type SpellRider = "bladeWard" | "chillTouch" | "viciousMockery" | "guidingBolt" | "shockingGrasp" | "armsOfHadar"
-  | "hex" | "deathWard";
+export type SpellRider = "bladeWard" | "chillTouch" | "viciousMockery" | "guidingBolt" | "shockingGrasp" | "armsOfHadar" | "deathWard";
 
 /**
  * What a use belongs to: a spell of the Compendium, a feature or an item by its catalog record and the key of the use, or a

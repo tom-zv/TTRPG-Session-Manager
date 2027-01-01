@@ -8,7 +8,7 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { STANDARD_CONDITIONS, isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { grantTexts, resolveEffectSnapshot, rulesOf } from "shared/domain/dnd5e/effects/spec.js";
 import { variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
-import { offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
+import { asksForSlot, offeredPreset } from "shared/domain/dnd5e/spellEffect.js";
 import { hasUnknownSource } from "shared/domain/encounters/dnd5e/view.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -176,7 +176,7 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
     </Heading>}>
     {invalidDefaults && <p role="alert">Character defaults need review.{" "}
       <button type="button" onClick={() => reset({})}>Use preset defaults</button></p>}
-    {(custom && !pick.condition || !!preset.variants?.length || installed?.kind === "spell" && !!installed.bySlot?.length) && <div className={styles.controls}>
+    {(custom && !pick.condition || !!preset.variants?.length || asksForSlot(installed)) && <div className={styles.controls}>
       {custom && !pick.condition && <>
         {nameField}
         <label>Condition <select value={status} onChange={event => {

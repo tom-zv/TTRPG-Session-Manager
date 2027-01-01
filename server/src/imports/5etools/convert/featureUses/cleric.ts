@@ -1,7 +1,7 @@
 import type { EffectDuration } from "shared/DTO/effects/types.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { ac, allBut, change, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
+import { ac, allBut, change, defend, enchanted, impose, manual, minutes, next, remind, toHit } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { channel, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -123,7 +123,7 @@ const bond = (key: string, range: number, more: Pick<FeatureUse, "replaces"> = {
   key, name: "Emboldening Bond", ...own("emboldening-bond", "action"), ...more,
   note: "Willing creatures within 30 feet, you too, as many as your Proficiency Bonus. An earlier bond ends.",
   steps: [gives(some, effect)],
-  effect: { duration: minutes(10), ...remind(`Once a turn, adds 1d4 to an attack roll, check or save while another of the bond is within ${range} feet.`) },
+  effect: { duration: minutes(10), ...change(toHit("1d4", { when: `once a turn, with another of the bond within ${range} feet` })), ...remind(`The 1d4 can go on a check or save instead. One roll a turn, while another of the bond is within ${range} feet.`) },
 });
 
 const blessing = (note: string, duration: EffectDuration): FeatureUse[] => [{
@@ -226,7 +226,7 @@ export const cleric: ClassUses = {
     steps: [gives(one, effect)],
     effect: { duration: manual, endsWhen: ["sourceDead"], variants: [
       { key: "armor", name: "Armor", rules: change(ac(1, { when: "while wearing the blessed armor" })) },
-      { key: "weapon", name: "Weapon", rules: remind("With that weapon: +1 to attack and damage rolls.") },
+      { key: "weapon", name: "Weapon", rules: change(...enchanted(1)) },
     ] },
   }],
 

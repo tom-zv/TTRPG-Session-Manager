@@ -2,7 +2,7 @@ import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
 import { pcPlainMark } from "./pcBranchMarks.js";
 import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAbility, PcArmorFormula, PcArmorId, PcBuild, PcClass, PcClassId, PcInventoryRow, PcOrigin, PcSize,
+  PcAbility, PcArmorFormula, PcArmorId, PcBuild, PcClass, PcClassId, PcFeature, PcInventoryRow, PcOrigin, PcSize,
 } from "shared/DTO/pcSheets/types.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { pcItemPicks } from "./pcItemPicks.js";
@@ -59,6 +59,7 @@ interface EffectOwner {
   level?: number;
   /** The owner's answers to its option's choices. */
   choices?: PcOrigin["choices"];
+  feature?: PcFeature;
 }
 
 /** Keep the class link alongside each mark, including features granted by a subclass. */
@@ -70,8 +71,9 @@ export function pcEffectOwners(build: PcBuild): EffectOwner[] {
   }
   if (build.species) owners.push({ origin: build.species, classGranted: false, choices: build.species.choices });
   if (build.background) owners.push({ origin: build.background, classGranted: false, choices: build.background.choices });
-  for (const { source, category, classId, level, choices } of build.features) {
-    owners.push({ origin: source, classId, classGranted: category === "class" || category === "subclass", level, choices });
+  for (const feature of build.features) {
+    const { source, category, classId, level, choices } = feature;
+    owners.push({ origin: source, feature, classId, classGranted: category === "class" || category === "subclass", level, choices });
   }
   return owners;
 }
@@ -80,7 +82,7 @@ export interface PcVitalEffects {
   hp?: (HitPointBonus & { classId?: PcClassId })[];
   armor?: (PcArmorFormula & { classGranted: boolean })[];
   /** What an owner's option changes about the character, once however many owners hold that option. */
-  changes?: { source: string; id: string; rows: PcOwnChange[] }[];
+  changes?: { source: string; id: string; rows: PcOwnChange[]; feature?: PcFeature }[];
   mediumArmorDexterity?: number;
   size?: SizeByLevel;
 }
@@ -162,7 +164,7 @@ export function pcVitalEffects(build: PcBuild, owners = pcEffectOwners(build)): 
         const row = pcMarkedChange(mark);
         if (!row || (changed.get(identity) ?? owner) !== owner) continue;
         if (changed.has(identity)) effects.changes!.at(-1)!.rows.push(row);
-        else (effects.changes ??= []).push({ source: origin.name, id: `option:${typeof identity === "object" ? identity.name.trim().toLowerCase() : identity}`, rows: [row] });
+        else (effects.changes ??= []).push({ source: origin.name, id: `option:${typeof identity === "object" ? identity.name.trim().toLowerCase() : identity}`, rows: [row], ...(owner.feature && { feature: owner.feature }) });
         changed.set(identity, owner);
       } else if (mark.startsWith("effect.armor=")) {
         const entry = pcArmorFormula(mark.slice("effect.armor=".length));

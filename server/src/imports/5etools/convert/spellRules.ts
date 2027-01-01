@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { ac, allBut, change, defend, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
+import { ac, allBut, ANY_DAMAGE, change, defend, enchanted, extra, growing, HANDS, impose, manual, MELEE, minutes, next, remind, repeat, toHit, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
 import { OTHER_SPELL_RULES } from "./otherSpellRules.js";
 import { asString } from "./primitives.js";
 import { deriveSpellCast } from "./spell-cast.js";
@@ -12,7 +12,8 @@ import {
 
 /** What the caster chooses at the cast. A variant replaces the reminder, so each one says everything. */
 const ABILITIES = ["Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"];
-const hexed = (ability: string) => `Your attack hits on the target add 1d6 Necrotic; it has Disadvantage on checks with ${ability}. If the target drops to 0 HP, even while making death saves, you may transfer the curse to a new creature as a Bonus Action on a later turn. Keep concentration and remaining time.`;
+const hexed = (ability: string) => `It has Disadvantage on checks with ${ability}. If the target drops to 0 HP, even while making death saves, you may transfer the curse to a new creature as a Bonus Action on a later turn. Keep concentration and remaining time.`;
+const HEX = change(extra("1d6", "necrotic", { of: "caster" }));
 
 /** The revised book by printed name. A spell without a row leaves only what its text says. */
 export const SPELL_RULES: Record<string, SpellRule> = {
@@ -127,7 +128,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(43200), ...impose("charmed"), ...remind("The charm ends early only if you or your allies damage the target.") },
   },
   "Bane": {
-    effect: { duration: minutes(1), ...remind("Subtract 1d4 from attack rolls and saves.") },
+    effect: { duration: minutes(1), ...change(toHit("-1d4")), ...remind("Subtract 1d4 from saves.") },
   },
   "Banishing Smite": {
     effect: { duration: minutes(1), ...impose("incapacitated"), ...remind("The save is only for a target left with 50 HP or fewer."), afterwards: RETURNS },
@@ -161,7 +162,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       { name: "Ability penalty", rules: { ...remind("Disadvantage on checks and saves with the chosen ability.") } },
       { name: "Attack penalty", rules: { ...remind("Disadvantage on attack rolls against the caster.") } },
       { name: "Compelled dodge", rules: { ...repeat("wis", "start", "manual", "manual"), ...remind("In combat, on a failed save it must take the Dodge action this turn. The curse continues either way.", "start") } },
-      { name: "Extra necrotic damage", rules: { ...remind("Takes an extra 1d8 Necrotic damage when the caster damages it with an attack roll or spell.") } },
+      { name: "Extra necrotic damage", rules: { reminders: [], ...change(extra("1d8", "necrotic", { of: "caster", with: ANY_DAMAGE })) } },
     ],
     bySlot: [{ from: 4, duration: minutes(10) }, { from: 5, duration: minutes(480), concentration: false }, { from: 7, duration: minutes(1440), concentration: false }, { from: 9, duration: manual, concentration: false }],
   },
@@ -185,7 +186,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...remind("Subtract d4 from incoming attacks.") },
   },
   "Bless": {
-    effect: { duration: minutes(1), ...remind("Add 1d4 to attack rolls and saves.") },
+    effect: { duration: minutes(1), ...change(toHit("1d4")), ...remind("Add 1d4 to saves.") },
   },
   "Blight": {
     note: "A Plant creature fails at once.",
@@ -329,7 +330,8 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Conjure Minor Elementals": {
-    effect: { duration: minutes(10), ...remind("Every attack of yours that hits a creature within 15 feet deals an extra 2d8 (+1d8 per slot level above 4) Acid, Cold, Fire or Lightning, chosen per attack. The ground there is Difficult Terrain for your enemies.") },
+    effect: { duration: minutes(10), ...change(extra(growing("slot", ...[4, 5, 6, 7, 8, 9].map((slot): [number, string] => [slot, `${slot - 2}d8`])), ["acid", "cold", "fire", "lightning"], { when: "against a creature within 15 feet" })),
+      ...remind("The ground within 15 feet is Difficult Terrain for your enemies.") },
   },
   "Conjure Woodland Beings": {
     effect: { duration: minutes(10), ...remind("At most once per turn, when the 10-foot Emanation moves onto a creature you see, or one enters it or ends a turn there, you can force the save. You can Disengage as a Bonus Action.") },
@@ -395,7 +397,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...impose("charmed"), ...repeat("wis"), ...remind("Before moving, it must use its action for a melee attack on a creature you choose; it acts normally if none is chosen or in reach. Take the Magic action on each of your turns or the spell ends.") },
   },
   "Crusader's Mantle": {
-    effect: { duration: minutes(1), ...remind("You and allies within 30 feet deal an extra 1d4 Radiant damage on weapon and Unarmed Strike hits.") },
+    effect: { duration: minutes(1), ...change(extra("1d4", "radiant", { with: HANDS })), ...remind("Only within 30 feet of the caster.") },
   },
   "Dancing Lights": {
     effect: { duration: minutes(1), ...remind("A Bonus Action moves the lights up to 60 feet. Each stays within 20 feet of another and vanishes beyond range.") },
@@ -485,7 +487,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: manual, ...remind("Count this caster's uses of this spell. Each cast after the first adds 25% to the risk of no answer. Reset after a long rest.") },
   },
   "Divine Favor": {
-    effect: { duration: minutes(1), ...remind("Your weapon hits deal an extra 1d4 Radiant damage.") },
+    effect: { duration: minutes(1), ...change(extra("1d4", "radiant", { with: WEAPON })) },
   },
   "Divine Smite": {
     note: "1d8 more against a Fiend or an Undead.",
@@ -571,14 +573,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Elemental Weapon": {
-    effect: { duration: minutes(60), ...remind("The weapon has +1 to attacks and 1d4 extra damage of the chosen element (slot 5-6: +2 and 2d4; slot 7+: +3 and 3d4).") },
-    variants: [
-      { name: "Acid", rules: { ...remind("+1 to attacks and 1d4 extra Acid damage (slot 5-6: +2 and 2d4; slot 7+: +3 and 3d4).") } },
-      { name: "Cold", rules: { ...remind("+1 to attacks and 1d4 extra Cold damage (slot 5-6: +2 and 2d4; slot 7+: +3 and 3d4).") } },
-      { name: "Fire", rules: { ...remind("+1 to attacks and 1d4 extra Fire damage (slot 5-6: +2 and 2d4; slot 7+: +3 and 3d4).") } },
-      { name: "Lightning", rules: { ...remind("+1 to attacks and 1d4 extra Lightning damage (slot 5-6: +2 and 2d4; slot 7+: +3 and 3d4).") } },
-      { name: "Thunder", rules: { ...remind("+1 to attacks and 1d4 extra Thunder damage (slot 5-6: +2 and 2d4; slot 7+: +3 and 3d4).") } },
-    ],
+    effect: { duration: minutes(60), ...remind("Choose the element.") },
+    variants: ["Acid", "Cold", "Fire", "Lightning", "Thunder"].map(name => ({ name, rules: { reminders: [], ...change(
+      toHit(growing("slot", [3, 1], [5, 2], [7, 3]), { with: ["this"] }), extra(growing("slot", [3, "1d4"], [5, "2d4"], [7, "3d4"]), name.toLowerCase(), { with: ["this"] })) } })),
   },
   "Elementalism": {
     effect: { duration: manual, ...remind("Choose the lasting creation and track its expiry.") },
@@ -601,8 +598,8 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   "Enlarge/Reduce": {
     effect: { duration: minutes(1) },
     variants: [
-      { name: "Enlarge", rules: { ...remind("One size larger. Advantage on Strength checks and saves. Hits with weapons resized with it, or with Unarmed Strikes, deal an extra 1d4.") } },
-      { name: "Reduce", rules: { ...remind("One size smaller. Disadvantage on Strength checks and saves. Hits with weapons resized with it, or with Unarmed Strikes, deal 1d4 less, to a minimum of 1.") } },
+      { name: "Enlarge", rules: { ...change(extra("1d4", undefined, { with: HANDS })), ...remind("One size larger, with its weapons. Advantage on Strength checks and saves.") } },
+      { name: "Reduce", rules: { ...change(extra("-1d4", undefined, { with: HANDS })), ...remind("One size smaller, with its weapons. Disadvantage on Strength checks and saves. A hit still deals at least 1.") } },
     ],
   },
   "Ensnaring Strike": {
@@ -740,7 +737,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(480), ...remind("Advantage on D20 Tests, and attack rolls against the target have Disadvantage. Ends if the spell is cast again.") },
   },
   "Fount of Moonlight": {
-    effect: { duration: minutes(10), ...defend({ resist: ["radiant"] }), ...remind("Melee hits add 2d6 Radiant. A Reaction after damage from a visible creature within 60 feet can force a save.") },
+    effect: { duration: minutes(10), ...defend({ resist: ["radiant"] }, extra("2d6", "radiant", { with: MELEE })), ...remind("A Reaction after damage from a visible creature within 60 feet can force a save.") },
     variants: [
       { name: "Retaliation", rules: { duration: next("source", "end"), concentration: false, ...defend(), ...impose("blinded"), ...remind("Blinded until the end of the caster's next turn.") } },
     ],
@@ -930,8 +927,8 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...defend({ conditionImmune: ["frightened"] }) },
   },
   "Hex": {
-    effect: { duration: minutes(60), ...remind(hexed("the chosen ability")) },
-    variants: ABILITIES.map(name => ({ name, rules: remind(hexed(name)) })),
+    effect: { duration: minutes(60), ...HEX, ...remind(hexed("the chosen ability")) },
+    variants: ABILITIES.map(name => ({ name, rules: { ...HEX, ...remind(hexed(name)) } })),
     bySlot: [{ from: 2, duration: minutes(240) }, { from: 3, duration: minutes(480) }, { from: 5, duration: minutes(1440) }],
   },
   "Hold Monster": {
@@ -972,7 +969,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Hunter's Mark": {
-    effect: { duration: minutes(60), ...remind("Your attack hits add 1d6 Force; Advantage on Perception and Survival to find the target. If it drops to 0 HP, a Bonus Action moves the mark to a creature you see in range. Keep the remaining time.") },
+    effect: { duration: minutes(60), ...change(extra("1d6", "force", { of: "caster" })), ...remind("The caster has Advantage on Perception and Survival to find the target. If it drops to 0 HP, a Bonus Action moves the mark to a creature you see in range. Keep the remaining time.") },
     bySlot: [{ from: 3, duration: minutes(480) }, { from: 5, duration: minutes(1440) }],
   },
   "Hypnotic Pattern": {
@@ -1095,7 +1092,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: manual, ...remind("Record message, trigger and whether it resets after playback.") },
   },
   "Magic Weapon": {
-    effect: { duration: minutes(60), ...remind("Use +2 at slots 3–5 or +3 above that. Clear on recast.") },
+    effect: { duration: minutes(60), ...change(...enchanted(growing("slot", [2, 1], [3, 2], [6, 3]))), ...remind("Clear on recast.") },
   },
   "Major Image": {
     effect: { duration: minutes(10), ...remind("A Magic action moves and changes the image. Touch or a Study action with Investigation against the spell DC reveals it. It can't deal damage or cause conditions.") },
@@ -1355,9 +1352,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [save(creatures(1), "con", effect("landed"))],
       to: [save(creatures(1), "con", effect("landed"), effect("resisted", "initial-success"))],
     },
-    effect: { duration: minutes(1), ...repeat("con"), ...remind("Disadvantage on Strength D20 Tests and subtract 1d8 from damage rolls.") },
+    effect: { duration: minutes(1), ...repeat("con"), ...change(extra("-1d8", undefined, { with: ANY_DAMAGE })), ...remind("Disadvantage on Strength D20 Tests.") },
     variants: [
-      { name: "Initial success", rules: { duration: next("source", "start"), saves: [], ...remind("Disadvantage on its next attack roll.") } },
+      { name: "Initial success", rules: { duration: next("source", "start"), saves: [], ...change(), ...remind("Disadvantage on its next attack roll.") } },
     ],
   },
   "Ray of Frost": {
