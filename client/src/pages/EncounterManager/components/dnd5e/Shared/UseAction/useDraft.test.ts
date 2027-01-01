@@ -31,6 +31,19 @@ test("a request on the caster and with two added hits opens with each at its own
   expect(settled).toMatchObject({ active: -1, rows: [{ target: 9 }], added: [{ targets: [2] }, { targets: [2] }] });
 });
 
+test("a hit adds a save for the same Heightened target, without carrying the GM's attack mode", () => {
+  const targets = { who: "creatures", count: null } as const;
+  const rows: RowDraft[] = [{ step: 0, target: 2, mark: "heightened", mode: "higher", outcome: "landed" }];
+  const draft = settleDraft({ ...newDraft(), rows }, [2], {
+    rules: { marks: [{ mark: "heightened", name: "Heightened Spell", limit: 1 }], steps: [
+      { targets, test: { kind: "attack", reach: "ranged" }, results: [] },
+      { targets, test: { kind: "save", ability: "con" }, results: [] },
+    ] },
+    scale: { level: 1, castLevel: 1, characterLevel: 1, modifier: 0 }, steps: [0, 1], actorId: 9, outcomeOf: row => row.outcome,
+  });
+  expect(draft.rows[1]).toEqual({ step: 1, target: 2, mark: "heightened" });
+});
+
 test("a ruling stands when only the names behind a defense change", () => {
   const rules: UseRules = { steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["slashing"], amount: { flat: { base: 9 } } }] }] };
   const ruled = (rows: RowDraft[], kind: string, sources: string[]) => {

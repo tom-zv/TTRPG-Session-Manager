@@ -6,7 +6,7 @@ import { diceOf, targetLimit, type UseScale } from "shared/domain/encounters/dnd
 import type { ItemRecord } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { ItemCast } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import type { AddedResult, EffectPick, ExtraAmount, GivenNumbers, UseEffect, UseExtra, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { gets, isBareEffect, isDerived, landedOn, ownSteps, type WholeRules } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { canMark, gets, isBareEffect, isDerived, landedOn, ownSteps, type WholeRules } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { lowers, type DealtResult, type UseCount } from "shared/domain/encounters/dnd5e/useAction/hits.js";
@@ -35,6 +35,8 @@ export interface ReadyDraft extends AmountDraft { result?: number; types?: strin
 export interface Ruling { text: string; on?: string }
 
 export interface RowDraft {
+  mark?: UseRow["mark"];
+  mode?: UseRow["mode"];
   step: number;
   target: number;
   outcome?: UseOutcome;
@@ -52,7 +54,7 @@ export interface RowDraft {
   /** What the board answered by itself when this was filled in, from its HP or as nobody rolls. */
   known?: UseOutcome;
   /** The die this mark or attack was rolled with here. */
-  rolled?: { text: string; total: number };
+  rolled?: { text: string; total: number; keep?: UseRow["mode"] };
 }
 
 /** One added result for several targets. */
@@ -133,7 +135,7 @@ export const addedSlot = (index: number) => -1 - index;
 export const totalKey = (step: number, result: number) => `${step}:${result}`;
 export const unique = <T,>(values: readonly T[]) => [...new Set(values)];
 
-const isBlank = ({ outcome, results, extra, ready, ticked, attack, ruling }: RowDraft) => !outcome && !results && !extra && !ready && !ticked && !attack && !ruling;
+const isBlank = ({ mark, mode, outcome, results, extra, ready, ticked, attack, ruling }: RowDraft) => !mark && !mode && !outcome && !results && !extra && !ready && !ticked && !attack && !ruling;
 
 /** One extra that a reason names. `text`: what was rolled, or its plain number until somebody says otherwise. */
 export interface ReadyExtra extends ReadyDraft { key: string; source: string; dice?: { count: number; sides: number };
@@ -269,6 +271,14 @@ export function settleDraft(use: ActionDraft, ids: number[], { rules, scale, ste
     if (limit !== null && here.length) filled[step] = limit;
     return next;
   }
+  // A hit can add its saving throw after the creature was marked on the attack.
+  if (rules.marks) {
+    const marks = new Map(rows.filter(row => row.mark).map(row => [row.target, row.mark]));
+    rows.forEach((row, index) => {
+      const mark = marks.get(row.target);
+      if (mark && !row.mark && canMark(rules.steps[row.step], mark, row.target === actorId)) rows[index] = { ...row, mark };
+    });
+  }
   return { ...use, active, raising, rows, filled, added: use.added.map((group, index) => addedSlot(index) === active ? { ...group, targets: here } : group) };
 }
 
@@ -303,7 +313,7 @@ export const takesExtra = ({ test }: UseStep, outcome?: UseOutcome) => test?.kin
 
 /** Whether a step asks for one amount for everybody. Once all are marked, a roll that nobody takes is not asked for. */
 export const asksTotal = ({ test, results }: UseStep, at: number, rows: readonly RowDraft[], outcomeOf: (row: RowDraft) => UseOutcome | undefined) =>
-  test?.kind !== "attack" && (results[at].if === undefined || rows.some(row => row.results?.[at]?.applies)) && !(test && rows.length && rows.every(row => { const outcome = outcomeOf(row); return outcome && !gets(results[at], outcome, row.results?.[at]?.applies); }));
+  test?.kind !== "attack" && (results[at].if === undefined || rows.some(row => row.results?.[at]?.applies)) && !(test && rows.length && rows.every(row => { const outcome = outcomeOf(row); return outcome && !gets(results[at], outcome, row.results?.[at]?.applies, row.mark); }));
 
 export type Answers = {
   answers: UseAnswers;
@@ -345,7 +355,7 @@ export function answersOf(use: ActionDraft, { rules, scale, steps, effect, membe
     const outcome = test ? outcomeOf(row) : undefined;
     const results = found.flatMap((entry, result) => {
       const { text, applies, replace, damageType: own, ends } = row.results?.[result] ?? {};
-      const taken = gets(entry, outcome, applies);
+      const taken = gets(entry, outcome, applies, row.mark);
       const value = taken ? amount(text) : undefined;
       // Without a total the chosen type has no other place to travel in.
       const damageType = !taken && (!test || outcome) ? undefined : own ?? (totals.some(total => total.step === row.step && total.result === result) ? undefined : use.totals[totalKey(row.step, result)]?.damageType);
@@ -359,7 +369,7 @@ export function answersOf(use: ActionDraft, { rules, scale, steps, effect, membe
       if (value && part.types && !part.damageType) problem ??= part.source === GONE ? "Choose the damage type of the line that is no longer in use." : `Choose the damage type of ${part.source}.`;
       return value === undefined ? [] : [{ damageType: part.damageType ?? null, amount: value, ...(part.key !== undefined && { from: part.key }), ...(part.result !== undefined && { result: part.result }) }];
     }) : undefined;
-    return { step: row.step, target: memberOf(row.target)!, ...(outcome && { outcome }), ...(row.attack && asksWeapon(row) && { attack: row.attack, ...(row.item !== undefined && { item: row.item }) }), ...(results.length && { results }), ...(extra?.length && { extra }) };
+    return { step: row.step, target: memberOf(row.target)!, ...(row.mark && { mark: row.mark }), ...(row.mode && { mode: row.mode }), ...(outcome && { outcome }), ...(row.attack && asksWeapon(row) && { attack: row.attack, ...(row.item !== undefined && { item: row.item }) }), ...(results.length && { results }), ...(extra?.length && { extra }) };
   });
   const addedFrom: Answers["addedFrom"] = [];
   const added = use.added.flatMap((group, index): AddedResult[] => {
@@ -444,7 +454,7 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
     payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { record: recordOf(source), castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
     totals: Object.fromEntries(totals.map(({ step, result, amount, damageType }) => [totalKey(step, result), { text: String(amount), damageType }])),
     ...(effect?.kind === "own" && { variant: effect.variant }),
-    rows: rows.map(({ step, target, outcome, attack, item, results, extra, finalDamage }) => ({ step, target: target.instanceId, outcome, ...(attack && { attack }), ...(item !== undefined && { item }),
+    rows: rows.map(({ step, target, mark, mode, outcome, attack, item, results, extra, finalDamage }) => ({ step, target: target.instanceId, outcome, ...(mark && { mark }), ...(mode && { mode }), ...(attack && { attack }), ...(item !== undefined && { item }),
       ...(results && { results: Object.fromEntries(results.map(({ result, amount, damageType, applies, replace, ends }) => [result, { ...typed(amount), damageType, applies, replace, ends }])) }),
       ...extrasOf(extra),
       ...(finalDamage !== undefined && { ruling: { text: String(finalDamage) } }) })),

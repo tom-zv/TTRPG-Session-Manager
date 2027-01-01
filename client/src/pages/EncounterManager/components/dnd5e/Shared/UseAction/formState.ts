@@ -219,9 +219,10 @@ export function useForm(props: FormProps) {
   const leaves = steps.filter(step => step < ownSteps(rules)).flatMap(step => rules.steps[step].results.filter(result => result.kind === "effect"));
   const effect = leaves.length ? base.effect : null;
   /** What the board answers by itself: its HP against a limit, or a save that nobody rolls. */
-  const boardAnswer = ({ step, target }: RowDraft): UseOutcome | undefined => {
+  const boardAnswer = ({ step, target, mark }: RowDraft): UseOutcome | undefined => {
     const test = rules.steps[step].test, member = memberOf(target);
     if (!isGm || !member) return undefined;
+    if (mark === "careful" && test?.kind === "save") return "resisted";
     return test?.kind === "hp" ? member.currentHp <= test.atMost ? "landed" : "resisted" : test?.kind === "save" ? savingThrow(member, test.ability, isSpell).outcome : undefined;
   };
   /** The board answers something else since this was filled in. */
@@ -235,7 +236,7 @@ export function useForm(props: FormProps) {
   /** The damage that a row gets, or while nobody has marked it all that it could. */
   const dealsOn = (row: RowDraft) => rules.steps[row.step].results.flatMap((result, at): DealtResult[] => {
     const own = row.results?.[at], outcome = markOf(row);
-    if (result.kind !== "damage" || !(rules.steps[row.step].test && !outcome ? result.if === undefined ? own?.applies !== false : own?.applies : gets(result, outcome, own?.applies))) return [];
+    if (result.kind !== "damage" || !(rules.steps[row.step].test && !outcome ? result.if === undefined ? own?.applies !== false : own?.applies : gets(result, outcome, own?.applies, row.mark))) return [];
     return [{ result: at, type: own?.damageType ?? use.totals[totalKey(row.step, at)]?.damageType ?? (result.damageTypes.length === 1 ? result.damageTypes[0] : undefined) }];
   });
   const hitsOn = (row: RowDraft, ticked = tickedOf(row)) => hitter && hitsOfUse(rules.steps[row.step], hitter, { target: row.target, ticked, deals: dealsOn(row) });
@@ -298,7 +299,7 @@ export function useForm(props: FormProps) {
     const found = use.rows.filter(row => row.step === step);
     return rules.steps[step].results.some((result, at) => result.kind === "effect" && (!found.length || found.some(row => {
       const outcome = markOf(row), applies = row.results?.[at]?.applies;
-      return rules.steps[step].test && !outcome ? result.if === undefined || !!applies : gets(result, outcome, applies);
+      return rules.steps[step].test && !outcome ? result.if === undefined || !!applies : gets(result, outcome, applies, row.mark);
     })));
   });
   /** What fits how somebody fared and does not land on them, as nobody ticked that its own condition is met. */
@@ -391,11 +392,16 @@ export function useForm(props: FormProps) {
     const takes = (picks: typeof options) => castOptions?.choices.some(row => row.rule.takes && picks.some(pick => sameChoice(row.pick, pick)));
     const clear = <T extends { damageType?: string }>(values: Record<string, T>) =>
       Object.fromEntries(Object.entries(values).map(([key, entry]) => [key, { ...entry, damageType: undefined }]));
-    edit({ options, ...(takes(before) !== takes(options) && { spends: undefined }),
+    const swapped = !sameJson(swap(before) ?? null, swap(options) ?? null);
+    const selected = castOptions?.choices.filter(choice => options.some(pick => sameChoice(choice.pick, pick))).map(choice => choice.rule.change);
+    const rows = use.rows.flatMap(row => {
+      if (row.step === rules.markStep && !selected?.includes("heightened")) return [];
+      const removed = row.mark && !selected?.includes(row.mark);
+      return [{ ...row, ...(removed && { mark: undefined, known: undefined }), ...(swapped && row.results && { results: clear(row.results) }) }];
+    });
+    edit({ options, rows, ...(takes(before) !== takes(options) && { spends: undefined }),
       ...(pins && { pins: { ...pins, castLevel: undefined } }),
-      ...(!sameJson(swap(before) ?? null, swap(options) ?? null) && {
-        totals: clear(use.totals), rows: use.rows.map(row => !row.results ? row : { ...row, results: clear(row.results) }),
-      }) });
+      ...(swapped && { totals: clear(use.totals) }) });
   };
   /** A number the stat block leaves out. The saves rolled here are judged by the DC as it is now. */
   const give = (key: keyof GivenNumbers, text: string) => {

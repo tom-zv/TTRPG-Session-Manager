@@ -101,6 +101,9 @@
 .step > :is(.tick, .choices, .hint), .scroll > :is(.hint, .warn) { padding: 6px 16px; }
 .choices { display: grid; }
 
+.rollOptions { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.rollOptions .tick { min-height: var(--control-h-lg); }
+.targetLine { flex-wrap: wrap; }
 .targetLine .identity { min-width: 84px; }
 .amount .identity { min-width: 72px; }
 .amount select { flex: 0 1 130px; }
@@ -198,5 +201,4 @@
 @media (pointer: coarse) {
   .surface :is(select, input[type="search"]), .surface :global(.btn), .marks button, .targets button, .tick, .amount input { min-height: 44px; }
   .surface :is(select, textarea) { font-size: var(--fs-base); }
-  .targetLine { flex-wrap: wrap; }
 }

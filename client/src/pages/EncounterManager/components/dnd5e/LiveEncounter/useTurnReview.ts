@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { RollMode } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { SaveResolution } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { scheduleOf, type PlannedReminder, type ReminderAnswer } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
@@ -196,6 +197,7 @@ export function useTurnReview(options: Options) {
   const marks: SaveMarks = {
     answers: work.answers, busy, lost: work.lost,
     choose: (chosen, outcome) => mark(answers => answer(answers, chosen, outcome)),
+    mode: (row, mode) => mark(answers => ({ ...answers, [row.key]: { ...answerFor(answers, row), signature: row.signature, mode } })),
     roll: (row, text, detail) => mark(answers => rollFor(answers, row, text, detail)),
     fill: chosen => mark(answers => failBlanks(answers, chosen)),
     unfill: chosen => mark(answers => answer(answers, filledIn(answers, chosen))),
@@ -236,6 +238,7 @@ export interface SaveMarks {
   /** How many answers went with a check that is gone. */
   lost: number;
   choose: (rows: SaveRow[], outcome?: SaveOutcome) => void;
+  mode: (row: SaveRow, mode?: RollMode) => void;
   roll: (row: SaveRow, text: string, detail?: string) => void;
   fill: (rows: SaveRow[]) => void;
   unfill: (rows: SaveRow[]) => void;

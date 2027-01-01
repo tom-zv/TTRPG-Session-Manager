@@ -6,7 +6,7 @@ import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.j
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
 import { rollNotes, rollText, type RollCard } from "shared/domain/dnd5e/rollNumbers.js";
-import { savingThrow, type D20 } from "../../Shared/UseAction/saves.js";
+import { rollChoice, savingThrow, type D20, type SaveReasons } from "../../Shared/UseAction/saves.js";
 import { knownSource } from "../../Shared/Effects/causes.js";
 import { memberLabel, shownEffectName } from "../../Shared/Effects/useEffectPicker.js";
 import { copyTag } from "../../Shared/turnText.js";
@@ -42,6 +42,7 @@ export interface SaveRow extends SaveText {
   bonus?: number;
   card?: RollCard;
   dice?: D20;
+  reasons?: SaveReasons;
   guidance?: string;
   final?: boolean;
 }
@@ -151,8 +152,10 @@ export function saveRows(effects: EffectsState, due: PendingEffect[], members: D
   const rolls = new Map(checks.flatMap(prompt => {
     const member = actors.get(prompt.instanceId)!;
     if (!exact(member)) return [];
-    const spell = prompt.reason !== "concentration" && effects.applications.find(app => app.id === prompt.applicationId)?.preset?.kind === "spell";
-    return [[prompt.id, savingThrow(member, prompt.save.ability, spell, prompt.reason === "concentration")] as const];
+    const app = effects.applications.find(row => row.id === prompt.applicationId);
+    const concentration = prompt.reason === "concentration";
+    const heightened = !concentration && app?.recipients.find(row => row.id === prompt.recipientId)?.heightened;
+    return [[prompt.id, savingThrow(member, prompt.save.ability, !concentration && app?.preset?.kind === "spell", { concentration, heightened })] as const];
   }));
   const modifier = (_: DnD5eEntity, { id }: PendingEffect) => {
     const card = rolls.get(id)?.card;
@@ -164,9 +167,10 @@ export function saveRows(effects: EffectsState, due: PendingEffect[], members: D
     const roll = rolls.get(prompt.id), card = roll?.card;
     const dice = gm ? roll?.dice : undefined;
     const shown = modifier(member, prompt);
-    const guidance = [roll?.outcome ? roll.detail : roll?.rule, card && rollNotes(card, !dice || prompt.save.dc === null)].filter(Boolean).join(" · ");
+    const guidance = [!gm && roll?.reasons && rollChoice({ ...roll.reasons, player: false }).text, roll?.outcome ? roll.detail : roll?.rule, card && rollNotes(card, !dice || prompt.save.dc === null)].filter(Boolean).join(" · ");
     return { ...texts.get(prompt.id)!, prompt, projected, key: saveKey(prompt, projected),
-      signature: saveSignature(effects, prompt, member, shown, projected, concentrationLoss, [card?.calls, roll?.rule, roll?.outcome]),
+      signature: saveSignature(effects, prompt, member, shown, projected, concentrationLoss, [card?.calls, roll?.rule, roll?.outcome, roll?.reasons]),
+      reasons: roll?.reasons,
       rule: saveRule(prompt, concentrationLoss), guidance, card, dice, modifier: shown, bonus: card?.total,
       final: !!(card?.dice.length || card?.calls.length),
       ...(prompt.reason === "concentration" && concentrationLoss && { ends: true as const }) };

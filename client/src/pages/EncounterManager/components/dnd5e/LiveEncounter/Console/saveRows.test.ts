@@ -10,6 +10,7 @@ import { afterDamage, pendingForTurn } from "shared/domain/encounters/dnd5e/comb
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { state, withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { answer, blanksOf, canceledBy, failBlanks, filledIn, matchAnswers, rollFor, settle, type SaveAnswers } from "./saveAnswers.js";
+import { rollD20, savingThrow } from "../../Shared/UseAction/saves.js";
 import { saveRows } from "./saveRows.js";
 
 const NAMES = ["Captain", "Seren", "Seren", "Rook"];
@@ -158,4 +159,29 @@ test("a signed total with dice is final, and a later save uses the current effec
     expect(settle(answers, [row]).resolutions).toEqual([{ pendingId: row.prompt.id, revision: 1, outcome }]);
     expect(matchAnswers(answers, list(roar)).answers[row.key].changed).toBe(true);
   }
+});
+
+test("repeat saves follow the Heightened recipient each round, never the caster's concentration", () => {
+  const effects = changeEffects(normalizeEffects(board), board, { type: "apply", source: 0, targets: [{ instanceId: 0 }, { instanceId: 1 }],
+    heightened: [0], preset: { name: "Hold", saves: [rule], concentration: true } })!;
+  for (const currentRound of [1, 2]) {
+    const rows = list(effects, people(), { ...board, currentRound });
+    expect(rows.map(row => [row.prompt.instanceId, row.dice?.keep])).toEqual([[0, "lower"], [1, undefined]]);
+  }
+  const [hit] = list(afterDamage(effects, 0, 8, false));
+  expect(hit.prompt.reason).toBe("concentration");
+  expect(hit.dice?.keep).toBeUndefined();
+});
+
+test("one source cancels every opposing source, including Heightened and the GM's choice", () => {
+  const [target] = people({ conditions: [{ name: "Restrained", duration: null, startedOnRound: null }],
+    saves: { dex: "+2" }, traits: [{ name: "Magic Resistance", description: "" }] });
+  const save = (mode?: "higher" | "lower") => savingThrow(target, "dex", true, { heightened: true, mode }).dice!;
+  for (const dice of [save(), save("lower"), save("higher")]) {
+    const rolls = [14, 2];
+    expect(rollD20(dice, () => rolls.shift()!).natural).toBe(14);
+    expect(rolls).toEqual([2]);
+  }
+  const rolls = [14, 2];
+  expect(rollD20(savingThrow({ ...target, traits: [] }, "dex", true).dice!, () => rolls.shift()!).natural).toBe(2);
 });

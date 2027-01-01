@@ -1,5 +1,7 @@
 import { useContext, useLayoutEffect, useState, useRef, type ReactNode } from "react";
-import { rollD20, saveDice } from "../../Shared/UseAction/saves.js";
+import type { RollMode } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import { RollSwitch } from "../../Shared/UseAction/RollSwitch.js";
+import { rollChoice, rollD20, saveDice } from "../../Shared/UseAction/saves.js";
 import { hitCallText } from "src/pages/Compendium/components/ArmorCard/HitCard.js";
 import { FiShield } from "react-icons/fi";
 import { EffectBoard } from "../../Shared/Effects/useEffectPicker.js";
@@ -23,10 +25,14 @@ export function SaveList({ rows, marks, outcome }: { rows: SaveRow[]; marks: Sav
       {group.length > 1 && <GroupBar rows={group} marks={marks} />}
       {group.map(row => {
         const given = answerFor(answers, row), off = outcome.canceled.has(row.key), gone = outcome.gone.has(row.key);
-        return <SaveLine key={row.key} row={row} inactive={off} changed={given?.changed} note={[lineFor(board, row, answers, outcome), !off && !gone && row.guidance, given?.detail].filter(Boolean).join(" · ")}
-          bad={!off && isInvalid(given)}>
+        const choice = row.reasons && rollChoice(row.reasons, given?.mode);
+        const reroll = given?.roll && choice?.keep !== rollChoice(row.reasons ?? {}, given.rolledWith).keep;
+        const note = [lineFor(board, row, answers, outcome), !off && !gone && choice?.text, !off && !gone && row.guidance,
+          given?.detail, reroll && "Roll mode changed. Roll again to use it."].filter(Boolean).join(" · ");
+        return <SaveLine key={row.key} row={row} inactive={off} changed={given?.changed} note={note} bad={!off && isInvalid(given)}>
           <div className={styles.controls}>
-            {rollable(row) && <Die key={row.signature} row={row} marks={marks} disabled={busy || off} />}
+            {choice && <RollSwitch label={row.label} disabled={busy || off} mode={given?.mode} change={mode => marks.mode(row, mode)} />}
+            {rollable(row) && <Die key={row.signature} row={row} keep={choice?.keep} marks={marks} disabled={busy || off} />}
             <div className={styles.pick}>
               {CHOICES.map(choice => (choice !== "later" || row.prompt.status === "due") &&
                 <button key={choice} type="button" data-choice={choice} disabled={busy || off} aria-pressed={!off && given?.outcome === choice}
@@ -62,7 +68,7 @@ function GroupBar({ rows, marks }: { rows: SaveRow[]; marks: SaveMarks }) {
   </div>;
 }
 
-function Die({ row, marks, disabled }: { row: SaveRow; marks: SaveMarks; disabled: boolean }) {
+function Die({ row, keep, marks, disabled }: { row: SaveRow; keep?: RollMode; marks: SaveMarks; disabled: boolean }) {
   const given = answerFor(marks.answers, row), total = rollTotal(row, given?.roll);
   const [ticked, setTicked] = useState<string[]>([]);
   const { dice, card } = row, label = row.final ? "Total" : "d20";
@@ -71,7 +77,7 @@ function Die({ row, marks, disabled }: { row: SaveRow; marks: SaveMarks; disable
       <input type="checkbox" disabled={disabled} checked={ticked.includes(call.key)} onChange={event => setTicked(event.target.checked
         ? [...ticked, call.key] : ticked.filter(key => key !== call.key))} />{hitCallText(call, "to save")}</label>)}
     {dice && card && <button type="button" disabled={disabled} onClick={once(() => {
-      const result = rollD20(saveDice(card, ticked, dice.keep));
+      const result = rollD20(saveDice(card, ticked, keep));
       marks.roll(row, String(row.final ? result.total : result.natural), result.text);
     })}>Roll</button>}
     <div className={styles.die}>

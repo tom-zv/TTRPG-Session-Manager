@@ -1216,3 +1216,82 @@ test("a player's transmuted Fireball reaches review with its new type and withou
   expect(gm.getByRole("textbox", { name: "Cold damage" })).toHaveValue("29");
   expect(gm.getByRole("combobox", { name: "With" })).toBeDisabled();
 });
+
+const targeting = (): PcSheet => trained([
+  { key: "careful", name: "Careful Spell", onCast: { group: "metamagic", change: "careful" }, cost: { pool: "breath", amount: 1 }, steps: [] },
+  { key: "heightened", name: "Heightened Spell", onCast: { group: "metamagic", change: "heightened" }, cost: { pool: "breath", amount: 2 }, steps: [] },
+]);
+
+test("Careful travels without a save, then spares the chosen target even when the GM rolls for the rest", async () => {
+  table.sheet = targeting();
+  const player = open("phone"), form = await useSpell(player.user, "Fireball");
+  await player.user.click(form.getByRole("checkbox", { name: /Careful Spell/ }));
+  await choose(player.user, form, "Goblin", "Orc");
+  await player.user.click(form.getByRole("checkbox", { name: "Careful Spell for Goblin" }));
+  expect(form.queryByText(/Saved/)).toBeNull();
+  expect(form.queryByRole("combobox", { name: /Roll mode/ })).toBeNull();
+  await type(player.user, form.getByRole("textbox", { name: "Fire damage" }), "29");
+  await send(player.user, form);
+  const intent = await sentIntent();
+  expect(intent.rows).toEqual([{ step: 0, target: copy(GOBLIN), mark: "careful" }, { step: 0, target: copy(ORC) }]);
+  player.view.unmount();
+  table.proposals = [fireball({}, intent)];
+  const { user } = open("gm"), gm = await review(user);
+  expect(mark(gm, "Goblin", "Saved")).toHaveAttribute("aria-pressed", "true");
+  await user.click(gm.getByRole("button", { name: /for the rest$/ }));
+  expect(gm.getByRole("group", { name: "Goblin" })).not.toHaveTextContent(/ = |14 fire/i);
+  await user.click(mark(gm, "Goblin", "Failed"));
+  expect(mark(gm, "Goblin", "Failed")).toHaveAttribute("aria-pressed", "true");
+  await user.click(mark(gm, "Goblin", "Saved"));
+  await send(user, gm);
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].defenses?.map(row => row.facts.targetId)).toEqual([ORC]);
+});
+
+test("Heightened rolls two dice until the GM adds Advantage, keeping the old roll until the next press", async () => {
+  table.sheet = targeting();
+  const { user } = open("gm"), form = await useSpell(user, "Fireball", "gm");
+  await user.click(form.getByRole("checkbox", { name: /Heightened Spell/ }));
+  await choose(user, form, "Goblin", "Neris");
+  await user.click(form.getByRole("checkbox", { name: "Heightened Spell for Goblin" }));
+  await user.click(form.getByRole("checkbox", { name: "Heightened Spell for Neris Voss" }));
+  expect(form.getByText(/2 chosen, normally up to 1/)).toBeVisible();
+  expect(form.getByText(/Player rolls · Disadvantage/)).toBeVisible();
+  const target = within(form.getByRole("group", { name: "Goblin" }));
+  const roll = target.getByRole("button", { name: "Roll d20 for Goblin" });
+  await user.click(roll);
+  const previous = target.getByText(/^\d+, \d+ →/).textContent!;
+  await user.selectOptions(target.getByRole("combobox"), "higher");
+  expect(target.getByText(previous)).toBeVisible();
+  expect(target.getByText(/Roll mode changed/)).toBeVisible();
+  expect(target.getByText(/Normal \(cancel\)/)).toBeVisible();
+  await user.click(roll);
+  expect(target.getByText(/^\d+ [−+]\d+ =/)).toBeVisible();
+  expect(target.queryByText(/Roll mode changed/)).toBeNull();
+});
+
+test("the GM can roll an attack with Disadvantage and change the mode without rerolling", async () => {
+  const { user } = open("gm"), form = await useSpell(user, "Starry Wisp", "gm");
+  await choose(user, form, "Goblin");
+  const mode = form.getByRole("combobox", { name: "Roll mode for Goblin" });
+  await user.selectOptions(mode, "lower");
+  await user.click(form.getByRole("button", { name: "Roll d20 for Goblin" }));
+  const previous = form.getByText(/^\d+, \d+ →/).textContent!;
+  await user.selectOptions(mode, "higher");
+  expect(form.getByText(previous)).toBeVisible();
+  expect(form.getByText(/Roll mode changed/)).toBeVisible();
+});
+
+test("a later area save remembers only the original Heightened creature", async () => {
+  board("Moonfire", 0, { turn: ORC, cast: { heightened: [ORC], rules: { steps: [
+    { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] },
+    { when: ["targetTurnStart"], targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" }, results: [] },
+  ], effect: { duration: { kind: "manual" } } } } });
+  const { user } = open("gm", false);
+  const steps = within(await screen.findByRole("group", { name: "Later steps of Moonfire" }));
+  await user.click(steps.getByRole("button", { name: "Start of its turn" }));
+  const form = await formOf("Moonfire");
+  await choose(user, form, "Goblin");
+  expect(form.getByRole("group", { name: "Orc" })).toHaveTextContent("Disadvantage · Heightened");
+  expect(form.getByRole("group", { name: "Goblin" })).not.toHaveTextContent("Heightened");
+});

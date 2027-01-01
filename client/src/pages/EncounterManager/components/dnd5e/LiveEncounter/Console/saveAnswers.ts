@@ -1,4 +1,5 @@
 import type { SaveResolution } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import type { RollMode } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import type { SaveRow } from "./saveRows.js";
 
 /** `later` leaves the check in Pending, as no answer does. */
@@ -13,6 +14,8 @@ export interface SaveAnswer {
   final?: boolean;
   detail?: string;
   roll?: string;
+  mode?: RollMode;
+  rolledWith?: RollMode;
   /** Set by "Fail remaining", not by hand. */
   filled?: true;
   /** It was answered, and the check has changed since. The answer is gone. */
@@ -63,7 +66,8 @@ export function matchAnswers(answers: SaveAnswers, rows: SaveRow[], unsure?: Rea
 export function answer(answers: SaveAnswers, rows: SaveRow[], outcome?: SaveOutcome): SaveAnswers {
   const next = { ...answers };
   for (const { key, signature } of rows) {
-    if (outcome) next[key] = { signature, outcome };
+    const mode = next[key]?.mode;
+    if (outcome || mode) next[key] = { signature, outcome, mode };
     else delete next[key];
   }
   return next;
@@ -73,7 +77,8 @@ export function rollFor(answers: SaveAnswers, row: SaveRow, text: string, detail
   const roll = text.trim().replace("−", "-"), { dc } = row.prompt.save;
   if (!roll) return answer(answers, [row]);
   const total = rollTotal(row, roll);
-  return { ...answers, [row.key]: { signature: row.signature, roll, final: row.final, detail,
+  const mode = answerFor(answers, row)?.mode;
+  return { ...answers, [row.key]: { signature: row.signature, roll, final: row.final, detail, mode, rolledWith: mode,
     ...(total !== undefined && dc !== null && { outcome: total >= dc ? "success" as const : "failure" as const }) } };
 }
 
@@ -94,7 +99,7 @@ export const blanksOf = (answers: SaveAnswers, rows: SaveRow[]) => {
 
 /** Fails the checks nobody answered, and remembers which. */
 export const failBlanks = (answers: SaveAnswers, rows: SaveRow[]): SaveAnswers =>
-  ({ ...answers, ...Object.fromEntries(blanksOf(answers, rows).map(({ key, signature }) => [key, { signature, outcome: "failure", filled: true }])) });
+  ({ ...answers, ...Object.fromEntries(blanksOf(answers, rows).map(({ key, signature }) => [key, { signature, mode: answers[key]?.mode, outcome: "failure", filled: true }])) });
 export const filledIn = (answers: SaveAnswers, rows: SaveRow[]) => rows.filter(row => answerFor(answers, row)?.filled);
 
 /** What these answers would send, in the order shown, and what they leave. */

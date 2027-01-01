@@ -193,7 +193,9 @@
 /* What a save is answered with: a d20 against its DC, or the result itself. */
 .controls {
   display: flex;
-  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 62%;
   align-items: center;
   align-self: center;
   gap: 10px;

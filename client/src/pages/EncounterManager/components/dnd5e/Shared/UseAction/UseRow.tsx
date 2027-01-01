@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FiMinus, FiPlus, FiSliders } from "react-icons/fi";
 import { GiDiceTwentyFacesTwenty } from "react-icons/gi";
-import { allows, gets, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { allows, canMark, gets, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { conditionText } from "shared/domain/dnd5e/useRulesText.js";
 import { dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -14,13 +14,14 @@ import type { Board } from "../Effects/useEffectPicker.js";
 import { AmountLine, MARKS, resultLabel, TypeSelect } from "./Fields.js";
 import { conditionOptions, conditionPicks, endOptions, type Outcome } from "./outcomes.js";
 import { rollNotes, type RollCard } from "shared/domain/dnd5e/rollNumbers.js";
-import { evasionText, rollD20, saveOutcome, type D20 } from "./saves.js";
+import { evasionText, rollChoice, rollD20, saveOutcome, type D20 } from "./saves.js";
 import { lowers } from "shared/domain/encounters/dnd5e/useAction/hits.js";
 import { isPcUnarmedStrike } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
 import { hitAmountText } from "shared/domain/dnd5e/statChange.js";
 import { attackText, hitCallText, typeText } from "src/pages/Compendium/components/ArmorCard/HitCard.js";
 import { hasAmount, resultOf, rolls, takesExtra, tickedOf, unique, type AmountDraft, type RowDraft } from "./useDraft.js";
 import type { Form } from "./formState.js";
+import { RollSwitch } from "./RollSwitch.js";
 import s from "./UseAction.module.css";
 
 type Own = NonNullable<RowDraft["results"]>[number];
@@ -64,7 +65,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
     if (Object.values(next).every(value => value === undefined || value === "")) delete all[at];
     change({ results: Object.keys(all).length ? all : undefined });
   };
-  const counts = (at: number) => gets(results[at], outcome, row.results?.[at]?.applies);
+  const counts = (at: number) => gets(results[at], outcome, row.results?.[at]?.applies, row.mark);
   const perRow = (at: number) => attack || ("shared" in results[at] && !!results[at].shared);
   /** Has an amount of its own in place of the common one, or with `any` could have. */
   const hasOwn = (at: number, any = false) => counts(at) && hasAmount(results[at]) && !perRow(at) && (any || !!row.results?.[at]?.text);
@@ -80,7 +81,9 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
   const ruled = attack ? rows : same;
   const hits = form.hitsOn(row);
   const bonus = attack ? form.attackOn(row) : undefined;
-  const dice: D20 | undefined = form.waits ? undefined : save?.dice ?? (bonus !== undefined ? { bonus, dice: hits?.attack.dice } : undefined);
+  const dice: D20 | undefined = form.waits ? undefined : save?.dice ?? (bonus !== undefined ? { bonus, keep: rollChoice({}, row.mode).keep, dice: hits?.attack.dice } : undefined);
+  const marks = rules.marks?.filter(({ mark }) => canMark(rules.steps[row.step], mark, row.target === form.actor.instanceId));
+  const changedRoll = row.rolled && row.rolled.keep !== dice?.keep;
   const hurts = takesExtra(rules.steps[row.step], outcome);
   const asksWeapon = form.asksWeapon(row);
   const ready = hurts ? form.extrasFor(row) : [], lowered = hurts ? (hits?.damage.counts ?? []).filter(lowers) : [];
@@ -112,7 +115,8 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
     <div className={s.targetLine}>
       <div className={s.identity}><strong>{name}{!test && rows.length > 1 && ` × ${rows.length}`}</strong>
         {attack && isGm && member && <span>AC <ArmorValue ac={member.ac} card={member.armorCard} />{sentAc !== undefined && sentAc !== member.ac && ` now, ${sentAc} when sent`}</span>}
-        {(row.rolled ?? save?.detail) && <span>{row.rolled?.text ?? save?.detail}</span>}
+        {save && <span>{row.mark === "careful" && outcome === "resisted" ? "Careful · Saved" : save.detail}</span>}
+        {row.rolled && <span>{row.rolled.text}</span>}
         {save?.card && <small>{rollNotes(save.card, !save.dice)}</small>}
         {!save && !row.rolled && !outcome && dice && (dice.dice?.length || attack && form.attackAt(row.step) === undefined) ? <span>{attackText(dice.bonus, { dice: [...dice.dice ?? []] })}</span> : null}
         {save && test?.kind === "save" && test.ability === "dex" && results.some(result => result.kind === "damage" && result.half) && member && <Evasion viewer={form.board.viewer} member={member} />}</div>
@@ -135,6 +139,17 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
         }} />
       </>}
     </div>
+    {(first && !!marks?.length || isGm && (attack || save)) && <div className={s.rollOptions}>
+      {first && marks?.map(({ mark, name: option }) => <label className={s.tick} key={mark}>
+        <input type="checkbox" aria-label={`${option} for ${name}`} checked={row.mark === mark}
+          onChange={event => form.editRows(entry => {
+            if (entry.target !== row.target) return;
+            const next = event.target.checked && canMark(rules.steps[entry.step], mark, entry.target === form.actor.instanceId) ? mark : undefined;
+            return { mark: next, known: undefined };
+          })} />{option}</label>)}
+      {isGm && (attack || save) && <RollSwitch label={name} mode={row.mode} change={mode => change({ mode })} />}
+    </div>}
+    {changedRoll && <p className={s.warn} role="status">Roll mode changed. Roll again to use it.</p>}
     {save?.dice && !outcome && save.card?.calls.map(call => call.amount !== undefined && <label key={call.key} className={s.tick}>
       <input type="checkbox" checked={save.ticked.includes(call.key)} onChange={event => save.choose(event.target.checked
         ? [...save.ticked, call.key] : save.ticked.filter(key => key !== call.key))} />{hitCallText(call, "to save")}</label>)}

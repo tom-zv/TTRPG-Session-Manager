@@ -747,3 +747,24 @@ test("a check that waited at the start, was listed or was put off is not told as
   await show({ ...board, version: board.version + 2 });
   expect(cue()).toBeNull();
 });
+
+test("a Heightened repeat save rolls with Disadvantage until the GM cancels it for that target alone", async () => {
+  const board = fight();
+  board.effects!.applications[0].recipients[0].heightened = true;
+  const { user } = await open(board);
+  await user.keyboard("t");
+  const row = save("Rook");
+  expect(row.getByText(/Disadvantage · Heightened/)).toBeVisible();
+  expect(save("Vey").queryByText(/Heightened/)).toBeNull();
+  const roll = row.getByRole("button", { name: "Roll" });
+  await user.click(roll);
+  const first = row.getByRole("textbox");
+  const value = (first as HTMLInputElement).value;
+  expect(row.getByText(/\d+, \d+ →/)).toBeVisible();
+  await user.selectOptions(row.getByRole("combobox"), "higher");
+  expect(first).toHaveValue(value);
+  expect(row.getByText(/Roll mode changed/)).toBeVisible();
+  await user.click(roll);
+  expect(row.queryByText(/→|Roll mode changed/)).toBeNull();
+  expect(row.getByText(/Normal \(cancel\)/)).toBeVisible();
+});

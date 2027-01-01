@@ -41,7 +41,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const titled = steps.length > 1;
   /** Whoever the use landed on, so nobody is chosen. */
   const derived = isDerived(rules, index), extra = rules.extras?.[extraAt(rules, index)];
-  const title = extra ? extra.name : self ? `On the ${owner && owner !== "spell" ? "user" : "caster"}` : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
+  const title = rules.markStep === index ? "Heightened target" : extra ? extra.name : self ? `On the ${owner && owner !== "spell" ? "user" : "caster"}` : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
   const dc = dcAt(scale, index), attack = each ? form.attackAt(index) : undefined;
   const sent = form.reviewing && form.proposal ? dcAt({ rules, dc: form.proposal.dc }, index) : undefined;
   const dcText = dc !== undefined && `DC ${dc}${sent !== undefined && dc !== sent ? ` now, ${sent} when sent` : ""}`;
@@ -50,7 +50,9 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const savers = test?.kind === "save" && form.isGm ? rows.flatMap(row => {
     const member = form.memberOf(row.target);
     if (!member) return [];
-    const save = savingThrow(member, test.ability, spell, false, test.ignoreCover);
+    const save = savingThrow(member, test.ability, spell, {
+      ignoreCover: test.ignoreCover, heightened: row.mark === "heightened" || scale.heightened?.includes(row.target), mode: row.mode,
+    });
     const key = JSON.stringify([index, row.target, save.card]), ticked = answers[key] ?? [];
     const choose = (keys: string[]) => setAnswers(current => ({ ...current, [key]: keys }));
     return [{ row, ...save, ticked, choose, dice: save.dice && save.card && saveDice(save.card, ticked, save.dice.keep) }];
@@ -65,7 +67,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
     return <TypeSelect types={types} value={all.map(key => use.totals[key]?.damageType).find(Boolean)} change={damageType => form.edit({ totals: { ...use.totals,
       ...Object.fromEntries(all.map(key => [key, { text: use.totals[key]?.text ?? "", damageType }])) } })} />;
   };
-  const rollable = form.waits ? [] : savers.filter(({ row, dice }) => dice && !row.outcome);
+  const rollable = form.waits ? [] : savers.filter(({ row, dice }) => dice && !form.markOf(row));
 
   return <section className={s.step} aria-label={titled ? title : "Targets"}>
     {(!self || titled) && <div className={s.heading}>

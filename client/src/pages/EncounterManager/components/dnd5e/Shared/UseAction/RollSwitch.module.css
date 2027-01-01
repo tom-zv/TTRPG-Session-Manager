@@ -1,0 +1,19 @@
+.choice {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
+}
+
+.choice select {
+  width: auto;
+  max-width: 100%;
+  height: var(--control-h-lg);
+  color: var(--text-primary);
+  background: var(--input-bg);
+  border: 1px solid var(--enc-control-edge);
+  border-radius: var(--radius-sm);
+  padding-inline: 6px;
+}
