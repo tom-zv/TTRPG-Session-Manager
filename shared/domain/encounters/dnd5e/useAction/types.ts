@@ -100,7 +100,7 @@ export interface UseRow {
   /** What this row has of its own, by index in the step's results. */
   results?: UseRowResult[];
   /** Damage from something else that comes with it, such as a class feature. */
-  extra?: TypedAmount[];
+  extra?: ExtraAmount[];
   /** GM only. All damage of this row after a ruling on the target's defenses. */
   finalDamage?: number;
 }
@@ -130,6 +130,9 @@ export interface TypedAmount {
   damageType: string | null;
   amount: number;
 }
+
+/** `from`: the key of the reason that it comes from (`HitCount`). Typed by hand it has none. */
+export interface ExtraAmount extends TypedAmount { from?: string }
 
 /** One creature's part in an active effect. */
 export interface EffectPick {

@@ -3,10 +3,11 @@ import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import type { UseOutcome } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { rollDie, type Die } from "../dice.js";
+import type { ChangeDice } from "shared/domain/dnd5e/statChange.js";
+import { rollDie, rollExtra, type Die } from "../dice.js";
 
 type Keep = "higher" | "lower";
-export interface D20 { bonus: number; keep?: Keep }
+export interface D20 { bonus: number; keep?: Keep; dice?: readonly ChangeDice[] }
 
 export const signed = (value: number) => `${value < 0 ? "−" : "+"}${Math.abs(value)}`;
 
@@ -40,9 +41,9 @@ export const evasionText = ({ traits = [], conditions }: Pick<DnD5eEntity, "trai
 /** How a rolled save went. Without a DC nobody knows yet. */
 export const saveOutcome = (total: number, dc: number | undefined) => dc === undefined ? undefined : total >= dc ? "resisted" : "landed";
 
-export function rollD20({ bonus, keep }: D20, die: Die = rollDie) {
+export function rollD20({ bonus, keep, dice = [] }: D20, die: Die = rollDie) {
   const first = die(20), second = keep && die(20);
   const natural = second ? (keep === "lower" ? Math.min : Math.max)(first, second) : first;
-  const total = natural + bonus;
-  return { natural, total, text: `${second ? `${first}, ${second} → ` : ""}${natural} ${signed(bonus)} = ${total}` };
+  const more = rollExtra(dice, die), total = natural + bonus + more.total;
+  return { natural, total, text: `${second ? `${first}, ${second} → ` : ""}${natural} ${signed(bonus)}${more.text} = ${total}` };
 }

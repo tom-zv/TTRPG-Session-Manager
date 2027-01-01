@@ -16,7 +16,7 @@ import s from "./UseAction.module.css";
 function linesOf(rows: RowDraft[]): RowDraft[][] {
   const lines = new Map<string, RowDraft[]>();
   for (const row of rows) {
-    const { target, results, extra } = row, key = JSON.stringify([target, results, extra]);
+    const { target, results, extra, ready, ticked } = row, key = JSON.stringify([target, results, extra, ready, ticked]);
     lines.set(key, [...lines.get(key) ?? [], row]);
   }
   return [...lines.values()];

@@ -14,7 +14,11 @@ import type { Board } from "../Effects/useEffectPicker.js";
 import { AmountLine, MARKS, resultLabel, TypeSelect } from "./Fields.js";
 import { conditionOptions, conditionPicks, endOptions, type Outcome } from "./outcomes.js";
 import { evasionText, rollD20, saveOutcome, type D20 } from "./saves.js";
-import { hasAmount, rolls, takesExtra, type RowDraft } from "./useDraft.js";
+import { lowers } from "shared/domain/encounters/dnd5e/useAction/hits.js";
+import { isPcUnarmedStrike } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
+import { hitAmountText } from "shared/domain/dnd5e/statChange.js";
+import { attackText, hitCallText, typeText } from "src/pages/Compendium/components/ArmorCard/HitCard.js";
+import { hasAmount, rolls, takesExtra, type AmountDraft, type RowDraft } from "./useDraft.js";
 import type { Form } from "./formState.js";
 import s from "./UseAction.module.css";
 
@@ -25,6 +29,16 @@ function Evasion({ viewer, member }: { viewer: Board["viewer"]; member: DnD5eEnt
   const { data } = usePcSheet(viewer, member.templateId, { enabled: member.role === "pc" });
   const text = evasionText(member, data?.build.features);
   return text && <span>{text}</span>;
+}
+
+/** Which weapon of a character the effect is on. Somebody who may not read that sheet leaves it open, and it is then a line on each of them. */
+function WeaponPick({ viewer, member, name, value, change }: { viewer: Board["viewer"]; member?: DnD5eEntity; name: string; value?: string; change: (attack?: string) => void }) {
+  const { data } = usePcSheet(viewer, member?.templateId ?? null, { enabled: member?.role === "pc" });
+  const weapons = data?.calculated.attacks.filter(({ id, roll }) => roll.kind === "attack" && !isPcUnarmedStrike(id)) ?? [];
+  return weapons.length === 0 ? null : <label className={s.choices}>Weapon <select aria-label={`Weapon of ${name}`} value={value ?? ""} onChange={event => change(event.target.value || undefined)}>
+    <option value="">Not said</option>
+    {weapons.map(({ id, name: weapon }) => <option key={id} value={id}>{weapon}</option>)}
+  </select></label>;
 }
 
 /**
@@ -62,8 +76,20 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
   const adjustable = mine.length > 1 || !!test || overruled || results.some(result => result.kind === "damage");
   // Darts and other rows of one step are one hit on their target, so they have one ruling.
   const ruled = attack ? rows : same;
-  const dice = form.waits ? undefined : save?.dice ?? (attack && scale.attack !== undefined ? { bonus: scale.attack } : undefined);
-  const extra = takesExtra(rules.steps[row.step], outcome) ? row.extra ?? [] : [];
+  const hits = form.hitsOn(row);
+  const dice: D20 | undefined = form.waits ? undefined : save?.dice ?? (attack && scale.attack !== undefined ? { bonus: scale.attack + (hits?.attack.bonus ?? 0), dice: hits?.attack.dice } : undefined);
+  const hurts = takesExtra(rules.steps[row.step], outcome);
+  const asksWeapon = form.asksWeapon(row);
+  const ready = hurts ? form.extrasFor(row) : [], lowered = hurts ? (hits?.damage.counts ?? []).filter(lowers) : [];
+  /** What only the table can say, for the attack roll until the outcome is marked and for the damage after it. */
+  const untold = form.hitsOn({ ...row, ticked: undefined });
+  const calls = [...(attack && !outcome ? untold?.attack.calls ?? [] : []).map(call => ({ ...call, text: hitCallText(call, "to hit") })),
+    ...(hurts && (outcome || !test) ? untold?.damage.calls ?? [] : []).map(call => ({ ...call, text: hitCallText(call, typeText(call) ?? "damage") }))];
+  const changeReady = (key: string, patch: Partial<AmountDraft>) => {
+    const { text, damageType } = { ...ready.find(part => part.key === key)!, ...patch };
+    change({ ready: { ...row.ready, [key]: { text, damageType } } });
+  };
+  const extra = hurts ? row.extra ?? [] : [];
   const extraName = (at: number, what = "") => `Extra damage${what}${extra.length > 1 ? ` ${at + 1}` : ""} for ${name}`;
   const notes = first ? form.notes.filter(note => note.step === row.step && note.instanceId === row.target) : [];
   const refused = first && form.refusedAt === row.target ? form.stored.refused : undefined;
@@ -77,6 +103,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
       <div className={s.identity}><strong>{name}{!test && rows.length > 1 && ` × ${rows.length}`}</strong>
         {attack && isGm && member && <span>AC <ArmorValue ac={member.ac} card={member.armorCard} />{sentAc !== undefined && sentAc !== member.ac && ` now, ${sentAc} when sent`}</span>}
         {(row.rolled ?? save?.detail) && <span>{row.rolled?.text ?? save?.detail}</span>}
+        {!row.rolled && !outcome && dice?.dice?.length ? <span>{attackText(dice.bonus, { dice: [...dice.dice] })}</span> : null}
         {save && test?.kind === "save" && test.ability === "dex" && results.some(result => result.kind === "damage" && result.half) && member && <Evasion viewer={form.board.viewer} member={member} />}</div>
       {test && form.mayMark(row) && <div className={s.marks} data-open={!outcome || undefined} role="group" aria-label={`Result for ${name}`}>
         {MARKS[test.kind].map(mark => <button key={mark.outcome} type="button" data-mark={mark.outcome} aria-pressed={outcome === mark.outcome}
@@ -99,6 +126,9 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
     </div>
     {[...conditions].map(([condition, all]) => <label key={condition} className={s.tick}><input type="checkbox" checked={all.every(({ at }) => counts(at))} onChange={event =>
       change({ results: { ...row.results, ...Object.fromEntries(all.map(({ at }) => [at, { ...row.results?.[at], applies: event.target.checked || undefined }])) } })} />{conditionText(all.map(({ result }) => result), rules.effect)}</label>)}
+    {calls.map(({ key, text, amount }) => amount === undefined ? <p key={key} className={s.hint}>{text}</p>
+      : <label key={key} className={s.tick}><input type="checkbox" checked={!!row.ticked?.includes(key)} onChange={event =>
+        change({ ticked: event.target.checked ? [...row.ticked ?? [], key] : row.ticked?.filter(other => other !== key) })} />{text}</label>)}
     {results.map((result, at) => {
       if (!counts(at)) return null;
       if (hasAmount(result) && perRow(at)) {
@@ -139,6 +169,13 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
         {options.length > 0 && !picked.length && <span className={s.hint}>Nothing is chosen to end.</span>}
       </div>;
     })}
+    {ready.map(part => <AmountLine key={part.key} label={part.source} name={`${part.source} for ${name}`} value={part.text} change={text => changeReady(part.key, { text })}
+      note={[part.damageType && !part.types && titleCase(part.damageType), !part.text && "left out while empty"].filter(Boolean).join(" · ") || undefined}
+      dice={part.dice && !form.waits ? { ...part.dice, text: `${part.dice.count}d${part.dice.sides}`, flat: 0, min: part.dice.count, max: part.dice.count * part.dice.sides } : undefined}>
+      {part.types && <TypeSelect name={`${part.source} type for ${name}`} types={part.types} value={part.damageType} change={damageType => changeReady(part.key, { damageType })} />}
+    </AmountLine>)}
+    {lowered.map(count => <p key={count.key} className={s.hint}>{count.source}: take {hitAmountText(count.amount)} off the damage.</p>)}
+    {asksWeapon && <WeaponPick viewer={form.board.viewer} member={member} name={name} value={row.attack} change={attack => change({ attack })} />}
     {form.answerMoved(row) && <p className={s.warn} role="alert">{test?.kind === "hp" ? "Its Hit Points" : "Its conditions"} changed since this was filled in. Mark it again.</p>}
     {(attack || first) && (told?.ruling || ruling || adjusting && isGm && !!resolved?.damage.length) && <AmountLine label="Final damage" name={`Final damage for ${name}`} note="after your ruling"
       value={ruling} change={text => form.edit({ rows: use.rows.map(entry => ruled.includes(entry) ? { ...entry, ruling: text ? { text } : undefined } : entry) })} />}

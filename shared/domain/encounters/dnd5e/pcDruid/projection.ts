@@ -203,7 +203,7 @@ export function calculateDruidSheet(
     if (!bonus || !attack.damageValues[0]) continue;
     attack.damageValues[0].expression += bonus > 0 ? `+${bonus}` : String(bonus);
     const { counts = [], calls = [], lost = [] } = attack.damageCard ?? {};
-    attack.damageCard = { counts: [...counts, { source: "Potent Spellcasting", amount: bonus }], calls, lost };
+    attack.damageCard = { counts: [...counts, { key: "potentSpellcasting", source: "Potent Spellcasting", amount: bonus }], calls, lost };
   }
   return { calculated: withInnervate(sheet, play), worn };
 }

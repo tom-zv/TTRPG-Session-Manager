@@ -4,10 +4,12 @@ import { creatureSource, type HeldUse, type UseCreature, type UseRecords } from 
 import { diceOf, targetLimit, type UseScale } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import type { ItemRecord } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { ItemCast } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
-import type { AddedResult, EffectPick, GivenNumbers, UseEffect, UseExtra, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
+import type { AddedResult, EffectPick, ExtraAmount, GivenNumbers, UseEffect, UseExtra, UseMember, UseOutcome, UsePayment, UseRow, UseSource, UseTotal } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { gets, isBareEffect, isDerived, landedOn, ownSteps, type WholeRules } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { lowers } from "shared/domain/encounters/dnd5e/useAction/hits.js";
+import type { HitCount } from "shared/domain/dnd5e/hitNumbers.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { parseAmount } from "../amount.js";
 import { newUseId } from "./useIds.js";
@@ -33,6 +35,12 @@ export interface RowDraft {
   /** By index in the step's results. */
   results?: Record<number, Partial<AmountDraft> & { applies?: boolean; replace?: true; ends?: EffectPick[] }>;
   extra?: AmountDraft[];
+  /** What was rolled for the extras that the reasons name, by their key. */
+  ready?: Record<string, AmountDraft>;
+  /** The reasons that count this time although only the table can say so, by their key. */
+  ticked?: string[];
+  /** The attack of the target that an effect on a weapon means. */
+  attack?: string;
   ruling?: Ruling;
   /** What the board answered by itself when this was filled in, from its HP or as nobody rolls. */
   known?: UseOutcome;
@@ -117,7 +125,19 @@ export const addedSlot = (index: number) => -1 - index;
 export const totalKey = (step: number, result: number) => `${step}:${result}`;
 export const unique = <T,>(values: readonly T[]) => [...new Set(values)];
 
-const isBlank = ({ outcome, results, extra, ruling }: RowDraft) => !outcome && !results && !extra && !ruling;
+const isBlank = ({ outcome, results, extra, ready, ticked, attack, ruling }: RowDraft) => !outcome && !results && !extra && !ready && !ticked && !attack && !ruling;
+
+/** One extra that a reason names. `text`: what was rolled, or its plain number until somebody says otherwise. */
+export interface ReadyExtra extends AmountDraft { key: string; source: string; dice?: { count: number; sides: number }; types?: string[] }
+
+/** `fresh`: nobody else filled this in, so a plain number counts without an answer. What was sent and no reason names any more is still sent. */
+export function readyExtras({ ready = {}, outcome }: Pick<RowDraft, "ready" | "outcome">, counts: readonly HitCount[], own: string | undefined, fresh: boolean): ReadyExtra[] {
+  const now = counts.filter(count => !lowers(count)).map(({ key, source, amount, type, types }): ReadyExtra => ({
+    key, source, ...(ready[key] ?? { text: typeof amount === "number" && fresh ? String(amount) : "", damageType: type ?? (types ? undefined : own) }), ...(types && { types }),
+    ...(typeof amount !== "number" && { dice: { count: amount.count * (outcome === "critical" ? 2 : 1), sides: amount.sides } }),
+  }));
+  return [...now, ...Object.entries(ready).flatMap(([key, entry]) => entry.text && !counts.some(count => count.key === key) ? [{ key, source: "No longer in use", ...entry }] : [])];
+}
 
 /** The rows of one step for those chosen. Whoever stays keeps their answers, and spare darts or rays go around. */
 function rowsFor(step: number, rows: RowDraft[], ids: number[], repeats: { limit: number; filled?: number } | undefined): RowDraft[] {
@@ -261,12 +281,14 @@ export type Answers = {
  * Only what the form shows now: a field that its outcome took away is neither read nor sent, and comes back with it.
  * `problem`: something typed that cannot be read, or an added result without its answer.
  */
-export function answersOf(use: ActionDraft, { rules, scale, steps, effect, memberOf, endsFor, outcomeOf }: {
+export function answersOf(use: ActionDraft, { rules, scale, steps, effect, memberOf, endsFor, outcomeOf, extrasFor = () => [], asksWeapon = () => false }: {
   rules: UseRules; scale: UseScale; steps: number[]; effect: UseEffect | null;
   memberOf: (id: number) => UseMember | undefined;
   endsFor: (target: number, result: UseResult) => EffectPick[];
   /** What counts while nobody marked it, such as the HP the GM can read. */
   outcomeOf: (row: RowDraft) => UseOutcome | undefined;
+  extrasFor?: (row: RowDraft) => ReadyExtra[];
+  asksWeapon?: (row: RowDraft) => boolean;
 }): Answers {
   let problem: string | undefined;
   const amount = (text?: string) => {
@@ -295,11 +317,11 @@ export function answersOf(use: ActionDraft, { rules, scale, steps, effect, membe
       const answer = { ...(value !== undefined && { amount: value }), ...(damageType && { damageType }), ...(applies !== undefined && { applies }), ...(taken && replace && { replace }), ...(picks && { ends: picks }) };
       return Object.keys(answer).length ? [{ result, ...answer }] : [];
     });
-    const extra = takesExtra(rules.steps[row.step], outcome) ? row.extra?.flatMap(part => {
+    const extra = takesExtra(rules.steps[row.step], outcome) ? [...extrasFor(row), ...row.extra ?? []].flatMap((part: AmountDraft & { key?: string }) => {
       const value = amount(part.text);
-      return value === undefined ? [] : [{ damageType: part.damageType ?? null, amount: value }];
+      return value === undefined ? [] : [{ damageType: part.damageType ?? null, amount: value, ...(part.key !== undefined && { from: part.key }) }];
     }) : undefined;
-    return { step: row.step, target: memberOf(row.target)!, ...(outcome && { outcome }), ...(results.length && { results }), ...(extra?.length && { extra }) };
+    return { step: row.step, target: memberOf(row.target)!, ...(outcome && { outcome }), ...(row.attack && asksWeapon(row) && { attack: row.attack }), ...(results.length && { results }), ...(extra?.length && { extra }) };
   });
   const addedFrom: Answers["addedFrom"] = [];
   const added = use.added.flatMap((group, index): AddedResult[] => {
@@ -362,6 +384,14 @@ function pickOf(source: UseSource): UsePick {
   }
 }
 
+/** Those that a reason named go back to it. */
+function extrasOf(extra: readonly ExtraAmount[] = []): Pick<RowDraft, "extra" | "ready" | "ticked"> {
+  const [byHand, named] = [extra.filter(part => part.from === undefined), extra.filter(part => part.from !== undefined)];
+  const draft = ({ amount, damageType }: ExtraAmount) => ({ text: String(amount), damageType: damageType ?? undefined });
+  return { ...(byHand.length && { extra: byHand.map(draft) }),
+    ...(named.length && { ready: Object.fromEntries(named.map(part => [part.from!, draft(part)])), ticked: named.map(part => part.from!) }) };
+}
+
 /** A request opened again: by its player as they sent it, by the GM with the answers they had given. */
 export function openProposal(proposal: ActionProposal, gm: boolean, controllerRevision = proposal.controllerRevision) {
   const { intent, useId } = proposal;
@@ -375,9 +405,9 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
     payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { record: recordOf(source), castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
     totals: Object.fromEntries(totals.map(({ step, result, amount, damageType }) => [totalKey(step, result), { text: String(amount), damageType }])),
     ...(effect?.kind === "own" && { variant: effect.variant }),
-    rows: rows.map(({ step, target, outcome, results, extra, finalDamage }) => ({ step, target: target.instanceId, outcome,
+    rows: rows.map(({ step, target, outcome, attack, results, extra, finalDamage }) => ({ step, target: target.instanceId, outcome, ...(attack && { attack }),
       ...(results && { results: Object.fromEntries(results.map(({ result, amount, damageType, applies, replace, ends }) => [result, { ...typed(amount), damageType, applies, replace, ends }])) }),
-      ...(extra && { extra: extra.map(part => ({ text: String(part.amount), damageType: part.damageType ?? undefined })) }),
+      ...extrasOf(extra),
       ...(finalDamage !== undefined && { ruling: { text: String(finalDamage) } }) })),
     added: [],
   };

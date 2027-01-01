@@ -14,13 +14,16 @@ import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcCond
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { castingFocus } from "shared/domain/encounters/dnd5e/artificer/casting.js";
 import { addedStep, targetLimit } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
-import { bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, oneMultiattack, paymentOptions, payerOf, unpricedIssue, type BoundUse, type HeldUse, type PaymentOption, dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, offeredUses, oneMultiattack, paymentOptions, payerOf, unpricedIssue, usableRows, type BoundUse, type HeldUse, type PaymentOption, dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { NUMBER_NAMES, paymentsFor, ungivenIssue } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { itemPrice } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/price.js";
 import { castingFeatures, isCountedAlready, useNotes as notesOn, type NotedMember } from "shared/domain/encounters/dnd5e/useAction/notes.js";
+import { isForWeapon, hitsOfUse, type UseHitter } from "shared/domain/encounters/dnd5e/useAction/hits.js";
+import { creatureQuestion, printedKinds } from "shared/domain/encounters/dnd5e/combat/creatureHits.js";
+import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { reachesNow } from "shared/domain/encounters/dnd5e/useAction/later.js";
-import { allows, appliesDirectly, effectAt, gets, isConditional, isDerived, isFriend, ownSteps, partOf, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { allows, appliesDirectly, effectAt, extraAt, gets, isConditional, isDerived, isFriend, ownSteps, partOf, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { GIVEN_RANGES, type GivenNumbers, type UseActionRequest, type UseExtra, type UseIntent, type UseMember, type UseOutcome, type UsePayment, type UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
 import { useSendProposal } from "../../../../api/dnd5e/encounters/query/useProposals.js";
@@ -34,7 +37,7 @@ import { changedEnds, outcomeOf, defaultEnds, type Outcome } from "./outcomes.js
 import { pinned } from "./pins.js";
 import { withRulings } from "./rulings.js";
 import { saveOutcome, savingThrow } from "./saves.js";
-import { addedSlot, answersOf, raisesAt, recordOf, sameExtra, settleDraft, settleExtras, sourceOf, targetsOf, unique, withoutExtra, type ActionDraft, type RowDraft, type ReadRecords, type UsePick } from "./useDraft.js";
+import { addedSlot, answersOf, raisesAt, readyExtras, recordOf, sameExtra, settleDraft, settleExtras, sourceOf, targetsOf, totalKey, unique, withoutExtra, type ActionDraft, type RowDraft, type ReadRecords, type UsePick } from "./useDraft.js";
 
 /** Who acts and with what. The sheet or the stat block is read before the form opens. */
 export interface FormProps {
@@ -112,6 +115,20 @@ function vitalsOf(board: Board, member: DnD5eEntity): Pick<NotedMember, "vitals"
     ...(told && { vitals: member.inGrave ? "dead" : status === "stable" ? "dying" : status ?? "up" }) };
 }
 
+/** What changes the attacks of whoever acts: a character's sheet says it, and for a creature the board. */
+function hitterOf({ actor, sheet, pick }: FormProps, { attack }: BoundUse, isSpell: boolean): UseHitter | undefined {
+  if (sheet) {
+    const { abilities, proficiency, hits, spells } = sheet.calculated;
+    const ability = pick.kind === "spell" ? spells.find(row => row.sourceId === pick.sourceId && row.id === pick.entryId)?.ability : undefined;
+    return { reasons: hits, number: of => of === "proficiency" ? proficiency : of === "classLevel" ? 0 : abilities[of].modifier,
+      abilities: ability ? [ability] : ABILITY_KEYS, isSpell, ...(isSpell && attack !== undefined && { told: true as const }) };
+  }
+  if (!actor.hits?.length) return undefined;
+  const text = pick.kind === "creatureAction" ? usableRows(actor).find(row => row.section === pick.section && row.name === pick.name)?.description : undefined;
+  const { reasons, number, attack: { abilities } } = creatureQuestion(actor, actor.hits, []);
+  return { reasons, number, abilities, isSpell, ...(text && { printed: printedKinds(text) }) };
+}
+
 /** Everything the form shows and may do, worked out anew from the draft, the sheet and the board. */
 export function useForm(props: FormProps) {
   const { board, targets, actor, pick, sheet } = props;
@@ -180,7 +197,20 @@ export function useForm(props: FormProps) {
   const use = settleDraft(stored, targets.ids, { rules, scale, steps, actorId: actor.instanceId, outcomeOf: markOf });
   // What costs something is never chosen by itself.
   const endsFor = (id: number, result: UseResult) => scale.cost?.per?.condition && result.kind === "end" && result.conditions ? [] : defaultEnds(board, id, result);
-  const filledIn = answersOf(use, { rules, scale, steps, effect, outcomeOf: markOf, endsFor, memberOf: id => { const member = memberOf(id); return member && copyOf(member); } });
+  const hitter = hitterOf(props, scale, isSpell);
+  const hitsOn = (row: RowDraft) => hitter && hitsOfUse(rules.steps[row.step], hitter, { target: row.target, ticked: new Set(row.ticked) });
+  /** The type of the damage that a row deals already. */
+  const ownType = (row: RowDraft) => rules.steps[row.step].results.flatMap((result, at) => result.kind !== "damage" ? [] :
+    [row.results?.[at]?.damageType ?? use.totals[totalKey(row.step, at)]?.damageType ?? (result.damageTypes.length === 1 ? result.damageTypes[0] : undefined)]).at(0);
+  const extrasFor = (row: RowDraft) => readyExtras({ ready: row.ready, outcome: markOf(row) }, hitsOn(row)?.damage.counts ?? [], ownType(row), !proposal);
+  /** An effect on a weapon reaches this row, and somebody has to say which one it is. */
+  const asksWeapon = (row: RowDraft) => !!bound && rules.steps[row.step].results.some((result, at) => {
+    if (result.kind !== "effect" || !gets(result, markOf(row), row.results?.[at]?.applies)) return false;
+    const extra = extraAt(rules, row.step), variant = result.variant ?? (extra < 0 ? stored.variant : rules.extras?.[extra].variant) ?? undefined;
+    const left = effectOf(bound, variant, extra < 0 ? undefined : extra);
+    return !!left && isForWeapon(left);
+  });
+  const filledIn = answersOf(use, { rules, scale, steps, effect, outcomeOf: markOf, extrasFor, asksWeapon, endsFor, memberOf: id => { const member = memberOf(id); return member && copyOf(member); } });
 
   const endsHeld = scale.concentration || !!scale.endsConcentration;
   const held = board.effects && endsHeld ? heldConcentration(board.effects, actor.instanceId) : undefined;
@@ -381,7 +411,7 @@ export function useForm(props: FormProps) {
       ?? ([...unique(holds.applications.flatMap(({ id }) => board.effects!.applications.filter(held => held.id === id).map(held => shownSpellName(board.viewer, board.members, held)))),
         ...(holds.manual ? ["the current concentration"] : [])].join(" and "))),
     addedIndex: addedStep(rules),
-    problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, markOf, isSpell, answerMoved, endsMoved, paymentIssue, holdMoved, raises, fits, limitOf: (step: number) => targetLimit(rules.steps[step], scale),
+    problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, markOf, hitsOn, extrasFor, asksWeapon, isSpell, answerMoved, endsMoved, paymentIssue, holdMoved, raises, fits, limitOf: (step: number) => targetLimit(rules.steps[step], scale),
     mayMark: (row: RowDraft) => isGm || playerMaySend(rules, { ...intent, rows: [{ step: row.step, target: copyOf(actor), outcome: "landed" }] }),
     mayOverrule: (row: RowDraft, result: number) => isGm || playerMaySend(rules, { ...intent, rows: [{ step: row.step, target: copyOf(actor), results: [{ result, applies: true }] }] }),
     rulingOf: (row: RowDraft) => ruled.rowRuling(filledIn.rowDrafts.indexOf(row)),

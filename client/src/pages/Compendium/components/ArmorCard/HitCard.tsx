@@ -16,14 +16,16 @@ export const damageText = (damage: readonly PcDamageValue[]): string => damage
 
 type Cards = Pick<PcCalculatedAttack, "attackCard" | "damageCard">;
 
-const typeText = ({ type, types }: HitCall) => type ?? types?.join(" or ");
+export const typeText = ({ type, types }: Pick<HitCall, "type" | "types">) => type ?? types?.join(" or ");
 
-/** What only the table can say about an attack, a line for each: "Flame Tongue · +2d6 fire · while it is ablaze". */
+/** "Flame Tongue · +2d6 fire · while it is ablaze". */
+export const hitCallText = ({ source, amount, when }: HitCall, what: string) =>
+  [source, [amount !== undefined && hitAmountText(amount), what].filter(Boolean).join(" "), when].join(" · ");
+
+/** What only the table can say about an attack, a line for each. */
 export function hitCallLines({ attackCard, damageCard }: Cards): { key: string; text: string }[] {
   const damage = [...damageCard?.calls ?? []];
-  const line = (call: HitCall, what: string) => ({
-    key: call.key, text: [call.source, [call.amount !== undefined && hitAmountText(call.amount), what].filter(Boolean).join(" "), call.when].join(" · "),
-  });
+  const line = (call: HitCall, what: string) => ({ key: call.key, text: hitCallText(call, what) });
   const attack = (attackCard?.calls ?? []).map(call => {
     // The same bonus to both rolls is one line.
     const both = damage.findIndex(other => other.source === call.source && other.when === call.when && !typeText(other) && JSON.stringify(other.amount) === JSON.stringify(call.amount));

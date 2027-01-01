@@ -50,9 +50,10 @@ export interface HitQuestion {
   ticked?: ReadonlySet<string>;
 }
 
-export interface HitCount { source: string; amount: number | ChangeDice; type?: string; types?: string[] }
+/** `key`: the row it comes from, so that an answer about it finds it again. */
+export interface HitCount { key: string; source: string; amount: number | ChangeDice; type?: string; types?: string[] }
 /** Only the table can say whether it counts. Without an amount somebody still has to name it. */
-export interface HitCall extends Partial<HitCount> { key: string; source: string; when: string }
+export interface HitCall extends Omit<HitCount, "amount">, Partial<Pick<HitCount, "amount">> { when: string }
 interface HitReasons { counts: HitCount[]; calls: HitCall[]; lost: { source: string; why: string }[] }
 export interface AttackCard extends HitReasons { total: number; dice: ChangeDice[] }
 /** `types`: whoever rolls it chooses one. */
@@ -79,6 +80,8 @@ function among<T>(may: readonly T[], fits: (value: T) => boolean): Answer {
 /** Does the row speak about this attack? */
 function reaches({ with: kinds, abilities, types }: HitLimits, reason: HitReason, { id, ...attack }: HitQuestion["attack"], deals: readonly (string | undefined)[]): Answer {
   const answers: Answer[] = [];
+  // A spell without an attack roll is no attack, so only what names spells reaches it.
+  if (!kinds && attack.with.every(kind => kind === "spell")) return "no";
   if (kinds) {
     const listed = among(attack.with, kind => kinds.includes(kind) || kinds.includes("spell") && isSpell(kind));
     const own = !kinds.includes("this") ? "no" : reason.attack !== undefined ? reason.attack === id ? "yes" : "no" : attack.with.some(isWeapon) ? "unknown" : "no";
@@ -95,12 +98,13 @@ const isNumber = (amount: number | ChangeDice): amount is number => typeof amoun
 const isDice = (amount: number | ChangeDice): amount is ChangeDice => typeof amount !== "number";
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
-interface Counted { row: HitChange; amount: number | ChangeDice }
+interface Counted { key: string; row: HitChange; amount: number | ChangeDice }
 interface Part { reason: HitReason; rows: Counted[] }
 
 function reasonsFor(to: HitChange["to"], { attack, reasons, number, target, ticked }: HitQuestion, deals: readonly (string | undefined)[]) {
   const calls: HitCall[] = [], lost: HitReasons["lost"] = [], parts: Part[] = [];
-  for (const reason of reasons) {
+  for (const [at, reason] of reasons.entries()) {
+    const name = reason.id ?? reason.source, copy = reasons.slice(0, at).filter(other => (other.id ?? other.source) === name).length;
     const counted: Counted[] = [];
     for (const [index, row] of reason.rows.entries()) {
       if (!isHitChange(row) || row.to !== to || (row.of === "caster") !== (reason.on !== undefined)) continue;
@@ -114,13 +118,13 @@ function reasonsFor(to: HitChange["to"], { attack, reasons, number, target, tick
         if (!lost.some(({ source }) => source === reason.source)) lost.push({ source: reason.source, why: "the typed number stands for it" });
         continue;
       }
-      const amount = settledHit(row.amount, number, reason), key = `${reason.id ?? reason.source}#${reasons.indexOf(reason)}.${index}`;
+      const amount = settledHit(row.amount, number, reason), key = `${name}#${copy}.${index}`;
       const when = [
         amount === undefined && typeof row.amount === "object" && "ask" in row.amount && `plus ${row.amount.ask}`,
         reach === "unknown" && hitLimitText(row.only!), reason.on && target === undefined && `against ${reason.on.name}`, row.when,
       ].filter(Boolean).join(", ");
       if (amount === 0) continue;
-      if (amount !== undefined && (!when || ticked?.has(key))) counted.push({ row, amount });
+      if (amount !== undefined && (!when || ticked?.has(key))) counted.push({ key, row, amount });
       else calls.push({ key, source: reason.source, ...(amount !== undefined && { amount }), ...typesOf(row), when: when || "its number is not known" });
     }
     if (counted.length) parts.push({ reason, rows: counted });
@@ -128,7 +132,7 @@ function reasonsFor(to: HitChange["to"], { attack, reasons, number, target, tick
   const counts = once(parts, ({ reason, rows }) => reason.id ?? rows, ({ rows }) => sum(rows.map(({ amount }) => weight(amount))),
     ({ reason: { source } }, why) => lost.push({ source, why }));
   return { calls, lost, rows: counts.flatMap(({ rows }) => rows),
-    counts: counts.flatMap(({ reason: { source }, rows }) => rows.map(({ row, amount }): HitCount => ({ source, amount, ...typesOf(row) }))) };
+    counts: counts.flatMap(({ reason: { source }, rows }) => rows.map(({ key, row, amount }): HitCount => ({ key, source, amount, ...typesOf(row) }))) };
 }
 const typesOf = ({ type, types }: HitChange) => ({ ...(type && { type }), ...(types && { types }) });
 
