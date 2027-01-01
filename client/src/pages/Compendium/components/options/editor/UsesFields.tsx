@@ -162,6 +162,8 @@ function UseFields({ use }: { use: FeatureUse }) {
       <Line label="Requires feature">
         <LiveSpecField spec={textField(lens, "requiresFeature", { id: `${id}.requiresFeature`, label: `${name} requires feature`,
           placeholder: "none" }, { max: LIMITS.name })} />
+        <LiveSpecField spec={textField(lens, "requiresBook", { id: `${id}.requiresBook`, label: `${name} requires book`,
+          placeholder: "any book" }, { max: LIMITS.name })} />
         <span className={styles.hint}>Catalog name of another feature in the same class.</span>
       </Line>
       <Line label="Other uses">

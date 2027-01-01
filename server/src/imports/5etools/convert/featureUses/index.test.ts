@@ -1,3 +1,7 @@
+import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
+import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
+import { bindUse, offeredUses, paymentOptions } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -260,4 +264,25 @@ test.each([["xphb", "xphb", 3], ["phb", "tce", 2]])("starting as Dragon grants f
   const flight = { kind: "gives", to: "speed", mode: "fly", amount: 20, hover: true };
   expect(dragon("dragon", level)).toEqual([{ ...flight, when: "Druid level 10+" }]);
   expect(dragon("full of stars", 14)).toContainEqual(flight);
+});
+
+const baseIntent = { runId: "11111111-1111-4111-8111-111111111111", actor: { instanceId: 1, templateId: 7 }, rows: [], totals: [], effect: null, added: [] };
+
+test.each([["PHB", 10], ["XPHB", 60]] as const)("older Valor keeps the %s Bard's Inspiration duration", (book, count) => {
+  const sheet = pcCastingFixture("shadow"), { build } = sheet;
+  const metadata: PcCatalogMetadata = {};
+  featureUseGrants("subclassFeature:combat inspiration|bard|phb|valor|phb|3|phb", metadata);
+  const option = { id: 20, revision: 1 };
+  const feature = build.features[0];
+  feature.source = { name: "Combat Inspiration", catalogId: option.id, book: "PHB",
+    applied: [pcFeatureValueMark({ kind: "dice", by: "characterLevel", steps: [{ level: 1, count: 1, faces: 8 }] })] };
+  build.features.push({ ...feature, id: "die" as PcFeatureId, source: { name: "Bardic Inspiration", catalogId: 21, book }, poolIds: [build.pools[0].id] });
+  build.pools[0].resourceKey = "bardic-inspiration";
+  sheet.calculated = calculatePcSheet(sheet.entity, build, sheet.play);
+  sheet.featureCatalog = { 20: { kind: "subclassFeature", origin: "imported", revision: 1, uses: metadata.uses } };
+  const offered = offeredUses(sheet);
+  expect(offered).toHaveLength(1);
+  const bound = bindUse(sheet, { ...baseIntent, source: { kind: "feature", featureId: feature.id, use: offered[0].use.key, option },
+    payment: { kind: "pool", poolId: build.pools[0].id } }, { options: [{ ...option, uses: metadata.uses }] });
+  expect(bound).toMatchObject({ ok: true, use: { rules: { effect: { duration: { kind: "minutes", count } } } } });
 });

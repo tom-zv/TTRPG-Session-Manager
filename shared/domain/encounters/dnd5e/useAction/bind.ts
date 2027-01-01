@@ -205,7 +205,7 @@ function activeFeatures(build: HeldSheet["build"]): PcFeature[] {
 const chosenUse = (active: PcFeature[], feature: PcFeature, use: FeatureUse) =>
   (!use.branch || pcBranchSelected(use.branch, feature.choices)) &&
   (!use.requiresFeature || feature.classId !== undefined && active.some(other => other.id !== feature.id && other.classId === feature.classId
-    && other.source.catalogId !== undefined && other.source.name === use.requiresFeature));
+    && other.source.catalogId !== undefined && other.source.name === use.requiresFeature && (!use.requiresBook || other.source.book === use.requiresBook)));
 
 /** The uses of the features on a sheet, by the options they are linked to, without those that a better version replaces. */
 export function heldUses({ build, featureCatalog }: HeldSheet): HeldUse[] {

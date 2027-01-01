@@ -16,6 +16,8 @@ export interface FeatureUse extends UseRules {
   branch?: PcCatalogBranch;
   /** The catalog name of another option held in the same class. */
   requiresFeature?: string;
+  /** Where only one printing of that feature qualifies. */
+  requiresBook?: string;
   /** This form starts only as part of the named cast, which also pays for it. */
   onCast?: "huntersMark";
   timing?: Exclude<PcTiming, "other">;
@@ -97,10 +99,12 @@ const extraAlone: Check = (value, path) => {
 
 const use = object({
   key: useKey, name: useText(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
-  requiresFeature: optional(useText(FEATURE_USE_LIMITS.name)), onCast: optional(oneOf("huntersMark")), branch: optional(object({ groupId: useKey, alternativeId: useKey })),
+  requiresFeature: optional(useText(FEATURE_USE_LIMITS.name)), requiresBook: optional(useText(FEATURE_USE_LIMITS.name)),
+  onCast: optional(oneOf("huntersMark")), branch: optional(object({ groupId: useKey, alternativeId: useKey })),
   cost: optional(cost), limit: optional(oneOf("turn")), limitName: optional(useText(FEATURE_USE_LIMITS.name)), replaces: optional(useKey), with: optional(useKey),
   concentration: optional(oneOf(true)), endsConcentration: optional(oneOf(true)), ...fields,
 }, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...pricedContent(value, path),
+  ...when(!value.requiresBook || !!value.requiresFeature, at(path, "requiresBook"), "Name the required feature too."),
   ...value.with === undefined ? [] : extraAlone(value, path),
   ...(["replaces", "with"] as const).flatMap(field => when(value[field] !== value.key, at(path, field), "Name another use."))]);
 
@@ -118,10 +122,11 @@ export function validateFeatureUses(input: unknown, path = ""): WriteValidation<
 }
 
 /** What a use costs, how often it can be made and which other it belongs to, in a few words. */
-export function termsOfUse({ cost, limit, concentration, with: main, replaces }: FeatureUse): string[] {
+export function termsOfUse({ cost, limit, concentration, with: main, replaces, requiresFeature, requiresBook }: FeatureUse): string[] {
   const words = (key: string) => key.replaceAll("-", " ");
   const each = [cost?.per?.hp && `${cost.per.hp} for each Hit Point`, cost?.per?.condition && `${cost.per.condition} for each condition`].filter(Boolean).join(", ");
   return [...cost ? [`${each || cost.amount} of ${words(cost.pool)}`] : [], ...limit ? ["once per turn"] : [], ...concentration ? ["Concentration"] : [],
+    ...requiresFeature ? [`requires ${requiresFeature}${requiresBook ? ` (${requiresBook})` : ""}`] : [],
     ...main === undefined ? [] : [`goes with ${words(main)}`], ...replaces === undefined ? [] : [`replaces ${words(replaces)}`]];
 }
 

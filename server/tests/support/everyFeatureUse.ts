@@ -231,7 +231,7 @@ async function usesOf(sheet: PcSheet, key: string) {
   if (!metadata.uses?.length) throw new Error("not opened: the import gives this record no use");
   const [[option]] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id FROM dnd5e.pc_catalog_options WHERE import_key = ?", [key]);
   const held = heldUses(sheet).filter(use => use.option.id === option?.id);
-  const missing = metadata.uses.filter(use => !held.some(own => own.use.key === use.key)).map(use => use.key);
+  const missing = metadata.uses.filter(use => (!use.requiresBook || use.requiresBook === sheet.build.classes[0].origin.book) && !held.some(own => own.use.key === use.key)).map(use => use.key);
   if (missing.length) throw new Error(`not opened: the character does not hold ${missing.join(", ")}`);
   return held;
 }

@@ -182,7 +182,7 @@ export const bard: ClassUses = {
     spend("whispers", "Mantle of Whispers", "mantle-of-whispers", "reaction", "Capture the shadow of a Humanoid dying within 30 feet. Spend an action later to wear it."),
   ],
   "subclassFeature:mobile flourish|bard|phb|swords|xge|3|xge": [flourish("mobile", "Mobile Flourish", MOBILE, { steps: [] })],
-  "classFeature:bardic inspiration|bard|xphb|1|xphb": [inspire(60, INSPIRED, "Roll the die after a failed D20 Test and add it. End this once it is rolled.")],
+  "classFeature:bardic inspiration|bard|xphb|1|xphb": [inspire(60, `${INSPIRED} With Spirits from Beyond you may also channel a random spirit for free.`, "Roll the die after a failed D20 Test and add it. End this once it is rolled.")],
   "classFeature:bardic inspiration|bard|phb|1|phb": [inspire(10, OLD_INSPIRED, "Add the die to one check, attack roll or save before its outcome is told. End this once it is rolled.")],
   "classFeature:countercharm|bard|phb|6|phb": [{
     key: "countercharm", name: "Countercharm", timing: "action", note: "You and friends within 30 feet who hear you.", steps: [gives(some, effect)],
@@ -247,8 +247,14 @@ export const bard: ClassUses = {
 
   "subclassFeature:combat inspiration|bard|xphb|valor|xphb|3|xphb": [combat(60, INSPIRED, "against one hit, as a Reaction",
     "Roll the die after a failed D20 Test, or after its own hit to add it to the damage. End this once it is rolled.")],
-  "subclassFeature:combat inspiration|bard|phb|valor|phb|3|phb": [combat(10, OLD_INSPIRED, "as a Reaction to one attack, after its roll and before its outcome is known",
-    "Add the die to one check, attack roll, save or weapon damage roll. End this once it is rolled.")],
+  "subclassFeature:combat inspiration|bard|phb|valor|phb|3|phb": [
+    { ...combat(10, OLD_INSPIRED, "as a Reaction to one attack, after its roll and before its outcome is known",
+      "Add the die to one check, attack roll, save or weapon damage roll. End this once it is rolled."),
+      requiresFeature: "Bardic Inspiration", requiresBook: "PHB" },
+    { ...combat(60, INSPIRED, "as a Reaction to one attack, after its roll and before its outcome is known",
+      "Add the die after a failed D20 Test or to a weapon damage roll. End this once it is rolled."),
+      key: "inspire-valor-revised", requiresFeature: "Bardic Inspiration", requiresBook: "XPHB" },
+  ],
 
   "subclassFeature:mote of potential|bard|phb|creation|tce|3|tce": [
     { key: "mote-attack", name: "Mote: attack", note: "As the die is added to an attack roll: the target, and those you choose within 5 feet of it.",
