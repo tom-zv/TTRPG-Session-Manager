@@ -210,6 +210,10 @@
 }
 
 @media (pointer: coarse) {
+  .takes select {
+    min-height: var(--control-h-lg);
+  }
+
   .choice,
   .exception,
   .overrideActions button,
