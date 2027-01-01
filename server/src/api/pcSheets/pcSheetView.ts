@@ -23,7 +23,7 @@ import { paladinView } from "shared/domain/encounters/dnd5e/pcPaladin/state.js";
 import { markUnpublished } from "./pcSpellPrintings.js";
 import { pcPlainMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
 import { pcWithLocalPayments } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
-import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { PC_CHANGE_MARK, pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { pcSelectedLineages } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import { isPcOriginText, parsePcOriginRef, pcBuildOrigins, pcReachedLevel } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { isPcUnsentMark, PC_AWARD_MARK, PC_IMPROVEMENT_MARK, pcAsideOf, pcLeftOutOf, pcLeftOutSpellOf, pcTurnedDownOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
@@ -156,7 +156,7 @@ function hiddenOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
   const kept = (origin.applied ?? []).filter(mark => mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_EFFECT_MARK)
     || mark.startsWith(PC_IMPROVEMENT_MARK)).map(pcPlainMark);
   const group = origin.catalogId !== undefined && scope.vitalGroups.get(origin.catalogId);
-  if (group && kept.some(mark => ["effect.hp=", "effect.armorBonus=", "effect.speedBonus=", PC_ITEM_PICK_MARK].some(prefix => mark.startsWith(prefix)))) kept.push(group);
+  if (group && kept.some(mark => ["effect.hp=", PC_CHANGE_MARK, "effect.speedBonus=", PC_ITEM_PICK_MARK].some(prefix => mark.startsWith(prefix)))) kept.push(group);
   return kept.length > 0 ? { ...typedOrigin(origin), applied: kept } : typedOrigin(origin);
 }
 

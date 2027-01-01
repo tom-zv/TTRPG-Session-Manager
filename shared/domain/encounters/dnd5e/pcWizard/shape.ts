@@ -49,7 +49,7 @@ export function wizardFormSheet(
     speeds: beast.speeds, size: beast.size, resistances: beast.resistances, immunities: beast.immunities,
     vulnerabilities: beast.vulnerabilities, conditionImmunities: beast.conditionImmunities,
   };
-  const sheet = calculate(body, retained, play, []);
+  const sheet = calculate(body, retained, play, [], { body: { own: { source: beast.name, total: beast.ac } } });
   function includePrinted<K extends string>(rows: Record<K, PcCalculatedSheet["initiative"]>, values?: Record<string, string>) {
     for (const [name, text] of Object.entries(values ?? {})) {
       const key = name.toLowerCase().replaceAll("_", " ") as K;
@@ -68,7 +68,6 @@ export function wizardFormSheet(
   includePrinted(sheet.saves, beast.saves);
   const perception = sheet.skills.perception;
   sheet.passivePerception = { total: 10 + (typeof perception.total === "number" ? perception.total : perception.derived), derived: 10 + perception.derived };
-  sheet.ac.total = beast.ac;
   for (const spell of sheet.spells) {
     if (spell.inSpellbook) {
       spell.inSpellbook = false;

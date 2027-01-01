@@ -219,8 +219,8 @@ describe('item effects', () => {
 
   test('every kind of effect is kept, with unknown fields dropped and terms stored as their code', () => {
     const effects = [
-      { kind: 'armorClass', mode: 'base', value: 14, dexCap: 2, requires: 'equipped' },
-      { kind: 'armorClass', mode: 'bonus', value: 2, when: 'noArmorOrShield' },
+      { kind: 'base', to: 'ac', base: 14, abilities: ['dex'], dexCap: 2, requires: 'equipped' },
+      { kind: 'add', to: 'ac', amount: 2, needs: 'noArmorOrShield' },
       { kind: 'attack', attackBonus: 1, damageBonus: 2 },
       { kind: 'saves', bonus: -2 },
       { kind: 'abilityScore', ability: 'str', mode: 'bonus', value: 2, max: 20, requires: 'carried' },
@@ -237,15 +237,15 @@ describe('item effects', () => {
 
   test('a problem names the field of the effect it is in', () => {
     const result = withEffects([
-      { kind: 'curse' }, { kind: 'armorClass', mode: 'bonus' }, { kind: 'attack' }, { kind: 'defense', mode: 'conditionImmune', value: 'fire' },
+      { kind: 'curse' }, { kind: 'add', to: 'ac' }, { kind: 'attack' }, { kind: 'defense', mode: 'conditionImmune', value: 'fire' },
       { kind: 'spell', name: 'Light', cost: { kind: 'charges', amount: 0 } }, { kind: 'saves', bonus: 1, requires: 'worn' },
       { kind: 'spell', name: 'Light', saveDc: 14.5, attackBonus: 99, cost: { kind: 'atWill' } }, { kind: 'spell', name: 'Light', saveDc: 0, cost: { kind: 'atWill' } },
-      { kind: 'armorClass', mode: 'bonus', value: 2, when: 'raining' },
+      { kind: 'add', to: 'ac', amount: 2, needs: 'raining' },
     ]);
     expect(result.ok ? [] : result.issues.map(issue => issue.path)).toEqual([
-      'details.effects.0.kind', 'details.effects.1.value', 'details.effects.2.attackBonus', 'details.effects.3.value',
+      'details.effects.0.kind', 'details.effects.1.amount', 'details.effects.2.attackBonus', 'details.effects.3.value',
       'details.effects.4.cost.amount', 'details.effects.5.requires',
-      'details.effects.6.saveDc', 'details.effects.6.attackBonus', 'details.effects.7.saveDc', 'details.effects.8.when',
+      'details.effects.6.saveDc', 'details.effects.6.attackBonus', 'details.effects.7.saveDc', 'details.effects.8.needs',
     ]);
   });
 

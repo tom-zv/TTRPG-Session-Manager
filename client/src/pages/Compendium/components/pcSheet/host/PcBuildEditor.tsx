@@ -243,7 +243,6 @@ function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
   const { entity, armor } = basicsPatch(base, basics);
   if (selectedId !== base.build.armor.selectedId) {
     armor.selectedId = selectedId;
-    armor.manual ??= null;
   }
   const sizeChanged = basics.size !== (base.build.sizeOverride ?? "") && pcVitalEffects(base.build).size;
   // A maximum typed here is a custom answer (design §5): a note on `hp` says so. Notes of levels

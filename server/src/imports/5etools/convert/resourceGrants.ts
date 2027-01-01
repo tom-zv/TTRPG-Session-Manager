@@ -1,6 +1,7 @@
 import type { PcCatalogDice, PcCatalogMetadata, PcCatalogPoolRule, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import type { WornNeed } from "shared/domain/dnd5e/statChange.js";
 import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isRecord } from "./primitives.js";
 
@@ -648,8 +649,10 @@ export function diceColumn(raw: unknown, column: string, unsupported: (message: 
   return cells;
 }
 
-type Vitals = Pick<PcCatalogMetadata, "hitPointBonus" | "armorFormulas" | "armorBonus" | "mediumArmorDexterity" | "sizeByLevel">;
+type Vitals = Pick<PcCatalogMetadata, "hitPointBonus" | "armorFormulas" | "changes" | "mediumArmorDexterity" | "sizeByLevel">;
 const formulas = (...ids: Array<keyof typeof PC_ARMOR_FORMULAS>): Vitals["armorFormulas"] => ids.map(id => ({ ...PC_ARMOR_FORMULAS[id] }));
+
+const ac = (amount: number, needs?: WornNeed): NonNullable<Vitals["changes"]>[number] => ({ row: { kind: "add", to: "ac", amount, ...(needs && { needs }) } });
 
 /**
  * Maximum HP, armor formulas, additive armor bonuses and size by level (catalog-vitals design §7), by catalog key. Each
@@ -701,25 +704,25 @@ const VITAL_GRANTS: Readonly<Record<string, Vitals>> = {
   "species:tortle|mpmm": { armorFormulas: formulas("tortle") },
   "species:tortle|ttp": { armorFormulas: formulas("tortleTtp") },
   // races.json Warforged|EFA, Warforged|ERLW Integrated Protection, Troglodyte|DMG Natural Armor: +1 always.
-  "species:warforged|efa": { armorBonus: { when: "always", amount: 1 } },
-  "species:warforged|erlw": { armorBonus: { when: "always", amount: 1 } },
-  "species:troglodyte|dmg": { armorBonus: { when: "always", amount: 1 } },
+  "species:warforged|efa": { changes: [ac(1)] },
+  "species:warforged|erlw": { changes: [ac(1)] },
+  "species:troglodyte|dmg": { changes: [ac(1)] },
   // races.json Lizardfolk|DMG Natural Armor: +3 always (the later MPMM and VGM printings are conditional bases, manual).
-  "species:lizardfolk|dmg": { armorBonus: { when: "always", amount: 3 } },
+  "species:lizardfolk|dmg": { changes: [ac(3)] },
   // races.json Tauren|WoW, the Taunka of its lineages alone: +1 always. The species, which lists all three, carries nothing.
-  "lineage:tauren; taunka lineage|tauren|wow|wow": { armorBonus: { when: "always", amount: 1 } },
+  "lineage:tauren; taunka lineage|tauren|wow|wow": { changes: [ac(1)] },
   // class/class-sidekick.json Improved Defense|Warrior Sidekick|TCE|10: "Armor Class increases by 1".
-  "classFeature:improved defense|warrior sidekick|tce|10|tce": { armorBonus: { when: "always", amount: 1 } },
+  "classFeature:improved defense|warrior sidekick|tce|10|tce": { changes: [ac(1)] },
   // feats.json Dragon Hide|XGE: 13 + DEX without armor, Shield allowed.
   "feat:dragon hide|xge": { armorFormulas: formulas("dragonHide") },
   // feats.json Medium Armor Master|XPHB, |PHB: 3 rather than 2 from Dexterity 16 on, which is a cap of 3.
   "feat:medium armor master|xphb": { mediumArmorDexterity: 3 },
   "feat:medium armor master|phb": { mediumArmorDexterity: 3 },
   // feats.json Defense|XPHB, optionalfeatures.json Defense|PHB (Fighting Style): +1 while wearing armor.
-  "feat:defense|xphb": { armorBonus: { when: "body", amount: 1 } },
-  "optionalFeature:defense|phb": { armorBonus: { when: "body", amount: 1 } },
+  "feat:defense|xphb": { changes: [ac(1, "armor")] },
+  "optionalFeature:defense|phb": { changes: [ac(1, "armor")] },
   // class/class-cleric.json subclassFeature Soul of the Forge|Cleric|PHB|Forge|XGE|6: +1 while wearing heavy armor.
-  "subclassFeature:soul of the forge|cleric|phb|forge|xge|6|xge": { armorBonus: { when: "heavy", amount: 1 } },
+  "subclassFeature:soul of the forge|cleric|phb|forge|xge|6|xge": { changes: [ac(1, "heavyArmor")] },
   // races.json Verdan|AI Size (V): Small, Medium from character level 5.
   "species:verdan|ai": { sizeByLevel: [{ level: 1, size: "small" }, { level: 5, size: "medium" }] },
 };
@@ -730,7 +733,7 @@ export function vitalGrants(key: string, metadata: PcCatalogMetadata): void {
   if (!grants) return;
   if (grants.hitPointBonus) metadata.hitPointBonus = { ...grants.hitPointBonus };
   if (grants.armorFormulas) metadata.armorFormulas = grants.armorFormulas.map(entry => ({ ...entry, abilities: [...entry.abilities] }));
-  if (grants.armorBonus) metadata.armorBonus = { ...grants.armorBonus };
+  if (grants.changes) metadata.changes = grants.changes.map(({ row }) => ({ row: { ...row } }));
   if (grants.mediumArmorDexterity) metadata.mediumArmorDexterity = grants.mediumArmorDexterity;
   if (grants.sizeByLevel) metadata.sizeByLevel = grants.sizeByLevel.map(entry => ({ ...entry }));
 }

@@ -266,11 +266,11 @@ describe("Play on a wide sheet", () => {
     const build = { ...nerisVoss.build, armor: { options: [], manual: null } };
     const mail = {
       rowId: "r-mail", name: "Chain Mail", quantity: 1, equipped: true,
-      rules: { category: "heavy armor", effects: [{ kind: "armorClass" as const, mode: "base" as const, value: 16, dexCap: 0 }] },
+      rules: { category: "heavy armor", effects: [{ kind: "base" as const, to: "ac" as const, base: 16, abilities: [] }] },
     };
     const shield = {
       rowId: "r-shield", name: "Shield", quantity: 1, equipped: true,
-      rules: { category: "shield", effects: [{ kind: "armorClass" as const, mode: "bonus" as const, value: 2 }] },
+      rules: { category: "shield", effects: [{ kind: "add" as const, to: "ac" as const, amount: 2 }] },
     };
     const vitals = () => within(region("Combat vitals"));
     const { unmount } = renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(nerisVoss, { build, inventory: [mail, shield] }) });
@@ -290,11 +290,11 @@ describe("Play on a wide sheet", () => {
     };
     const robe = {
       rowId: "r-robe", name: "Robe of the Archmagi", quantity: 1, equipped: true,
-      rules: { effects: [{ kind: "armorClass" as const, mode: "base" as const, value: 15, when: "noArmor" as const }] },
+      rules: { effects: [{ kind: "base" as const, to: "ac" as const, base: 15, abilities: ["dex" as const], needs: "noArmor" as const }] },
     };
     const mail = {
       rowId: "r-mail", name: "Chain Mail", quantity: 1, equipped: true,
-      rules: { category: "heavy armor", effects: [{ kind: "armorClass" as const, mode: "base" as const, value: 16, dexCap: 0 }] },
+      rules: { category: "heavy armor", effects: [{ kind: "base" as const, to: "ac" as const, base: 16, abilities: [] }] },
     };
     const vitals = () => within(region("Combat vitals"));
     const { unmount } = renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(nerisVoss, { build, inventory: [robe] }) });
@@ -338,7 +338,7 @@ describe("Play on a wide sheet", () => {
     const sheet = reprojectSheet(nerisVoss, {
       inventory: [{
         rowId: "r-cloak", name: "Cloak of Protection", quantity: 1, copy: { attuned: true },
-        rules: { requiresAttunement: true, effects: [{ kind: "armorClass", mode: "bonus", value: 1 }, { kind: "abilityChecks", bonus: 1 }] },
+        rules: { requiresAttunement: true, effects: [{ kind: "add", to: "ac", amount: 1 }, { kind: "abilityChecks", bonus: 1 }] },
       }],
     });
     renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet });

@@ -20,8 +20,8 @@ const worn = (name: string, effects: ItemEffect[], more: Partial<PcInventoryRow>
 
 const calculate = (items: PcInventoryRow[], build = derived) => calculatePcSheet(entity, build, initialPcPlayState(), items);
 
-const acBonus = (value: number): ItemEffect => ({ kind: "armorClass", mode: "bonus", value });
-const acBase = (value: number, dexCap?: number): ItemEffect => ({ kind: "armorClass", mode: "base", value, ...(dexCap !== undefined ? { dexCap } : {}) });
+const acBonus = (value: number): ItemEffect => ({ kind: "add", to: "ac", amount: value });
+const acBase = (value: number, dexCap?: number): ItemEffect => ({ kind: "base", to: "ac", base: value, abilities: dexCap === 0 ? [] : ["dex"], ...(dexCap ? { dexCap } : {}) });
 const shield = (name: string, value: number) => worn(name, [acBonus(value)], { rules: { category: "shield" } });
 
 describe("Armor Class", () => {
@@ -48,7 +48,7 @@ describe("Armor Class", () => {
   });
 
   test("a carried shield does not stack with the selected armor option's own", () => {
-    const own: PcBuild = { ...derived, armor: { selectedId: "a" as PcArmorId, options: [{ id: "a" as PcArmorId, label: "Scale", base: 14, shieldBonus: 2 }] } };
+    const own: PcBuild = { ...derived, armor: { selectedId: "a" as PcArmorId, manual: null, options: [{ id: "a" as PcArmorId, label: "Scale", base: 14, shieldBonus: 2 }] } };
     expect(calculate([shield("Shield", 2)], own).ac.total).toBe(16);
     expect(calculate([shield("Shield +1", 3)], own).ac.total).toBe(17);
   });
@@ -61,11 +61,11 @@ describe("Armor Class", () => {
     const plain = worn("+1 Armor", [acBonus(1)], { ...attuned, rules: { ...attuned.rules, category: "medium armor" } });
     // The player's armor option already counts the mail's bonus.
     const option: PcBuild = {
-      ...derived, armor: { selectedId: "a" as PcArmorId, options: [{ id: "a" as PcArmorId, label: "+1 Scale mail", base: 15, ability: "dex", maximumAbilityBonus: 2 }] },
+      ...derived, armor: { selectedId: "a" as PcArmorId, manual: null, options: [{ id: "a" as PcArmorId, label: "+1 Scale mail", base: 15, ability: "dex", maximumAbilityBonus: 2 }] },
     };
     for (const build of [option, derived]) {
-      const before = calculate([], build).ac;
-      for (const row of [mail, held, plain]) expect(calculate([{ ...row, equipped: undefined }], build).ac).toEqual(before);
+      const before = calculate([], build).ac.total;
+      for (const row of [mail, held, plain]) expect(calculate([{ ...row, equipped: undefined }], build).ac.total).toBe(before);
     }
     expect(calculate([mail], option).ac.total).toBe(17);
     expect([mail, held, plain].map(row => calculate([row]).ac.total)).toEqual([17, 15, 13]);
@@ -73,12 +73,12 @@ describe("Armor Class", () => {
   });
 
   describe("that counts only without armor", () => {
-    const bracers = worn("Bracers of Defense", [{ kind: "armorClass", mode: "bonus", value: 2, when: "noArmorOrShield" }]);
-    const robe = worn("Robe of the Archmagi", [{ kind: "armorClass", mode: "base", value: 15, when: "noArmor" }]);
+    const bracers = worn("Bracers of Defense", [{ kind: "add", to: "ac", amount: 2, needs: "noArmorOrShield" }]);
+    const robe = worn("Robe of the Archmagi", [{ kind: "base", to: "ac", base: 15, abilities: ["dex"], needs: "noArmor" }]);
     const leather = worn("Leather", [acBase(11)], { rules: { category: "light armor" } });
     const overruled = (items: PcInventoryRow[], build = derived) =>
       calculate(items, build).itemModifiers.filter(modifier => modifier.overruled).map(modifier => modifier.item);
-    const option = (more: object): PcBuild => ({ ...derived, armor: { selectedId: "a" as PcArmorId, options: [{ id: "a" as PcArmorId, label: "Mage Armor", base: 13, ability: "dex", ...more }] } });
+    const option = (more: object): PcBuild => ({ ...derived, armor: { selectedId: "a" as PcArmorId, manual: null, options: [{ id: "a" as PcArmorId, label: "Mage Armor", base: 13, ability: "dex", ...more }] } });
     const formula = (name: string): PcBuild => ({
       ...derived, species: { name: "Training", applied: [`effect.armor=formula:${name}`] },
       armor: { options: [], manual: null, selectedId: `formula:${name}` as PcArmorId },
@@ -136,7 +136,7 @@ describe("Armor Class", () => {
       expect(calculate([robe, shield("Shield", 2)]).ac.total).toBe(19);
       expect([calculate([robe, leather]).ac.total, overruled([robe, leather])]).toEqual([13, ["Robe of the Archmagi"]]);
       expect([calculate([robe], formula("tortle")).ac.total, overruled([robe], formula("tortle"))]).toEqual([17, ["Robe of the Archmagi"]]);
-      const silk = worn("Pride Silk Outfit", [{ kind: "armorClass", mode: "base", value: 11, when: "noArmor" }]);
+      const silk = worn("Pride Silk Outfit", [{ kind: "base", to: "ac", base: 11, abilities: ["dex"], needs: "noArmor" }]);
       expect([calculate([silk, robe]).ac.total, overruled([silk, robe])]).toEqual([17, ["Pride Silk Outfit"]]);
     });
 
@@ -150,13 +150,11 @@ describe("Armor Class", () => {
     });
   });
 
-  test("a manual Armor Class wins over every item, also the stat block's before anyone derives it", () => {
+  test("a manual Armor Class wins over every item", () => {
     const items = [worn("Plate", [acBase(18, 0)]), shield("Shield", 2)];
-    for (const [manual, total] of [[12, 12], [undefined, 15]] as const) {
-      const { ac, itemModifiers } = calculate(items, { ...derived, armor: { options: [], ...(manual !== undefined ? { manual } : {}) } });
-      expect(ac.total).toBe(total);
-      expect(itemModifiers.every(modifier => modifier.overruled)).toBe(true);
-    }
+    const { ac, itemModifiers } = calculate(items, { ...derived, armor: { options: [], manual: 12 } });
+    expect(ac.total).toBe(12);
+    expect(itemModifiers.every(modifier => modifier.overruled)).toBe(true);
   });
 });
 

@@ -14,6 +14,7 @@ import type { DnD5eEntityDetails, DnD5eEntityState, SpellEntry } from "../../dom
 import type { DnD5eInventoryEntry } from "../../domain/encounters/dnd5e/inventory.js";
 import type { PcCastingItem } from "../../domain/encounters/dnd5e/pcCastingItems.js";
 import type { PLAYER_CHARACTER_SIZES } from "../../domain/encounters/dnd5e/playerCharacter.js";
+import type { StatCard } from "../../domain/dnd5e/armorClass.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost, ItemSpellTiming } from "../../domain/dnd5e/item.js";
 import type {
   PcCatalogBranch, PcCatalogDefense, PcCatalogDice, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellGrant, PcCatalogSpellcastingRules, PcProgressionTable, PcSpellTerms,
@@ -554,7 +555,7 @@ export interface PcBuild {
    * A missing `manual` without a selected option reads the stat block's AC as a manual one. null
    * opts into deriving: from the selected option or unarmored, plus equipped items.
    */
-  armor: { options: PcArmorOption[]; selectedId?: PcArmorId; manual?: number | null };
+  armor: { options: PcArmorOption[]; selectedId?: PcArmorId; /** A total typed for good. Null: the sheet works it out. */ manual: number | null };
   attunementLimit?: number;
   /** Defaults to reducing exhaustion and clearing ordinary temporary HP on a long rest. */
   rest?: { keepExhaustion?: boolean; keepTempHp?: boolean };
@@ -738,6 +739,8 @@ export interface PcCalculatedSheet {
     untrainedShield?: true;
     total: number; unarmored: number; manual?: number; selectedId?: PcArmorId; options: (PcArmorOption & { total: number })[];
     formulas: PcCalculatedArmorFormula[];
+    /** Why it is this number. */
+    card: StatCard;
   };
   /** The build's attacks, then the unarmed strikes and natural attacks of held features (`unarmed:<id>`), which are never saved. */
   attacks: PcCalculatedAttack[];

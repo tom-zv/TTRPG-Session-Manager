@@ -1,7 +1,6 @@
 import {
   ITEM_LIMITS,
   OPTIONAL_ITEM_ATTUNEMENT,
-  type ItemArmorCondition,
   type ItemDetails,
   type ItemEffect,
   type ItemEffectRequirement,
@@ -13,6 +12,7 @@ import {
   type ItemVisibility,
 } from "shared/domain/dnd5e/item.js";
 
+import { amountText, armorChangeText, WORN_TEXT } from "shared/domain/dnd5e/statChange.js";
 import { currentTerms } from "../../api/query/libraryVocabulary.js";
 import { capitalize } from "src/utils/text.js";
 
@@ -114,11 +114,6 @@ export const fixedSpellRolls = ({ saveDc, attackBonus }: { saveDc?: number; atta
   ...(saveDc !== undefined ? [`save DC ${saveDc}`] : []),
 ];
 
-const ARMOR_CONDITION_TEXT: Record<ItemArmorCondition, string> = {
-  noArmor: "without armor",
-  noArmorOrShield: "without armor or a shield",
-};
-
 /**
  * An effect in the sheet's words: "+1 to Armor Class", "Armor Class 13 + Dex (max 2)", "Resistance to
  * fire", "Fireball (5th level), 3 charges". Without the requirement; see `effectRequirement`.
@@ -133,12 +128,9 @@ const describeWielder = (wielder: ItemEffect["wielder"]): string => wielder
 
 function describeRule(effect: ItemEffect): string {
   switch (effect.kind) {
-    case "armorClass": {
-      const when = effect.when ? ` ${ARMOR_CONDITION_TEXT[effect.when]}` : "";
-      if (effect.mode === "bonus") return `${signed(effect.value)} to Armor Class${when}`;
-      if (effect.dexCap === 0) return `Armor Class ${effect.value}${when}`;
-      return `Armor Class ${effect.value} + Dex${effect.dexCap === undefined ? "" : ` (max ${effect.dexCap})`}${when}`;
-    }
+    case "add": return `${amountText(effect.amount)} to Armor Class${effect.needs ? ` ${WORN_TEXT[effect.needs]}` : ""}${effect.when ? `, ${effect.when}` : ""}`;
+    case "base":
+    case "atLeast": return armorChangeText(effect, "Armor Class");
     case "attack": {
       const { attackBonus: attack, damageBonus: damage } = effect;
       if (attack !== undefined && attack === damage) return `${signed(attack)} to attack and damage rolls`;

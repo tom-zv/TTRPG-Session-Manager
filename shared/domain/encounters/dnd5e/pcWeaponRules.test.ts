@@ -19,8 +19,8 @@ const shortsword = weapon("Shortsword", "martial", ["Finesse", "Light"]);
 const lightSaber = weapon("Light blade", "martial", ["Light"]);
 const greatclub = weapon("Greatclub", "simple", ["Two-Handed"], { dice: "1d8" });
 const longbow = weapon("Longbow", "martial", ["Ammunition (arrow)", "Heavy", "Two-Handed"], { category: "ranged weapon", dice: "1d8" });
-const shield: PcInventoryRow = { rowId: "shield", name: "Shield", quantity: 1, equipped: true, rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] } };
-const leather: PcInventoryRow = { rowId: "leather", name: "Leather", quantity: 1, equipped: true, rules: { category: "light armor", effects: [{ kind: "armorClass", mode: "base", value: 11 }] } };
+const shield: PcInventoryRow = { rowId: "shield", name: "Shield", quantity: 1, equipped: true, rules: { category: "shield", effects: [{ kind: "add", to: "ac", amount: 2 }] } };
+const leather: PcInventoryRow = { rowId: "leather", name: "Leather", quantity: 1, equipped: true, rules: { category: "light armor", effects: [{ kind: "base", to: "ac", base: 11, abilities: ["dex"] }] } };
 
 const feature = (rules: PcWeaponRule[], id = rules.join()): PcFeature => ({
   id: id as PcFeature["id"], name: id, category: "class", choices: [], paragraphs: [],

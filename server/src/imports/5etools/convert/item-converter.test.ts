@@ -275,12 +275,12 @@ describe("imported item effects", () => {
 
   test("armor gives its own Armor Class to anyone who wears it; its magic follows the item's attunement", () => {
     expect(effectsOf({ type: "S", ac: 2, bonusAc: "+2" })).toEqual([
-      { kind: "armorClass", mode: "bonus", value: 2 }, { kind: "armorClass", mode: "bonus", value: 2 },
+      { kind: "add", to: "ac", amount: 2 }, { kind: "add", to: "ac", amount: 2 },
     ]);
     expect(effectsOf({ type: "HA", ac: 18, bonusAc: "+1", reqAttune: true })).toEqual([
-      { kind: "armorClass", mode: "base", value: 18, dexCap: 0, requires: "equipped" }, { kind: "armorClass", mode: "bonus", value: 1 },
+      { kind: "base", to: "ac", base: 18, abilities: [], requires: "equipped" }, { kind: "add", to: "ac", amount: 1 },
     ]);
-    expect(effectsOf({ type: "LA|XPHB", ac: 12 })).toEqual([{ kind: "armorClass", mode: "base", value: 12 }]);
+    expect(effectsOf({ type: "LA|XPHB", ac: 12 })).toEqual([{ kind: "base", to: "ac", base: 12, abilities: ["dex"] }]);
   });
 
   test("an Armor Class the item gives only without armor states that condition, in each printed wording", () => {
@@ -289,15 +289,15 @@ describe("imported item effects", () => {
       "While wearing these bracers, you gain a +2 bonus to AC if you are wearing no armor and using no {@item shield|PHB}.",
       "While wearing these bracers, you gain a +2 bonus to {@variantrule Armor Class|XPHB} if you are wearing no armor and using no {@item Shield|XPHB}.",
       "You have a +2 bonus to AC while wearing these bracers, if you do not wear armor or use a shield at the same time.",
-    ]) expect(acOf(entry, { bonusAc: "+2" })).toEqual([{ kind: "armorClass", mode: "bonus", value: 2, when: "noArmorOrShield" }]);
+    ]) expect(acOf(entry, { bonusAc: "+2" })).toEqual([{ kind: "add", to: "ac", amount: 2, needs: "noArmorOrShield" }]);
     for (const [entry, base] of [
-      ["If you aren't wearing armor, your base Armor Class is 15 + your Dexterity modifier.", { value: 15 }],
-      ["If you aren't wearing armor, your base {@variantrule Armor Class|XPHB} is 15 plus your Dexterity modifier.", { value: 15 }],
-      ["It costs 500 gp. If you aren't wearing armor, your base Armor Class is 11 + your Dexterity modifier while wearing it.", { value: 11 }],
-      ["While you aren't wearing armor, the tattoo grants you an Armor Class of 12 + your dexterity bonus.", { value: 12 }],
-      ["While you aren't wearing armor, the tattoo grants you an Armor Class of 15 + your Dexterity modifier (maximum of +2).", { value: 15, dexCap: 2 }],
-      ["While you aren't wearing armor, the tattoo grants you an Armor Class of 18.", { value: 18, dexCap: 0 }],
-    ] as const) expect(acOf(entry)).toEqual([{ kind: "armorClass", mode: "base", ...base, when: "noArmor" }]);
+      ["If you aren't wearing armor, your base Armor Class is 15 + your Dexterity modifier.", { base: 15, abilities: ["dex"] }],
+      ["If you aren't wearing armor, your base {@variantrule Armor Class|XPHB} is 15 plus your Dexterity modifier.", { base: 15, abilities: ["dex"] }],
+      ["It costs 500 gp. If you aren't wearing armor, your base Armor Class is 11 + your Dexterity modifier while wearing it.", { base: 11, abilities: ["dex"] }],
+      ["While you aren't wearing armor, the tattoo grants you an Armor Class of 12 + your dexterity bonus.", { base: 12, abilities: ["dex"] }],
+      ["While you aren't wearing armor, the tattoo grants you an Armor Class of 15 + your Dexterity modifier (maximum of +2).", { base: 15, abilities: ["dex"], dexCap: 2 }],
+      ["While you aren't wearing armor, the tattoo grants you an Armor Class of 18.", { base: 18, abilities: [] }],
+    ] as const) expect(acOf(entry)).toEqual([{ kind: "base", to: "ac", ...base, needs: "noArmor" }]);
   });
 
   test("an Armor Class bonus that holds only sometimes, or for others, stays text", () => {
@@ -312,11 +312,11 @@ describe("imported item effects", () => {
     ]) expect({ conditional, effects: acOf(conditional) }).toEqual({ conditional, effects: undefined });
     // The shield itself still protects.
     expect(acOf("You gain a +2 bonus to AC against ranged attacks while you wield this shield.", { type: "S", ac: 2 }))
-      .toEqual([{ kind: "armorClass", mode: "bonus", value: 2, requires: "equipped" }]);
+      .toEqual([{ kind: "add", to: "ac", amount: 2, requires: "equipped" }]);
     for (const lasting of [
       "While wearing this armor, you gain a +2 bonus to AC, and you have advantage on saving throws against dragons. If it burns, it is destroyed.",
       "You gain a +2 bonus to AC and to saving throws against spells.",
-    ]) expect({ lasting, effects: acOf(lasting) }).toEqual({ lasting, effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] });
+    ]) expect({ lasting, effects: acOf(lasting) }).toEqual({ lasting, effects: [{ kind: "add", to: "ac", amount: 2 }] });
   });
 
   test("weapon, save, check and spell bonuses, defenses and fixed ability scores become effects", () => {
@@ -423,7 +423,7 @@ describe("printed limits on standing item effects", () => {
       ]);
       expect(project("named:rod|hb").spells).toHaveLength(attuned ? 1 : 0);
       expect(effects("named:shield of the uven rune|wdmm")).toEqual(equipped
-        ? [{ kind: "armorClass", mode: "bonus", value: 2, requires: "equipped" }] : []);
+        ? [{ kind: "add", to: "ac", amount: 2, requires: "equipped" }] : []);
       expect(effects("named:nightbringer|mcv2dc")).toEqual(attuned ? [{ kind: "attack", attackBonus: 3, damageBonus: 3 }] : []);
       expect(effects("named:stormgirdle (exalted)|egw")).toEqual(attuned ? [
         { kind: "abilityScore", ability: "str", mode: "set", value: 25 },

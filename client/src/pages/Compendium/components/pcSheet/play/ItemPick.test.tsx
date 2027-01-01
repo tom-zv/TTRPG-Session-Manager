@@ -17,7 +17,7 @@ beforeEach(() => {
 
 const mail: PcInventoryRow = {
   rowId: "r-mail", name: "Chain Mail", quantity: 1, equipped: true,
-  rules: { category: "heavy armor", effects: [{ kind: "armorClass", mode: "base", value: 16, dexCap: 0 }] },
+  rules: { category: "heavy armor", effects: [{ kind: "base", to: "ac", base: 16, abilities: [] }] },
 };
 const blade: PcInventoryRow = {
   rowId: "r-blade", name: "Longsword", quantity: 1, equipped: true,

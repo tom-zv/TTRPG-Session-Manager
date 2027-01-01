@@ -545,7 +545,7 @@ describe('Gear saved in the Compendium with no campaign selected', () => {
     const { build } = await made.read();
     await made.save({ build: { ...build, armor: { ...build.armor, manual: null } } });
     const belt = await made.createItem({ name: 'Sturdy Belt', details: { effects: [con('bonus', 2)] } }, placement);
-    const ward = await made.createItem({ name: 'Ward', details: { effects: [{ kind: 'armorClass', mode: 'bonus', value: 1 }] } }, placement);
+    const ward = await made.createItem({ name: 'Ward', details: { effects: [{ kind: 'add', to: 'ac', amount: 1 }] } }, placement);
     const rows = await made.carry([{ name: 'Belt', quantity: 1, itemId: belt.id, equipped: true }, { name: 'Ward', quantity: 1, itemId: ward.id, equipped: true }]);
     expect(await made.stored()).toMatchObject({ maximum: 49, credit: 5 });
     expect((await made.read()).entity.ac).toBe(13);

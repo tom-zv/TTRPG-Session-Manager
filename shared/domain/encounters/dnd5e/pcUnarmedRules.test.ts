@@ -7,8 +7,8 @@ const row = (name: string, rules: PcInventoryRow["rules"]): PcInventoryRow => ({
 const dagger = row("Dagger", { category: "melee weapon", weapon: { damage: { dice: "1d4", type: "piercing" }, weaponCategory: "simple", properties: ["Finesse", "Light", "Thrown"] } });
 const spear = row("Spear", { category: "melee weapon", weapon: { damage: { dice: "1d6", type: "piercing", versatileDice: "1d8" }, weaponCategory: "simple", properties: ["Thrown", "Versatile"] } });
 const longsword = row("Longsword", { category: "melee weapon", weapon: { damage: { dice: "1d8", type: "slashing" }, weaponCategory: "martial", properties: ["Versatile"] } });
-const shield = row("Shield", { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] });
-const leather = row("Leather", { category: "light armor", effects: [{ kind: "armorClass", mode: "base", value: 11 }] });
+const shield = row("Shield", { category: "shield", effects: [{ kind: "add", to: "ac", amount: 2 }] });
+const leather = row("Leather", { category: "light armor", effects: [{ kind: "base", to: "ac", base: 11, abilities: ["dex"] }] });
 
 const CLASS = "class" as PcClassId;
 /** A feature with these marks, given by a class of the build where `classId` is set. */

@@ -55,7 +55,7 @@ describe("option draft", () => {
       resources: [{ key: "spit", label: "Spit", capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }], branch: of("claw") }],
       speeds: { fly: 40 }, speedBranches: { fly: of("eagle") }, walkingSpeeds: [{ mode: "climb", branch: of("claw") }],
       senseEffects: [{ mode: "add", sense: "darkvision", distance: 60, branch: of("eagle") }],
-      armorBonus: { when: "notHeavy", amount: 1, branch: of("claw") }, unarmedRules: ["bite6"], unarmedBranches: { bite6: of("claw") },
+      changes: [{ row: { kind: "add", to: "ac", amount: 1, needs: "notHeavyArmor" }, branch: of("claw") }], unarmedRules: ["bite6"], unarmedBranches: { bite6: of("claw") },
     } };
     const state = reduce(createSheetDraftState(draftOf(input)), { type: "commit", patch: { name: "Renamed" } });
     expect(validatePcCatalogOption(knownInput(state.draft))).toEqual({ ok: true, value: { ...input, name: "Renamed" } });

@@ -29,7 +29,7 @@ const shortsword = weapon("Shortsword", ["Finesse", "Light"], { dice: "1d6" });
 const dart = weapon("Dart", ["Finesse", "Thrown"], { category: "ranged weapon", dice: "1d4" });
 const plusOne = weapon("Longsword", [], { effects: bonus(1) });
 const doomhammer = weapon("Doomhammer", ["Heavy", "Two-Handed"], { dice: "2d6", effects: bonus(3), attunement: true });
-const shield: PcInventoryRow = { rowId: "shield", name: "Shield", quantity: 1, equipped: true, rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] } };
+const shield: PcInventoryRow = { rowId: "shield", name: "Shield", quantity: 1, equipped: true, rules: { category: "shield", effects: [{ kind: "add", to: "ac", amount: 2 }] } };
 
 const feature = (applied: string[], more: Partial<PcFeature> = {}): PcFeature => ({
   id: applied.join() as PcFeature["id"], name: "held", category: "class", choices: [], paragraphs: [], source: { name: applied.join(), applied }, ...more,

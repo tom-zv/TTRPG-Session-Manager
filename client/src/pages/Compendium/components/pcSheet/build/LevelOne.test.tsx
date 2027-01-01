@@ -329,14 +329,14 @@ test.each([
 ])("a new class feature offers its AC once on the level save ($choice)", async ({ choice, ac, revision, armor }) => {
   const user = userEvent.setup();
   const sheet = classless(10);
-  const stored = armor === "manual" ? sheet.build : { ...sheet.build, armor: { options: [], manual: null } };
+  const stored = { ...sheet.build, armor: { options: [], manual: armor === "manual" ? ac : null } };
   const { recorder } = renderLevelOne(reprojectSheet(sheet, {
     entity: { ...sheet.entity, ac, abilityScores: { ...sheet.entity.abilityScores, dex: 14, wis: 18 } },
     revisions: { build: revision },
     build: armor === "first" ? null : stored,
     inventory: choice === "after GM edit" ? [{
       rowId: "ring", name: "Ring", equipped: true, quantity: 1,
-      rules: { category: "ring", effects: [{ kind: "armorClass", mode: "bonus", value: 1 }] },
+      rules: { category: "ring", effects: [{ kind: "add", to: "ac", amount: 1 }] },
     }] : [],
   }), runeguardCatalog().map(option => option.id === runeSight.id
     ? { ...option, metadata: { armorFormulas: [PC_ARMOR_FORMULAS.monk] } } : option));

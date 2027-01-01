@@ -1,4 +1,5 @@
 import { ITEM_CATEGORIES, ITEM_RARITIES, type ItemEffect, type ItemEffectRequirement, type ItemRarity } from "shared/domain/dnd5e/item.js";
+import { isArmorChange } from "shared/domain/dnd5e/statChange.js";
 import { castingItemScope } from "shared/domain/encounters/dnd5e/pcCastingItems.js";
 import type { DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import { wearablePower } from "shared/domain/encounters/dnd5e/artificer/itemPowers.js";
@@ -91,7 +92,7 @@ export function gearContributions(row: PcInventoryRow, { build, calculated }: Pi
       return [{ needs: "equipped", text: describe(effect) }];
     }
     // Attunement alone does not put armor on.
-    if (effect.kind === "armorClass" && worn && !row.equipped) {
+    if (isArmorChange(effect) && worn && !row.equipped) {
       return shieldBlocked ? [] : [{ needs: "equipped", text: describeEffect(effect) }];
     }
     if (needs === "equipped" && !row.equipped) return [{ needs, text: describeEffect(effect) }];

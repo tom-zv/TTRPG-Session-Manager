@@ -11,7 +11,7 @@ import {
   reconcilePcPlayState, validatePcBuild,
 } from "./pcSheet.js";
 import { validatePcBuildSave } from "./pcSheetValidation.js";
-import { PC_ARMOR_FORMULAS } from "./pcVitals.js";
+import { PC_ARMOR_FORMULAS, pcChangeMark } from "./pcVitals.js";
 
 const entity: DnD5eEntityDetails = {
   templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 13,
@@ -326,7 +326,7 @@ describe("PC sheet projection", () => {
     const armorId = "leather" as PcArmorId;
     const sheet = project({
       ...initialPcBuild(entity), classes: [pcClass("Wizard", 4, "full"), pcClass("Fighter", 1)],
-      armor: { selectedId: armorId, options: [{
+      armor: { selectedId: armorId, manual: null, options: [{
         id: armorId, label: "Shield and leather", base: 11, ability: "dex", shieldBonus: 2,
       }] },
       attacks: [{
@@ -345,11 +345,11 @@ describe("catalog vitals on the calculated sheet", () => {
   const { barbarian, monk, draconic2024, tortle, tortleTtp } = PC_ARMOR_FORMULAS;
   const shield: PcInventoryRow = {
     rowId: "shield", name: "Shield", quantity: 1, equipped: true,
-    rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] },
+    rules: { category: "shield", effects: [{ kind: "add", to: "ac", amount: 2 }] },
   };
   const armor = (weight: string): PcInventoryRow => ({
     rowId: weight, name: weight, quantity: 1, equipped: true,
-    rules: { category: `${weight} armor`, effects: [{ kind: "armorClass", mode: "base", value: 18, dexCap: 0 }] },
+    rules: { category: `${weight} armor`, effects: [{ kind: "base", to: "ac", base: 18, abilities: [] }] },
   });
   const build: PcBuild = {
     ...initialPcBuild(character), armor: { options: [], manual: null },
@@ -409,7 +409,7 @@ describe("catalog vitals on the calculated sheet", () => {
       expect(calculate(shell(tortle.id), armor(weight), shield).ac).toMatchObject({ total: 19, formulas: [{ eligible: true }] });
     }
     const plate = armor("heavy");
-    plate.rules?.effects?.push({ kind: "armorClass", mode: "bonus", value: 1 });
+    plate.rules?.effects?.push({ kind: "add", to: "ac", amount: 1 });
     const original = calculate(shell(tortleTtp.id), plate, shield);
     expect(original.ac).toMatchObject({ total: 19, formulas: [{ eligible: true, total: 19 }] });
     expect(original.itemModifiers.map(item => item.overruled)).toEqual([true, true, undefined]);
@@ -418,8 +418,8 @@ describe("catalog vitals on the calculated sheet", () => {
   // PHB p168, XPHB p205: "you can add 3, rather than 2, to your AC if you have a Dexterity of 16 or higher".
   test("Medium Armor Master adds up to 3 Dexterity in medium armor only", () => {
     const breastplate: PcInventoryRow = { rowId: "b", name: "Breastplate", quantity: 1, equipped: true,
-      rules: { category: "medium armor", effects: [{ kind: "armorClass", mode: "base", value: 14, dexCap: 2 }] } };
-    const leather: PcInventoryRow = { ...breastplate, rules: { category: "light armor", effects: [{ kind: "armorClass", mode: "base", value: 11 }] } };
+      rules: { category: "medium armor", effects: [{ kind: "base", to: "ac", base: 14, abilities: ["dex"], dexCap: 2 }] } };
+    const leather: PcInventoryRow = { ...breastplate, rules: { category: "light armor", effects: [{ kind: "base", to: "ac", base: 11, abilities: ["dex"] }] } };
     const master = { ...build, features: [{ id: "mam" as PcFeature["id"], category: "feat" as const, name: "Medium Armor Master", choices: [], paragraphs: [],
       source: { name: "Medium Armor Master", applied: ["effect.mediumArmorDexterity=3"] } }] };
     const ac = (of: PcBuild, dex: number, ...items: PcInventoryRow[]) =>
@@ -459,10 +459,10 @@ describe("catalog vitals on the calculated sheet", () => {
 
   test("Defense needs body armor and Soul of the Forge needs heavy armor, while unconditional AC follows the base", () => {
     const bonuses = select(barbarian.id, {
-      ...build, species: { name: "Warforged", applied: ["effect.armorBonus=always:1"] },
-      features: ["body", "heavy"].map(when => ({
+      ...build, species: { name: "Warforged", applied: ['effect.change={"kind":"add","to":"ac","amount":1}'] },
+      features: (["armor", "heavyArmor"] as const).map(when => ({
         id: when as PcFeature["id"], category: "class", name: when, choices: [], paragraphs: [],
-        source: { name: when, applied: [`effect.armorBonus=${when}:1`] },
+        source: { name: when, applied: [pcChangeMark({ kind: "add", to: "ac", amount: 1, needs: when })] },
       })),
     });
     expect(calculate(bonuses).ac.total).toBe(16);
@@ -477,7 +477,7 @@ describe("catalog vitals on the calculated sheet", () => {
   });
 
   test("class offers never replace an existing typed AC or an opt-out during calculation", () => {
-    expect(calculate({ ...build, armor: { options: [] } }).ac).toMatchObject({ manual: 13, total: 13 });
+    expect(calculate({ ...build, armor: { options: [], manual: 13 } }).ac).toMatchObject({ manual: 13, total: 13 });
     expect(calculate(build).ac).toMatchObject({ total: 12, selectedId: undefined, formulas: [{ classGranted: true }, { classGranted: true }] });
   });
 
@@ -661,16 +661,16 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
     });
 
     test("worn armor or a held shield (an item or the build's own) stops it; carried armor and the stat block's own speed do not change", () => {
-      const plate = row("Plate", "heavy armor", [{ kind: "armorClass", mode: "base", value: 18, dexCap: 0 }]);
-      const shield = row("Shield", "shield", [{ kind: "armorClass", mode: "bonus", value: 2 }]);
+      const plate = row("Plate", "heavy armor", [{ kind: "base", to: "ac", base: 18, abilities: [] }]);
+      const shield = row("Shield", "shield", [{ kind: "add", to: "ac", amount: 2 }]);
       expect(walk([monk(6)], [plate])).toBe(30);
       expect(walk([monk(6)], [shield])).toBe(30);
       expect(walk([monk(6)], [{ ...plate, equipped: false }, { ...shield, equipped: false }])).toBe(45);
       // A ring that adds to Armor Class is no armor.
-      expect(walk([monk(6)], [row("Ring", "ring", [{ kind: "armorClass", mode: "bonus", value: 1 }])])).toBe(45);
+      expect(walk([monk(6)], [row("Ring", "ring", [{ kind: "add", to: "ac", amount: 1 }])])).toBe(45);
       // An item the character cannot see (no rules) does not count, as for Armor Class.
       expect(walk([monk(6)], [{ rowId: "x", name: "Hidden plate", quantity: 1, equipped: true }])).toBe(45);
-      const ownShield = { armor: { options: [{ id: "a" as PcArmorId, label: "Unarmored + shield", base: 10, ability: "dex" as const, shieldBonus: 2 }], selectedId: "a" as PcArmorId } };
+      const ownShield = { armor: { manual: null, options: [{ id: "a" as PcArmorId, label: "Unarmored + shield", base: 10, ability: "dex" as const, shieldBonus: 2 }], selectedId: "a" as PcArmorId } };
       expect(walk([monk(6)], [], ownShield)).toBe(30);
       expect(calculate(build([], { classes: [monk(6)] })).speeds).toEqual({ walk: 45 });
       expect(entity.speeds).toEqual({ walk: 30 });
@@ -722,7 +722,7 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
   // PHB p145: plate needs Strength 15, chain mail 13.
   describe("a printed armor typed as the selected armor option acts as the armor worn", () => {
     const typed = (label: string, base: number, more: object = {}): Partial<PcBuild> =>
-      ({ armor: { options: [{ id: "a" as PcArmorId, label, base, ...more }], selectedId: "a" as PcArmorId } });
+      ({ armor: { manual: null, options: [{ id: "a" as PcArmorId, label, base, ...more }], selectedId: "a" as PcArmorId } });
     const plate = typed("Plate", 18), breastplate = typed("Breastplate", 14, { ability: "dex", maximumAbilityBonus: 2 });
     const strong = { ...entity, abilityScores: { ...entity.abilityScores, str: 15 } };
     const speeds = (patch: Partial<PcBuild>, own: Record<string, number> = { walk: 30 }, str = 15, features: PcFeature[] = []) =>
@@ -745,7 +745,7 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
     });
 
     test("it counts for bonuses that need armor, and a formula is still offered in its place", () => {
-      const defense = owner("defense", ["effect.armorBonus=body:1"]);
+      const defense = owner("defense", ['effect.change={"kind":"add","to":"ac","amount":1,"needs":"armor"}']);
       const ac = (patch: Partial<PcBuild>) => calculate(build([defense], patch)).ac;
       expect([ac(plate).total, ac(typed("Mage Armor", 13)).total]).toEqual([19, 13]);
       const barbarian = { species: { name: "Training", applied: ["effect.armor=formula:barbarian"] } };

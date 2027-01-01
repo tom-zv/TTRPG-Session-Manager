@@ -580,7 +580,7 @@ const hammer = item(20, "Stone Hammer", {
     properties: ["Thrown", "Two-Handed (unless mounted)", "Barbed"],
     mastery: ["Sap"],
     spells: [{ name: "Light", source: "XPHB" }],
-    effects: [{ kind: "armorClass", mode: "bonus", value: 1 }],
+    effects: [{ kind: "add", to: "ac", amount: 1 }],
   },
 });
 
@@ -976,13 +976,13 @@ describe("Reset to official", () => {
   test("15-U3: an edited item's effects read as words, and only the changed ones are listed", async () => {
     const ring = item(8, "Ring of Protection", {
       source: "DMG", origin: "edited", category: "ring", rarity: "rare", requiresAttunement: true,
-      details: { effects: [{ kind: "armorClass", mode: "bonus", value: 2 }, { kind: "saves", bonus: 1 }] },
+      details: { effects: [{ kind: "add", to: "ac", amount: 2 }, { kind: "saves", bonus: 1 }] },
     });
     const catalog = serveCatalog([...CATALOG, ring]);
     catalog.stored.get(8)!.edited = true;
     const official: ItemInput = {
       name: "Ring of Protection", source: "DMG", category: "ring", rarity: "rare", requiresAttunement: true, aliases: [],
-      details: { effects: [{ kind: "armorClass", mode: "bonus", value: 1 }, { kind: "saves", bonus: 1 }] },
+      details: { effects: [{ kind: "add", to: "ac", amount: 1 }, { kind: "saves", bonus: 1 }] },
     };
     server.use(
       http.get("/api/dnd5e/items/:id/official", () => json({ official })),

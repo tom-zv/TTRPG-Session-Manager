@@ -17,7 +17,7 @@ beforeEach(() => {
 
 const shield: PcInventoryRow = {
   rowId: "shield", name: "Shield", quantity: 1, equipped: true,
-  rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] },
+  rules: { category: "shield", effects: [{ kind: "add", to: "ac", amount: 2 }] },
 };
 const { entity, build } = runeguardTamsin;
 
@@ -28,7 +28,7 @@ test.each([[false, 15, 16], [true, 17, 14]] as const)("Play saves Monk even when
     inventory: [{ ...shield, equipped }],
     build: {
       ...build, armor: { options: [], manual: null, selectedId: PC_ARMOR_FORMULAS.barbarian.id },
-      species: { name: "Training", applied: ["effect.armor=formula:barbarian", "effect.armor=formula:monk", "effect.armorBonus=heavy:1"] },
+      species: { name: "Training", applied: ["effect.armor=formula:barbarian", "effect.armor=formula:monk", 'effect.change={"kind":"add","to":"ac","amount":1,"needs":"heavyArmor"}'] },
     },
   });
   const { recorder } = renderSheet(<PlayVitals />, { sheet });

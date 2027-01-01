@@ -1,14 +1,16 @@
 import { describe, expect, test } from "vitest";
 import type { PcArmorId, PcBuild, PcClass, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
-import { initialPcBuild, pcEffectMark, pcGrantedEffects, validatePcBuild } from "./pcSheet.js";
+import { calculatePcSheet, initialPcBuild, initialPcPlayState, pcEffectMark, pcGrantedEffects, validatePcBuild } from "./pcSheet.js";
+import type { DnD5eEntityDetails } from "./entity.js";
 import { pcConstitutionGain, pcConstitutionHitPoints } from "./pcChangePlan.js";
-import { pcAdjustedMaximum, pcArmorBonus, pcArmorFormulas, pcArmorWearer, pcDerivedSize, pcHitPointBonus, pcMaximumBonus, pcOwedHitPoints, pcSettledMaximum } from "./pcVitals.js";
+import { pcAdjustedMaximum, pcArmorWearer, pcChangeMark, pcDerivedSize, pcHitPointBonus, pcMarkedChange, pcMaximumBonus, pcOwedHitPoints, pcSettledMaximum } from "./pcVitals.js";
 
-const base = initialPcBuild({
+const entity: DnD5eEntityDetails = {
   templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 28, ac: 12,
   abilityScores: { str: 10, dex: 14, con: 16, int: 10, wis: 18, cha: 10 },
   speeds: { walk: 30 }, source: "homebrew", imported: false, locallyEdited: false,
-});
+};
+const base = initialPcBuild(entity);
 const pcClass = (name: string, level: number): PcClass =>
   ({ id: name as PcClass["id"], origin: { name }, level, hitDie: 8 });
 const feature = (catalogId: number, ...applied: string[]): PcFeature => ({
@@ -114,21 +116,25 @@ describe("Maximum HP from items that change Constitution", () => {
   });
 });
 
-const modifiers = { str: 0, dex: 2, con: 3, int: 0, wis: 4, cha: 0 };
 const shield: PcInventoryRow = {
   rowId: "shield", name: "Shield", quantity: 1, equipped: true,
-  rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] },
+  rules: { category: "shield", effects: [{ kind: "add", to: "ac", amount: 2 }] },
 };
 const armor = (weight: string): PcInventoryRow => ({
   rowId: weight, name: weight, quantity: 1, equipped: true,
-  rules: { category: `${weight} armor`, effects: [{ kind: "armorClass", mode: "base", value: 18, dexCap: 0 }] },
+  rules: { category: `${weight} armor`, effects: [{ kind: "base", to: "ac", base: 18, abilities: [] }] },
 });
-const formulas = (build: PcBuild, ...rows: PcInventoryRow[]) => pcArmorFormulas(build, rows, modifiers);
+const armorClass = (build: PcBuild, rows: PcInventoryRow[]) =>
+  calculatePcSheet(entity, { ...build, armor: { ...build.armor, manual: null } }, initialPcPlayState(), rows).ac;
+const formulas = (build: PcBuild, ...rows: PcInventoryRow[]) => armorClass(build, rows).formulas;
+/** What the features add: each is called Grant. */
+const granted = (build: PcBuild, rows: PcInventoryRow[]) =>
+  armorClass(build, rows).card.counts.reduce((sum, { source, amount }) => sum + (source === "Grant" ? amount : 0), 0);
 
 describe("Armor alternatives and bonuses", () => {
   const barbarian = feature(1, pcEffectMark("armor", "formula:barbarian"));
   const monk = feature(2, "effect.armor=formula:monk");
-  const build = { ...base, features: [barbarian, monk], armor: { options: [], selectedId: "formula:monk" as PcArmorId } };
+  const build = { ...base, features: [barbarian, monk], armor: { options: [], manual: null, selectedId: "formula:monk" as PcArmorId } };
 
   test("a shield suspends Monk without choosing Barbarian and removing it restores the same offer", () => {
     expect(formulas(build)).toMatchObject([
@@ -144,7 +150,7 @@ describe("Armor alternatives and bonuses", () => {
 
   test("a typed option's shield stays with that option when previewing another base", () => {
     const id = "typed" as PcArmorId;
-    const typed = { ...build, armor: { selectedId: id, options: [{ id, label: "Shield", base: 10, shieldBonus: 2 }] } };
+    const typed = { ...build, armor: { selectedId: id, manual: null, options: [{ id, label: "Shield", base: 10, shieldBonus: 2 }] } };
     expect(formulas(typed)).toMatchObject([{ total: 15, eligible: true }, { total: 16, eligible: true }]);
     expect(formulas(typed, shield)).toMatchObject([{ total: 17, eligible: true }, { total: 14, eligible: false }]);
   });
@@ -160,7 +166,7 @@ describe("Armor alternatives and bonuses", () => {
 
   test("distinct bases never add, duplicate IDs appear once and the last removal ends a selection", () => {
     const dragon = { ...feature(3, "effect.armor=formula:draconic-2024"), category: "subclass" as const };
-    const selected = { ...build, armor: { options: [], selectedId: "formula:barbarian" as PcArmorId } };
+    const selected = { ...build, armor: { options: [], manual: null, selectedId: "formula:barbarian" as PcArmorId } };
     const held = { ...selected, features: [barbarian, dragon, feature(4, "effect.armor=formula:barbarian")] };
     expect(formulas(held)).toMatchObject([{ total: 15 }, { total: 12, classGranted: true }]);
     const removed = { ...held, features: [dragon] };
@@ -197,7 +203,7 @@ describe("Armor alternatives and bonuses", () => {
     const both = (books: [string?, string?], names: string[] | undefined, selectedId?: string): PcBuild => ({
       ...base, classes: [pcClass("Barbarian", 1), pcClass("Monk", 1)], ...(names ? { levels: order(...names) } : {}),
       features: [taken("Barbarian", "barbarian", books[0]), taken("Monk", "monk", books[1])],
-      armor: { options: [], ...(selectedId ? { selectedId: `formula:${selectedId}` as PcArmorId } : {}) },
+      armor: { options: [], manual: null, ...(selectedId ? { selectedId: `formula:${selectedId}` as PcArmorId } : {}) },
     });
     const offered = (build: PcBuild) => formulas(build).map(entry => entry.id.slice("formula:".length));
 
@@ -227,30 +233,30 @@ describe("Armor alternatives and bonuses", () => {
   });
 
   test("only body armor enables Defense and only heavy enables Soul of the Forge", () => {
-    const defense = feature(5, "effect.armorBonus=body:1");
+    const defense = feature(5, 'effect.change={"kind":"add","to":"ac","amount":1,"needs":"armor"}');
     const bonuses = { ...base, features: [
-      barbarian, defense, { ...feature(5, "effect.armorBonus=body:1"), id: "repeat" as PcFeature["id"] }, feature(6, "effect.armorBonus=heavy:1"),
-      feature(7, "effect.armorBonus=always:1"), feature(8, "effect.armorBonus=always:1"),
+      barbarian, defense, { ...feature(5, 'effect.change={"kind":"add","to":"ac","amount":1,"needs":"armor"}'), id: "repeat" as PcFeature["id"] }, feature(6, 'effect.change={"kind":"add","to":"ac","amount":1,"needs":"heavyArmor"}'),
+      feature(7, 'effect.change={"kind":"add","to":"ac","amount":1}'), feature(8, 'effect.change={"kind":"add","to":"ac","amount":1}'),
     ] };
-    expect(pcArmorBonus(bonuses, [shield])).toBe(2);
-    expect(pcArmorBonus(bonuses, [armor("medium"), shield])).toBe(3);
-    expect(pcArmorBonus(bonuses, [armor("heavy")])).toBe(4);
+    expect(granted(bonuses, [shield])).toBe(2);
+    expect(granted(bonuses, [armor("medium"), shield])).toBe(3);
+    expect(granted(bonuses, [armor("heavy")])).toBe(4);
     expect(formulas(bonuses, shield)[0].total).toBe(19);
   });
 
   // GGR p20, Carapace.
   test("a bonus without heavy armor counts bare, with a shield and in medium armor, never in heavy armor", () => {
-    const carapace = { ...base, features: [feature(5, "effect.armorBonus=notHeavy:1")] };
-    expect([[], [shield], [armor("light")], [armor("medium"), shield], [armor("heavy")]].map(rows => pcArmorBonus(carapace, rows))).toEqual([1, 1, 1, 1, 0]);
+    const carapace = { ...base, features: [feature(5, 'effect.change={"kind":"add","to":"ac","amount":1,"needs":"notHeavyArmor"}')] };
+    expect([[], [shield], [armor("light")], [armor("medium"), shield], [armor("heavy")]].map(rows => granted(carapace, rows))).toEqual([1, 1, 1, 1, 0]);
   });
 });
 
 test("the sheet reads all four accepted effects alongside existing initiative grants", () => {
   const species = { name: "Mixed", applied: [
-    "effect.hp=level:1", "effect.armor=formula:goblin", "effect.armorBonus=always:1", "effect.size=small@1,medium@5", "effect.initiative=plusFive",
+    "effect.hp=level:1", "effect.armor=formula:goblin", 'effect.change={"kind":"add","to":"ac","amount":1}', "effect.size=small@1,medium@5", "effect.initiative=plusFive",
   ] };
   expect(pcGrantedEffects({ ...base, species })).toMatchObject({
-    hp: [{ by: "level", amount: 1 }], armor: [{ id: "formula:goblin", classGranted: false }], armorBonus: [{ when: "always", amount: 1 }],
+    hp: [{ by: "level", amount: 1 }], armor: [{ id: "formula:goblin", classGranted: false }], changes: [{ source: "Mixed", rows: [{ kind: "add", to: "ac", amount: 1 }] }],
     size: [{ level: 1, size: "small" }, { level: 5, size: "medium" }], initiative: new Set(["plusFive"]),
   });
 });
@@ -263,16 +269,23 @@ test("Verdan changes size at five and on Undo, with an override only while the s
   expect(pcDerivedSize({ ...base, sizeOverride: "large" }, 4)).toBeUndefined();
 });
 
+test("a change of Armor Class has one mark in whatever order its keys come, and gives the same row back", () => {
+  const row = { kind: "add", to: "ac", amount: { of: "cha", times: 2 }, when: "in dim light" } as const;
+  const mark = pcChangeMark(row);
+  expect(pcChangeMark({ when: row.when, amount: { times: 2, of: "cha" }, to: "ac", kind: "add" })).toBe(mark);
+  expect(pcMarkedChange(mark)).toEqual(row);
+});
+
 test("malformed and unknown marks grant nothing, including a partly malformed size progression", () => {
   const species = { name: "Odd", applied: [
     "effect.hp=level:x", "effect.hp=level:2=bad", "effect.hp=flat:0", "effect.hp=class:1",
-    "effect.armor=unknown", "effect.armor=formula:monk=extra", "effect.armorBonus=always:1.5",
+    "effect.armor=unknown", "effect.armor=formula:monk=extra", 'effect.change={"kind":"add","to":"ac","amount":1.5}',
     "effect.size=big@0", "effect.size=small@1,medium@0", "effect.size=small@1,large@1",
   ] };
   const build = { ...base, species, classes: [pcClass("Wizard", 1)] };
   expect(pcHitPointBonus(build)).toBe(0);
   expect(formulas(build)).toEqual([]);
-  expect(pcArmorBonus(build, [])).toBe(0);
+  expect(granted(build, [])).toBe(0);
   expect(pcDerivedSize(build, 5)).toBeUndefined();
   expect(pcGrantedEffects(build)).toEqual(pcGrantedEffects(base));
 });

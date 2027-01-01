@@ -1383,7 +1383,7 @@ test.each([true, false])("a shield blocks the checked Monk offer without changin
   const armored = reprojectSheet(sheet, {
     entity: { ...sheet.entity, abilityScores: { ...sheet.entity.abilityScores, dex: 14, con: 16, wis: 18 } },
     inventory: [{ rowId: "shield", name: "Shield", quantity: 1, equipped: true,
-      rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] } }],
+      rules: { category: "shield", effects: [{ kind: "add", to: "ac", amount: 2 }] } }],
     build: { ...sheet.build, armor: { options: [], manual: null, selectedId: barbarian.id },
       features: [...sheet.build.features, { id: "training" as PcFeatureId, name: "Training", category: "feat",
         source: { name: "Training", applied: ["effect.armor=formula:barbarian"] }, choices: [], paragraphs: [] }] },

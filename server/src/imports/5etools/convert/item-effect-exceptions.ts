@@ -42,10 +42,10 @@ export const reviewedPassives = new Map<string, Review>([
   ["named:nightbringer|mcv2dc", omit("defense")], // evil alignment and one chosen damage type
   ["named:niko's mace|uthftlh", omit("attack")], // summoned celestial's spell attacks
   ["named:nimbus coronet|bgg", omit("defense")], // cloud form
-  ["named:platinum scarf|ftd", omit("armorClass", "defense")], // temporary shield's wielder
+  ["named:platinum scarf|ftd", omit("add", "defense")], // temporary shield's wielder
   ["named:ring of red fury|crcotn", omit("defense")], // Ruidium Rage
   ["named:shield of the uven rune|wdmm", omit("attack")], // transferred weapon
-  ["named:teeth of dahlver-nar|tce", omit("armorClass", "defense")], // particular implanted tooth
+  ["named:teeth of dahlver-nar|tce", omit("add", "defense")], // particular implanted tooth
   ["named:the infernal machine of lum the mad|imr", omit("attack", "defense")], // individual rolls
   ["named:warrior's passkey|bmt", omit("attack")], // transformed longsword
   ["named:wyrmreaver gauntlets|bgg", omit("defense")], // choose one after resting

@@ -112,7 +112,7 @@ test("merged gear stops working, approved worn gear applies once, and dropped ge
   const ready = druidFixture(8);
   const sheet = projectPcSheet({
     ...ready, inventory: ["ring", "cloak"].map(rowId => ({ name: rowId, rowId, equipped: true, quantity: 1,
-      rules: { effects: [{ kind: "armorClass", mode: "bonus", value: 1 }] } })),
+      rules: { effects: [{ kind: "add", to: "ac", amount: 1 }] } })),
     build: { ...ready.build, armor: { manual: null, options: [] } },
   });
   expect(sheet.calculated.ac.total).toBe(13);

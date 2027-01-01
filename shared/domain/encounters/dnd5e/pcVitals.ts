@@ -2,13 +2,12 @@ import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
 import { pcPlainMark } from "./pcBranchMarks.js";
 import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAbility, PcArmorFormula, PcArmorId, PcBuild, PcCalculatedArmorFormula, PcClass, PcClassId, PcInventoryRow, PcItemModifier, PcOrigin, PcSize,
+  PcAbility, PcArmorFormula, PcArmorId, PcBuild, PcClass, PcClassId, PcInventoryRow, PcOrigin, PcSize,
 } from "shared/DTO/pcSheets/types.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { pcItemPicks } from "./pcItemPicks.js";
-import {
-  isArmorBase, itemAbilityScore, itemArmorClass, overruleItemArmorClass, pcWornArmor, projectItemEffects, type PcArmorWearer,
-} from "./pcItemEffects.js";
+import { itemAbilityScore, projectItemEffects, type PcArmorWearer } from "./pcItemEffects.js";
+import { validArmorChange, type ArmorChange } from "shared/domain/dnd5e/statChange.js";
 import { PC_XP_THRESHOLDS, pcOwesRoll, pcTotalLevel } from "./pcLevels.js";
 import { PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 
@@ -43,7 +42,6 @@ const formulas = new Map<string, PcArmorFormula>(Object.values(PC_ARMOR_FORMULAS
 export const pcArmorFormula = (id: string): PcArmorFormula | undefined => formulas.get(id);
 
 type HitPointBonus = NonNullable<PcCatalogMetadata["hitPointBonus"]>;
-type ArmorBonus = NonNullable<PcCatalogMetadata["armorBonus"]>;
 type SizeByLevel = NonNullable<PcCatalogMetadata["sizeByLevel"]>;
 export const PC_VITAL_BONUS_MAX = 100;
 
@@ -75,7 +73,8 @@ export function pcEffectOwners(build: PcBuild): EffectOwner[] {
 export interface PcVitalEffects {
   hp?: (HitPointBonus & { classId?: PcClassId })[];
   armor?: (PcArmorFormula & { classGranted: boolean })[];
-  armorBonus?: ArmorBonus[];
+  /** What an owner's option changes about the character, once however many owners hold that option. */
+  changes?: { source: string; rows: ArmorChange[] }[];
   mediumArmorDexterity?: number;
   size?: SizeByLevel;
 }
@@ -86,10 +85,19 @@ function hitPointBonus(value: string): HitPointBonus | undefined {
   return { by: match[1] as HitPointBonus["by"], amount: Number(match[2]) };
 }
 
-function armorBonus(value: string): ArmorBonus | undefined {
-  const match = /^(always|body|heavy|notHeavy):([1-9]\d*)$/.exec(value);
-  if (!match || Number(match[2]) > PC_VITAL_BONUS_MAX) return undefined;
-  return { when: match[1] as ArmorBonus["when"], amount: Number(match[2]) };
+/** An option's own row (`metadata.changes`) as its owner keeps it. */
+export const PC_CHANGE_MARK = `${PC_EFFECT_MARK}change=`;
+const inOrder = (row: object) => Object.fromEntries(Object.entries(row).sort(([a], [b]) => a < b ? -1 : 1));
+/** The same text for the same row, whatever order its keys come in: the database has its own. */
+export const pcChangeMark = ({ kind, to, ...rest }: ArmorChange): string => PC_CHANGE_MARK + JSON.stringify({ kind, to, ...inOrder(rest) },
+  (key, value: unknown) => key && typeof value === "object" && value && !Array.isArray(value) ? inOrder(value) : value);
+export function pcMarkedChange(mark: string): ArmorChange | undefined {
+  try {
+    const row: unknown = JSON.parse(mark.slice(PC_CHANGE_MARK.length));
+    return validArmorChange(row) ? row : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function sizeByLevel(value: string): SizeByLevel | undefined {
@@ -133,7 +141,7 @@ function ungainedDefenses(build: PcBuild, owners: readonly EffectOwner[]): Set<E
 export function pcVitalEffects(build: PcBuild, owners = pcEffectOwners(build)): PcVitalEffects {
   const effects: PcVitalEffects = {};
   const creditedHp = new Set<number | string | PcOrigin>();
-  const creditedArmor = new Set<number | string | PcOrigin>();
+  const changed = new Map<number | string | PcOrigin, EffectOwner>();
   const ungained = ungainedDefenses(build, owners);
   for (const owner of owners) {
     const { origin, classId, classGranted } = owner;
@@ -144,11 +152,12 @@ export function pcVitalEffects(build: PcBuild, owners = pcEffectOwners(build)): 
         if (!bonus || creditedHp.has(identity) || (bonus.by === "class" && !classId)) continue;
         (effects.hp ??= []).push({ ...bonus, classId });
         creditedHp.add(identity);
-      } else if (mark.startsWith("effect.armorBonus=")) {
-        const bonus = armorBonus(mark.slice("effect.armorBonus=".length));
-        if (!bonus || creditedArmor.has(identity)) continue;
-        (effects.armorBonus ??= []).push(bonus);
-        creditedArmor.add(identity);
+      } else if (mark.startsWith(PC_CHANGE_MARK)) {
+        const row = pcMarkedChange(mark);
+        if (!row || (changed.get(identity) ?? owner) !== owner) continue;
+        if (changed.has(identity)) effects.changes!.at(-1)!.rows.push(row);
+        else (effects.changes ??= []).push({ source: origin.name, rows: [row] });
+        changed.set(identity, owner);
       } else if (mark.startsWith("effect.armor=")) {
         const entry = pcArmorFormula(mark.slice("effect.armor=".length));
         // One the character already uses stays its own choice.
@@ -269,16 +278,6 @@ export function pcDerivedSize(build: PcBuild, level: number, effects = pcVitalEf
   return build.sizeOverride ?? current?.size;
 }
 
-/** Add to derived AC once, regardless of the number of equipped pieces. */
-export function pcArmorBonus(build: PcBuild, worn: readonly PcInventoryRow[], effects = pcVitalEffects(build)): number {
-  const { armor } = pcWornArmor(worn);
-  let total = 0;
-  for (const { when, amount } of effects.armorBonus ?? []) {
-    if (when === "always" || (when === "body" ? armor.size > 0 : armor.has("heavy") === (when === "heavy"))) total += amount;
-  }
-  return total;
-}
-
 // The books whose classes and shields settle an edition. Any other book says nothing.
 const BOOKS_2014: readonly string[] = ["PHB", "TCE", "UATheMysticClass"];
 const BOOKS_2024: readonly string[] = ["XPHB", "XDMG", "EFA", "WoW"];
@@ -310,50 +309,4 @@ export function pcArmorWearer(build: PcBuild, rows: readonly PcInventoryRow[], e
       .filter(row => row.rules?.category === "shield" && follows2024(build, row.item?.source)).map(row => row.rowId)),
     mediumDexterity: effects.mediumArmorDexterity,
   };
-}
-
-/** Worn armor supplies the base when available, even for a character with high Dexterity. */
-export function pcFallbackArmorClass(items: readonly PcItemModifier[], rows: readonly PcInventoryRow[], dexterity: number, wearer?: PcArmorWearer): number {
-  const armored = items.some(({ effect }) => isArmorBase(effect));
-  return itemArmorClass(items, rows, { base: armored ? -Infinity : 10 + dexterity, shield: 0 }, dexterity, wearer);
-}
-
-/** Preview each alternative independently. An unavailable formula shows the fallback total.
- * Only the active formula can mark items overruled on the sheet.
- */
-export function pcArmorFormulas(
-  build: PcBuild, worn: readonly PcInventoryRow[], modifiers: Record<PcAbility, number>,
-  effects = pcVitalEffects(build), selectedItems?: readonly PcItemModifier[],
-): PcCalculatedArmorFormula[] {
-  const granted = effects.armor;
-  if (!granted) return [];
-  const { armor, shield } = pcWornArmor(worn);
-  const wearer = pcArmorWearer(build, worn, effects);
-  return granted.map(entry => {
-    let reason: string | undefined;
-    if (armor.size && entry.armor !== "any") {
-      reason = "Armor is equipped.";
-    } else if (entry.shield === "forbidden" && shield) {
-      reason = "A shield is equipped.";
-    }
-    let items = entry.id === build.armor.selectedId && selectedItems ? selectedItems : projectItemEffects(worn, pcItemPicks(build, worn), build).modifiers;
-    if (reason) {
-      const total = pcFallbackArmorClass(items, worn, modifiers.dex, wearer) + pcArmorBonus(build, worn, effects);
-      return { ...entry, total, eligible: false, reason };
-    }
-    const bonus = entry.abilities.reduce((sum, ability) => sum + modifiers[ability], 0);
-    const base = entry.base + Math.min(bonus, entry.maximumAbilityBonus ?? Infinity);
-    // A Tortle's shell ignores body armor, including magic bonuses on that armor. It is still worn, so what counts
-    // only without armor does not.
-    let rows = worn;
-    if (entry.armor === "any" && armor.size) {
-      const ignored = new Set(worn.filter(row => pcWornArmor([row]).armor.size).map(row => row.rowId));
-      const counts = ({ rowId, effect }: PcItemModifier) => !ignored.has(rowId) && !(effect.kind === "armorClass" && effect.when);
-      overruleItemArmorClass(items.filter(item => !counts(item)));
-      items = items.filter(counts);
-      rows = worn.filter(row => !ignored.has(row.rowId));
-    }
-    const total = itemArmorClass(items, rows, { base, shield: 0 }, modifiers.dex, wearer) + pcArmorBonus(build, rows, effects);
-    return { ...entry, total, eligible: true };
-  });
 }

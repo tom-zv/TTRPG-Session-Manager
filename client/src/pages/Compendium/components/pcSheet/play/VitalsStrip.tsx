@@ -1,6 +1,8 @@
 import { isStable } from "shared/domain/encounters/dnd5e/entity.js";
 import { useId, useRef, useState } from "react";
 import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { isArmorChange } from "shared/domain/dnd5e/statChange.js";
+import { isArmorBase } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { Button } from "src/components/Button/Button.js";
 import { pendingBenefits } from "../build/VitalsPreview.js";
 import { useBuildSave } from "../features/buildChanges.js";
@@ -27,7 +29,7 @@ function acLabel(sheet: PcSheet): string {
   const selected = ac.formulas.find(entry => entry.id === ac.selectedId);
   if (selected && !selected.eligible) return "Fallback";
   // With an eligible formula, only a better base that is no armor (a robe) counts.
-  const worn = itemModifiers.find(({ effect, overruled }) => effect.kind === "armorClass" && effect.mode === "base" && !overruled);
+  const worn = itemModifiers.find(({ effect, overruled }) => isArmorBase(effect) && !overruled);
   return worn?.item ?? selected?.label ?? ac.options.find(option => option.id === ac.selectedId)?.label ?? "Unarmored";
 }
 
@@ -139,7 +141,7 @@ function ArmorClassBreakdown() {
   const { ac } = sheet.calculated;
   const save = useBuildSave();
   const manual = ac.manual !== undefined;
-  const itemArmor = sheet.calculated.itemModifiers.filter(modifier => modifier.effect.kind === "armorClass");
+  const itemArmor = sheet.calculated.itemModifiers.filter(modifier => isArmorChange(modifier.effect));
   return (
     <article className={styles.acPreview}>
       <header>

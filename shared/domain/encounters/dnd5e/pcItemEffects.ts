@@ -1,4 +1,5 @@
 import { sameJson } from "shared/domain/sameJson.js";
+import { isArmorChange } from "shared/domain/dnd5e/statChange.js";
 import type { ItemEffect, ItemEffectRequirement, ItemSpellCost, ItemWielder } from "shared/domain/dnd5e/item.js";
 import type {
   PcAbility, PcAttack, PcAttackId, PcBuild, PcCalculatedSheet, PcInventoryRow, PcItemBonus, PcItemModifier, PcItemPoolId, PcItemSpell,
@@ -29,14 +30,15 @@ export interface PcItemProjection {
 }
 
 /** Is this the Armor Class of armor itself? A base that counts only without armor (Robe of the Archmagi) is not. */
-export const isArmorBase = (effect: ItemEffect): boolean =>
-  effect.kind === "armorClass" && effect.mode === "base" && effect.when === undefined;
+export const isArmorBase = (effect: ItemEffect): boolean => effect.kind === "base" && effect.needs === undefined;
 
-const hasArmorBase = (row: PcInventoryRow) => row.rules?.effects?.some(isArmorBase) ?? false;
+/** Armor whose own Armor Class is known. */
+export const isArmorRow = (row: PcInventoryRow): boolean => row.rules?.effects?.some(isArmorBase) ?? false;
+export const isShieldRow = (row: PcInventoryRow): boolean => row.rules?.category === "shield" && !isArmorRow(row);
 
 /** Armor and shields, also homebrew ones that list only their bonus. */
 const isWornForArmorClass = (row: PcInventoryRow) =>
-  hasArmorBase(row) || /^(?:shield|(?:light|medium|heavy) armor)$/.test(row.rules?.category ?? "");
+  isArmorRow(row) || /^(?:shield|(?:light|medium|heavy) armor)$/.test(row.rules?.category ?? "");
 
 /** What an effect's `wielder` is read from. */
 type PcItemWielder = Pick<PcBuild, "classes" | "story">;
@@ -60,7 +62,7 @@ export function pcItemRequirement(row: PcInventoryRow, effect: ItemEffect): Item
 function applies(row: PcInventoryRow, effect: ItemEffect, build: PcItemWielder | undefined): boolean {
   if (effect.wielder && !isWielder(effect.wielder, build)) return false;
   // Attunement alone does not put armor on.
-  if (effect.kind === "armorClass" && !row.equipped && isWornForArmorClass(row)) return false;
+  if (isArmorChange(effect) && !row.equipped && isWornForArmorClass(row)) return false;
   switch (pcItemRequirement(row, effect)) {
     case "carried": return true;
     case "equipped": return row.equipped === true;
@@ -135,72 +137,6 @@ export interface PcArmorWearer {
   /** The most Dexterity medium armor adds, when more than the usual 2. */
   mediumDexterity?: number;
 }
-const MEDIUM_DEXTERITY = 2;
-
-/**
- * Armor Class from the character's own calculation and the items. One armor counts, the best with its
- * own bonuses, since calculations never combine; one shield counts, the build's or the best carried
- * one; bonuses of other items add up. An effect with a condition (`when`) counts only while it holds,
- * whatever that armor or shield is worth.
- */
-export function itemArmorClass(
-  modifiers: readonly PcItemModifier[], rows: readonly PcInventoryRow[], own: { base: number; shield: number }, dexterity: number,
-  { untrainedShields, untrainedOwnShield, mediumDexterity = 0 }: PcArmorWearer = {},
-): number {
-  const equipment = pcWornArmor(rows);
-  const barred = ({ effect: { when } }: ModifierOf<"armorClass">) => when !== undefined
-    && (equipment.armor.size > 0 || (when === "noArmorOrShield" && (equipment.shield || own.shield > 0)));
-  const armor = ofKind(modifiers, "armorClass").filter(modifier => {
-    if (!barred(modifier)) return true;
-    modifier.overruled = true;
-    return false;
-  });
-  const bonusOf = (rowId: string) =>
-    sum(armor.filter(modifier => modifier.rowId === rowId && modifier.effect.mode === "bonus").map(({ effect }) => effect.value));
-  const armorRows = new Set(rows.filter(hasArmorBase).map(row => row.rowId));
-  const mediumRows = new Set(rows.filter(row => row.rules?.category === "medium armor").map(row => row.rowId));
-  let base = own.base;
-  let worn: PcItemModifier | undefined;
-  for (const modifier of armor) {
-    const { mode, value } = modifier.effect;
-    if (mode !== "base") continue;
-    const dexCap = modifier.effect.dexCap === MEDIUM_DEXTERITY && mediumRows.has(modifier.rowId)
-      ? Math.max(MEDIUM_DEXTERITY, mediumDexterity) : modifier.effect.dexCap;
-    const total = value + (dexCap === 0 ? 0 : Math.min(dexterity, dexCap ?? Infinity))
-      + (armorRows.has(modifier.rowId) ? bonusOf(modifier.rowId) : 0);
-    if (total <= base) continue;
-    worn = modifier;
-    base = total;
-  }
-
-  const shieldRows = new Set(rows.filter(row => row.rules?.category === "shield" && !armorRows.has(row.rowId)).map(row => row.rowId));
-  let shield = untrainedOwnShield ? 0 : own.shield;
-  let held: string | undefined;
-  for (const rowId of shieldRows) {
-    if (untrainedShields?.has(rowId) || bonusOf(rowId) <= shield) continue;
-    held = rowId;
-    shield = bonusOf(rowId);
-  }
-
-  let other = 0;
-  for (const modifier of armor) {
-    const { rowId, effect } = modifier;
-    if (effect.mode === "base") {
-      if (modifier !== worn) modifier.overruled = true;
-    } else if (armorRows.has(rowId)) {
-      if (rowId !== worn?.rowId) modifier.overruled = true;
-    } else if (shieldRows.has(rowId)) {
-      if (rowId !== held) modifier.overruled = true;
-    } else other += effect.value;
-  }
-  return base + shield + other;
-}
-
-/** A manual Armor Class replaces every item effect on it. */
-export function overruleItemArmorClass(modifiers: readonly PcItemModifier[]): void {
-  for (const modifier of ofKind(modifiers, "armorClass")) modifier.overruled = true;
-}
-
 /**
  * What the character wears for the rules that depend on it (Unarmored Movement, a flying speed barred in medium or heavy
  * armor): equipped armor by weight (`other` for a homebrew base with no armor category) and whether a shield is held. The
@@ -212,7 +148,7 @@ export function pcWornArmor(rows: readonly PcInventoryRow[]): { armor: Set<"ligh
   for (const row of rows) {
     if (!row.equipped || !isWornForArmorClass(row)) continue;
     const weight = /^(light|medium|heavy) armor$/.exec(row.rules?.category ?? "")?.[1] as "light" | "medium" | "heavy" | undefined;
-    if (!hasArmorBase(row) && row.rules?.category === "shield") shield = true;
+    if (!isArmorRow(row) && row.rules?.category === "shield") shield = true;
     else armor.add(weight ?? "other");
   }
   return { armor, shield };

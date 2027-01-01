@@ -189,7 +189,7 @@ describe('catalog vitals in the sheet and stat block', () => {
     expect(await storedBuild(id)).toBeNull();
     const edited = await read();
     expect(edited.hasStoredBuild).toBe(false);
-    const grant = await catalogOption('feat', 'Guard', { metadata: { armorBonus: { when: 'always', amount: 1 } } });
+    const grant = await catalogOption('feat', 'Guard', { metadata: { changes: [{ row: { kind: 'add', to: 'ac', amount: 1 } }] } });
     const saved = (await saveBuild(owner.token, {
       expectedRevision: edited.revisions.build, build: { ...wizard(edited.build, 1), features: [feature('guard', grant)] },
       ...(explicit && { entity: { ac: 12 } }),
@@ -205,7 +205,7 @@ describe('catalog vitals in the sheet and stat block', () => {
   test('hidden duplicate grants count once for both viewers and in a preview removing either copy', async () => {
     const { gm, owner, read, saveBuild, id } = await setup();
     const metadata = {
-      hitPointBonus: { by: 'level', amount: 2 }, armorBonus: { when: 'always', amount: 1 },
+      hitPointBonus: { by: 'level', amount: 2 }, changes: [{ row: { kind: 'add', to: 'ac', amount: 1 } }],
       armorFormulas: [PC_ARMOR_FORMULAS.barbarian],
     };
     const first = await catalogOption('feat', 'Hardy', { metadata });
@@ -244,7 +244,7 @@ describe('catalog vitals in the sheet and stat block', () => {
     const initial = await read();
     const build: PcBuild = {
       ...initial.build, features: [feature('training', grant)],
-      armor: { selectedId: typed, options: [{ id: typed, label: 'Shield', base: 10, ability: 'dex', shieldBonus: 2 }] },
+      armor: { selectedId: typed, manual: null, options: [{ id: typed, label: 'Shield', base: 10, ability: 'dex', shieldBonus: 2 }] },
     };
     const entity = { abilityScores: { ...initial.entity.abilityScores, con: 16, wis: 18 } };
     await saveBuild(owner.token, { expectedRevision: 0, build, entity }).expect(200);
@@ -264,7 +264,7 @@ describe('catalog vitals in the sheet and stat block', () => {
     const revision = await select(barbarian.id, 15);
     const shield = ((await asToken(http.post('/api/dnd5e/items'), gm.token).send({
       placement: { campaignIds: null, hidden: false }, name: 'Oak Shield', source: 'HB', category: 'shield', rarity: 'common',
-      requiresAttunement: false, aliases: [], details: { effects: [{ kind: 'armorClass', mode: 'bonus', value: 2 }] },
+      requiresAttunement: false, aliases: [], details: { effects: [{ kind: 'add', to: 'ac', amount: 2 }] },
     } satisfies ItemInput & { placement: unknown }).expect(201)).body as { item: Item }).item;
     await replaceInventory([{ name: shield.name, itemId: shield.id, quantity: 1 }]);
     const [row] = (await inventory()).items;

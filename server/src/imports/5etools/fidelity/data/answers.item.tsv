@@ -1240,7 +1240,7 @@
 1178	S	d:attunement	requires attunement
 1179	S	t:3.8b48d2ff~vestige of divergence	yes
 1180	S	d:count:details.properties	1
-1181	S	ef:kind=armorClass,mode=bonus,value=3~+3 bonus to	yes
+1181	S	ef:kind=add,to=ac,amount=3~+3 bonus to	yes
 1182	S	v:details.charges	7
 1183	S	d:recharge	3 dawn
 1184	S	t:31.da60c362~while wearing or	yes
@@ -1485,7 +1485,7 @@
 1413	S	v:weightLb	65
 1414	S	v:details.armorClass	18
 1415	M				summary of the armor; no stored field holds it
-1416	S	ef:kind=armorClass,mode=bonus,value=1~+1 bonus to	yes
+1416	S	ef:kind=add,to=ac,amount=1~+1 bonus to	yes
 1417	S	ef:kind=abilityScore,ability=str,mode=set,value=18~strength score becomes	yes
 1418	S	t:6.e0fd896f+7.7dadf5f1~powered armor resembles	yes
 1419	S	t:9.545e1ff0~while wearing this	yes
@@ -2157,7 +2157,7 @@
 2053	S	d:cite	xdmg 257
 2054	S	v:rarity	legendary
 2055	S	d:attunement	requires attunement
-2056	S	ef:kind=armorClass,mode=bonus,value=3~+3 bonus to	yes
+2056	S	ef:kind=add,to=ac,amount=3~+3 bonus to	yes
 2057	S	t:3.30e9d730~immunity to fire	yes
 2058	M				flag or grant kept only in description prose
 2059	B	pin	as printed	with the record	not-kept-on-purpose
@@ -2170,7 +2170,7 @@
 2065	S	v:name	elven chain
 2066	S	d:cite	xdmg 257
 2067	S	v:rarity	rare
-2068	S	ef:kind=armorClass,mode=bonus,value=1~+1 bonus to	yes
+2068	S	ef:kind=add,to=ac,amount=1~+1 bonus to	yes
 2069	M				flag or grant kept only in description prose
 2070	B	pin	as printed	with the record	not-kept-on-purpose
 2071	B	pin	as printed	with the record	not-kept-on-purpose
@@ -2278,7 +2278,7 @@
 2166	S	v:name	mithral +1 armor
 2167	S	d:cite	ai 156
 2168	S	v:rarity	rare
-2169	S	ef:kind=armorClass,mode=bonus,value=1~+1 bonus to	yes
+2169	S	ef:kind=add,to=ac,amount=1~+1 bonus to	yes
 2170	M				summary of the armor; no stored field holds it
 2171	M				summary of the armor; no stored field holds it
 2172	M				eligibility rules are stored in another form, not as these words
@@ -2341,7 +2341,7 @@
 2226	S	d:cite	crcotn 215
 2227	S	v:rarity	very rare
 2228	S	d:attunement	requires attunement
-2229	S	ef:kind=armorClass,mode=bonus,value=1~+1 bonus to	yes
+2229	S	ef:kind=add,to=ac,amount=1~+1 bonus to	yes
 2230	S	t:3.95f2462a~resistance to psychic	yes
 2231	M				no stored effect says this; it is description prose
 2232	M				eligibility rules are stored in another form, not as these words
@@ -2735,7 +2735,7 @@
 2602	S	v:weightLb	45
 2603	M				summary of the armor; no stored field holds it
 2604	S	v:details.stealthDisadvantage	true
-2605	S	ef:kind=armorClass,mode=bonus,value=1~+1 bonus to	yes
+2605	S	ef:kind=add,to=ac,amount=1~+1 bonus to	yes
 2606	M				no selector
 2607	S	t:6.79e86158+6.e8ef1b03~you gain a	yes
 2608	S	t:6.097ef9a3+6.06664ef5~while you're wearing	yes

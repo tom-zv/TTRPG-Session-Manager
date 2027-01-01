@@ -5,8 +5,6 @@ import type {
 import type { DnD5eEntityDetails } from "../entity.js";
 import { activeWizardForm } from "../pcWizard/shape.js";
 import { pcAcceptedTraits } from "../pcAcquire/traits.js";
-import { itemArmorClass } from "../pcItemEffects.js";
-import { pcArmorBonus, pcArmorWearer } from "../pcVitals.js";
 import { druidState, pcFormUser, type PcDruid } from "./rules.js";
 import { afterLiveVitals } from "./recovery.js";
 import { withInnervate } from "./innervate.js";
@@ -103,18 +101,17 @@ function wildShape(
     ...(guardian && { proficiencyOverride: 2, attacks: [], initiative: undefined, jackOfAllTrades: false }),
     armor: { options: [], manual: null, selectedId: build.armor.selectedId },
   };
-  const sheet = calculate(body, retained, play, rows);
-  const wisdom = sheet.abilities.wis.modifier;
+  const name = beast?.name ?? (cat ? "Cat Form" : "Bear Form");
   const moon = !fluid && !guardian && druid.circle === "moon";
-  const ac = Math.max(beast?.ac ?? 0, moon ? (form === "bear" ? 15 : 13) + wisdom : 0);
-  const worn = itemArmorClass(sheet.itemModifiers, rows, { base: ac, shield: 0 }, sheet.abilities.dex.modifier,
-    pcArmorWearer(retained, rows)) + pcArmorBonus(retained, rows);
-  const selected = sheet.ac.formulas.find(formula => formula.id === sheet.ac.selectedId);
-  sheet.ac.total = Math.max(worn, selected?.total ?? 0);
+  const sheet = calculate(body, retained, play, rows, { body: {
+    own: { source: name, total: beast?.ac ?? -Infinity },
+    reasons: moon ? [{ source: "Circle Forms", rows: [{ kind: "base", to: "ac", base: form === "bear" ? 15 : 13, abilities: ["wis"] }] }] : [],
+  } });
+  const wisdom = sheet.abilities.wis.modifier;
   sheet.size = size;
   const senses = [...(beast ? beast.senses ?? [] : ["Darkvision 60 ft."])];
   if (!fluid && !guardian) retainedTraits(retained, sheet, senses);
-  sheet.druidForm = { name: beast?.name ?? (cat ? "Cat Form" : "Bear Form"), senses };
+  sheet.druidForm = { name, senses };
   const perception = sheet.skills.perception;
   const extra = sheet.passivePerception.derived - perception.derived;
   if (guardian && beast) {

@@ -1,5 +1,13 @@
 import type { PcBuild, PcCalculatedSheet, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
+import type { PcBoardArmor } from "../pcArmor.js";
 import { isWizard, wizardFeature } from "./features.js";
+
+/** What the board adds to the character's Armor Class. Durable Magic counts here: it lasts as long as the Concentration. */
+export function pcBoardArmor(build: PcBuild, authority: PcSheetAuthority): PcBoardArmor | undefined {
+  if (authority.kind !== "live") return undefined;
+  const durable = authority.combat.isConcentrating ? build.classes.filter(isWizard).flatMap(entry => wizardFeature(build, entry, "durableMagic") ?? []) : [];
+  return { changes: durable.map(({ name }) => ({ source: name, rows: [{ kind: "add", to: "ac", amount: 2 }] })) };
+}
 
 /** Durable Magic reads the board's Concentration. Applied to the Play projection, never the stat block used by Build. */
 export function wizardBonuses(calculated: PcCalculatedSheet, build: PcBuild, authority: PcSheetAuthority): PcCalculatedSheet {
@@ -7,7 +15,6 @@ export function wizardBonuses(calculated: PcCalculatedSheet, build: PcBuild, aut
   for (const entry of build.classes.filter(isWizard)) {
     const durable = wizardFeature(build, entry, "durableMagic");
     if (!durable) continue;
-    calculated.ac.total += 2;
     for (const save of Object.values(calculated.saves)) {
       save.derived += 2;
       if (typeof save.total === "number") save.total += 2;

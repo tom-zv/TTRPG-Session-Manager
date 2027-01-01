@@ -12,7 +12,7 @@ describe("PC catalog class rules", () => {
     const monk = {
       id: "formula:monk", label: "Unarmored Defense (Monk)", base: 10, abilities: ["dex", "wis"], armor: "none", shield: "forbidden",
     };
-    const body = option({ armorFormulas: [monk], hitPointBonus: { by: "class", amount: 1 }, armorBonus: { when: "body", amount: 1 } });
+    const body = option({ armorFormulas: [monk], hitPointBonus: { by: "class", amount: 1 }, changes: [{ row: { kind: "add", to: "ac", amount: 1, needs: "armor" } }] });
     expect(validatePcCatalogOption(body)).toEqual({ ok: true, value: body });
     for (const change of [{ id: "unknown" }, { shield: "allowed" }, { abilities: ["dex", "con"] }, { base: 12 }]) {
       expect(validatePcCatalogOption(option({ armorFormulas: [{ ...monk, ...change }] }))).toMatchObject({ ok: false });
@@ -23,7 +23,7 @@ describe("PC catalog class rules", () => {
     const tortle = { id: "formula:tortle", label: "Natural Armor (Tortle)", base: 17, abilities: [], shield: "allowed" };
     expect(validatePcCatalogOption(option({ armorFormulas: [{ ...tortle, armor: "cannotWear" }] }))).toMatchObject({ ok: true });
     expect(validatePcCatalogOption(option({ armorFormulas: [{ ...tortle, armor: "none" }] }))).toMatchObject({ ok: false });
-    expect(validatePcCatalogOption(option({ armorBonus: { when: "shield", amount: 1 } }))).toMatchObject({ ok: false });
+    expect(validatePcCatalogOption(option({ changes: [{ row: { kind: "add", to: "ac", amount: 1, needs: "shield" } }] }))).toMatchObject({ ok: false });
   });
 
   test("a casting ability and an attack bonus of one answer name a declared alternative", () => {
@@ -245,7 +245,7 @@ describe("catalog effect limits and packages", () => {
       groups: [{ ...forms, distinct: true, alternatives: [...forms.alternatives, { id: "c", label: "C", textOnly: true }] }],
       speeds: { fly: 30 }, speedBranches: { fly: of("a") }, walkingSpeeds: [{ mode: "climb", branch: of("a") }, { mode: "climb", branch: of("b") }],
       senseEffects: [{ sense: "darkvision", mode: "add", distance: 60, branch: of("b") }],
-      armorBonus: { when: "always", amount: 1, branch: of("a") }, unarmedRules: ["bite6"], unarmedBranches: { bite6: of("b") },
+      changes: [{ row: { kind: "add", to: "ac", amount: 1 }, branch: of("a") }], unarmedRules: ["bite6"], unarmedBranches: { bite6: of("b") },
       resources: [{ ...uses, branch: of("b") }],
     }))).toMatchObject({ ok: true });
     expect(validatePcCatalogOption(option({ groups: [forms, { ...forms, id: "later", level: 5, except: forms.id }] }))).toMatchObject({ ok: true });
@@ -273,7 +273,7 @@ describe("catalog effect limits and packages", () => {
     ["a speed of an alternative nobody declares", { groups: [forms], speeds: { fly: 30 }, speedBranches: { fly: of("c") } }],
     ["a relative speed of an alternative nobody declares", { groups: [forms], walkingSpeeds: [{ mode: "climb", branch: of("c") }] }],
     ["a sense of an alternative nobody declares", { groups: [forms], senseEffects: [{ sense: "darkvision", mode: "add", distance: 60, branch: of("c") }] }],
-    ["an armor bonus of an alternative nobody declares", { groups: [forms], armorBonus: { when: "always", amount: 1, branch: of("c") } }],
+    ["an armor bonus of an alternative nobody declares", { groups: [forms], changes: [{ row: { kind: "add", to: "ac", amount: 1 }, branch: of("c") }] }],
     ["uses of an alternative nobody declares", { groups: [forms], resources: [{ ...uses, branch: of("c") }] }],
     ["a group sharing the list of one nobody declares", { groups: [{ ...forms, except: "earlier" }] }],
     ["a group sharing its own list", { groups: [{ ...forms, except: forms.id }] }],

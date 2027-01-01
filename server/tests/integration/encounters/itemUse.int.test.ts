@@ -110,7 +110,7 @@ test("a charged item saves against its own DC, pays from one copy of the stack, 
 test("the last of an attuned item comes back at its place with what it does for its bearer, unless another copy is attuned by then", async () => {
   const t = await itemTable();
   const { body } = await asToken(t.http.post("/api/dnd5e/items"), t.gm.token).send({ name: "Votive", source: "IRONVALE", category: "wondrous item", rarity: "rare", requiresAttunement: true, aliases: [],
-    details: { effects: [{ kind: "armorClass", mode: "bonus", value: 1 }], uses: [{ key: "gate", name: "Gate", cost: { one: true }, steps: [] }] }, placement: { campaignIds: null, hidden: false } }).expect(201);
+    details: { effects: [{ kind: "add", to: "ac", amount: 1 }], uses: [{ key: "gate", name: "Gate", cost: { one: true }, steps: [] }] }, placement: { campaignIds: null, hidden: false } }).expect(201);
   const votive = { name: "Votive", itemId: (body as { item: Item }).item.id, quantity: 1, equipped: true };
   await asToken(t.http.put(`/api/dnd5e/entities/${t.lin}/inventory`), t.gm.token).send({ items: [{ name: "Rope", quantity: 1 }, votive, { name: "Tent", quantity: 1 }, { ...votive, equipped: false }] }).expect(200);
   const attune = async (at: number, kind: "attune" | "endAttunement") => {

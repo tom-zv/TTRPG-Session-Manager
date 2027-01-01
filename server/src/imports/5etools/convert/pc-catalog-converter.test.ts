@@ -3686,13 +3686,13 @@ describe("catalog vitals by reviewed identity (catalog-vitals 02, design §7)", 
   const formula = (key: keyof typeof PC_ARMOR_FORMULAS) => ({ armorFormulas: [PC_ARMOR_FORMULAS[key]] });
   const perLevel = (amount: number) => ({ hitPointBonus: { by: "level", amount } });
   const perClassLevel = { hitPointBonus: { by: "class", amount: 1 } };
-  const bonus = (when: string, amount: number) => ({ armorBonus: { when, amount } });
+  const bonus = (amount: number, needs?: string) => ({ changes: [{ row: { kind: "add", to: "ac", amount, ...(needs && { needs }) } }] });
 
   test("each assigned identity carries exactly its rule, and nothing else carries one", () => {
     const { rows, invalid } = plan(inputs);
     expect(invalid).toEqual([]);
     const vitals = Object.fromEntries(rows.flatMap(({ key, content: { metadata } }) => {
-      const picked = Object.fromEntries((["hitPointBonus", "armorFormulas", "armorBonus", "sizeByLevel"] as const).flatMap(field => metadata[field] ? [[field, metadata[field]]] : []));
+      const picked = Object.fromEntries((["hitPointBonus", "armorFormulas", "changes", "sizeByLevel"] as const).flatMap(field => metadata[field] ? [[field, metadata[field]]] : []));
       return Object.keys(picked).length ? [[key, picked]] : [];
     }));
     expect(vitals).toEqual({
@@ -3718,16 +3718,16 @@ describe("catalog vitals by reviewed identity (catalog-vitals 02, design §7)", 
       "species:goblin|psz": formula("goblin"),
       "species:tortle|mpmm": formula("tortle"),
       "species:tortle|ttp": formula("tortleTtp"),
-      "species:warforged|efa": bonus("always", 1),
-      "species:warforged|erlw": bonus("always", 1),
-      "species:troglodyte|dmg": bonus("always", 1),
-      "species:lizardfolk|dmg": bonus("always", 3),
+      "species:warforged|efa": bonus(1),
+      "species:warforged|erlw": bonus(1),
+      "species:troglodyte|dmg": bonus(1),
+      "species:lizardfolk|dmg": bonus(3),
       "feat:dragon hide|xge": formula("dragonHide"),
-      "feat:defense|xphb": bonus("body", 1),
-      "optionalFeature:defense|phb": bonus("body", 1),
-      "subclassFeature:soul of the forge|cleric|phb|forge|xge|6|xge": bonus("heavy", 1),
+      "feat:defense|xphb": bonus(1, "armor"),
+      "optionalFeature:defense|phb": bonus(1, "armor"),
+      "subclassFeature:soul of the forge|cleric|phb|forge|xge|6|xge": bonus(1, "heavyArmor"),
       // GGR p20, Carapace: one answer of the level 5 question.
-      "species:simic hybrid|ggr": { armorBonus: { when: "notHeavy", amount: 1, branch: { groupId: "enhancement-5", alternativeId: "carapace" } } },
+      "species:simic hybrid|ggr": { changes: [{ row: { kind: "add", to: "ac", amount: 1, needs: "notHeavyArmor" }, branch: { groupId: "enhancement-5", alternativeId: "carapace" } }] },
       "species:verdan|ai": { sizeByLevel: [{ level: 1, size: "small" }, { level: 5, size: "medium" }] },
     });
     rows.forEach(({ key, kind, name, content: { metadata, choices } }) =>

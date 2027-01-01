@@ -222,8 +222,8 @@ describe("5etools drift check", () => {
   });
 
   it("keeps an item effect's verdict per family and generated records", () => {
-    const item = (id: string, value: number) => ({ id, raw: {}, out: { familyKey: "family:armor", source: "XDMG", details: { effects: [{ kind: "armorClass", value }] } } });
-    const effect = (value: number) => JSON.stringify({ kind: "armorClass", value });
+    const item = (id: string, amount: number) => ({ id, raw: {}, out: { familyKey: "family:armor", source: "XDMG", details: { effects: [{ kind: "add", to: "ac", amount }] } } });
+    const effect = (amount: number) => JSON.stringify({ kind: "add", to: "ac", amount });
     const answers = parseEffects([
       "@family:armor",
       `L\t${effect(1)}\t#bonus\t1\t${digest(["family:armor"], 6)}\town\tonly while worn\tungated`,

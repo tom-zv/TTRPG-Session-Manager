@@ -236,6 +236,7 @@ const nerisBuild: PcBuild = {
   armor: {
     options: [{ id: "mage-armor" as PcArmorId, label: "Mage Armor", base: 13, ability: "dex" }],
     selectedId: "mage-armor" as PcArmorId,
+    manual: null,
   },
 };
 
@@ -331,7 +332,7 @@ export const emptyCaster: PcSheet = projectPcSheet({
     attacks: [],
     skills: {},
     saves: {},
-    armor: { options: [] },
+    armor: { options: [], manual: null },
   },
   currentHp: 7,
   context: persistentContext(),

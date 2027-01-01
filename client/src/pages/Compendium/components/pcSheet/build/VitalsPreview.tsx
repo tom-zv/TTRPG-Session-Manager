@@ -5,8 +5,7 @@ import { pcSameOriginText } from "shared/domain/encounters/dnd5e/pcAcquire/origi
 import { pcIsChosenTrait } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcChangesOriginPackage } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { itemAbilityScore } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
-import { pcWornRows } from "shared/domain/encounters/dnd5e/pcTypedArmor.js";
-import { pcArmorBonus, pcEffectOwners, pcHitPointBonus, pcItemHitPoints, pcSettledMaximum, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { pcEffectOwners, pcHitPointBonus, pcItemHitPoints, pcSettledMaximum, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isBound } from "../adapter.js";
 import type { AcquireAnswers, AcquireLineView, AcquirePreview } from "../features/acquireDraft.js";
 import styles from "./VitalsPreview.module.css";
@@ -35,28 +34,30 @@ const isBonus = ({ effect }: PcItemModifier) => effect.kind === "abilityScore" &
 /** Attribute the shared totals in owner order, including its grouping of repeated hidden grants, then the items. */
 function contributions(build: PcBuild, sheet: PcSheet) {
   const owners = pcEffectOwners(build).filter(({ origin }) =>
-    origin.applied?.some(mark => mark.startsWith("effect.hp=") || mark.startsWith("effect.armorBonus=")));
+    origin.applied?.some(mark => mark.startsWith("effect.hp=")));
   const hp = new Map<string, number>();
-  const ac = new Map<string, number>();
   let priorHp = 0;
-  let priorAc = 0;
-  const worn = pcWornRows(build, sheet.inventory.items);
   owners.forEach(({ origin }, i) => {
     const effects = pcVitalEffects(build, owners.slice(0, i + 1));
     const bonus = pcHitPointBonus(build, build.classes, effects);
-    const armor = pcArmorBonus(build, worn, effects);
     hp.set(origin.name, (hp.get(origin.name) ?? 0) + bonus - priorHp);
-    ac.set(origin.name, (ac.get(origin.name) ?? 0) + armor - priorAc);
     priorHp = bonus;
-    priorAc = armor;
   });
   itemContributions(build, sheet, hp);
-  return { hp, ac };
+  return hp;
+}
+
+/** What each source adds to Armor Class while no typed number stands for it. */
+function armorContributions(sheet: PcSheet, build: PcBuild) {
+  const { counts } = calculatePcSheetPreview({ ...sheet, build: { ...build, armor: { ...build.armor, manual: null } } }).ac.card;
+  const sources = new Map<string, number>();
+  for (const { source, amount } of counts) sources.set(source, (sources.get(source) ?? 0) + amount);
+  return sources;
 }
 
 /** Credit is one total. It cannot tell us which benefits are already in the maximum, nor what a Constitution change left owed. */
 export function pendingBenefits(sheet: PcSheet) {
-  const held = changes(new Map(), contributions(sheet.build, sheet).hp);
+  const held = changes(new Map(), contributions(sheet.build, sheet));
   return `Current benefits: ${held.join(", ") || "none"}. Pending: ${signed(sheet.calculated.hp.owed)} HP from benefits or Constitution.`;
 }
 
@@ -127,10 +128,8 @@ export function previewVitals(
   const shown = sheet.hasStoredBuild ? build : pcWithDerivedFirstArmor(build, sheet.entity, sheet.inventory.items);
   const project = (build: PcBuild) => calculatePcSheetPreview({ ...sheet, entity: { ...sheet.entity, ...preview.entity }, build });
   const { ac, size } = project(shown);
-  const before = contributions(sheet.build, sheet);
-  const after = contributions(build, sheet);
-  const hpSources = changes(before.hp, after.hp);
-  const acSources = changes(before.ac, after.ac);
+  const hpSources = changes(contributions(sheet.build, sheet), contributions(build, sheet));
+  const acSources = changes(armorContributions(sheet, sheet.build), armorContributions({ ...sheet, entity: { ...sheet.entity, ...preview.entity } }, build));
   // The formula's own total excludes temporary effects included in the current AC.
   const offers = ac.formulas.filter(entry => !sheet.calculated.ac.formulas.some(held => held.id === entry.id))
     .map(entry => ({ ...entry, total: project({ ...shown, armor: { ...shown.armor, manual: null, selectedId: entry.id } }).ac.total }));

@@ -22,8 +22,8 @@ import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { pcPickAncestors } from "./pcAcquire/origins.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
-  itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
-  overruleItemArmorClass, pcItemWielder, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, addedWeaponAttacks, suggestedAttacks, withInfusedWeapon, withMarkedWeapons,
+  itemAbilityScore, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
+  pcItemWielder, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, addedWeaponAttacks, suggestedAttacks, withInfusedWeapon, withMarkedWeapons,
 } from "./pcItemEffects.js";
 import { pcItemPickAttacks, pcItemPicks } from "./pcItemPicks.js";
 import { pcSpellItemBonuses } from "./pcCastingItems.js";
@@ -35,7 +35,7 @@ import { inactiveArmor } from "./artificer/benefits.js";
 import { artificerRecovery, withDrainedSlot } from "./artificer/resources.js";
 import { pcCreatedSlots, withoutLostCreatedSlots } from "./pcSlotConversion.js";
 import {
-  pcArmorBonus, pcArmorFormulas, pcArmorWearer, pcDerivedSize, pcEffectIdentity, pcEffectOwners, pcFallbackArmorClass, pcHitPointBonus, pcItemHitPoints, pcOwedHitPoints, pcVitalEffects,
+  pcDerivedSize, pcEffectIdentity, pcEffectOwners, pcHitPointBonus, pcItemHitPoints, pcOwedHitPoints, pcVitalEffects,
   type PcVitalEffects,
 } from "./pcVitals.js";
 import {
@@ -43,13 +43,14 @@ import {
   type PcHeldBonus, type PcNumberBonus,
 } from "./pcRollBonuses.js";
 import { activeWizardForm, wizardFormSheet } from "./pcWizard/shape.js";
-import { wizardBonuses } from "./pcWizard/bonuses.js";
+import { pcBoardArmor, wizardBonuses } from "./pcWizard/bonuses.js";
 import { withWardPools } from "./pcWizard/pools.js";
 import { pcReconcileRecall } from "./pcSpellRecall.js";
 import { pcClassPreparations, pcPreparationViews } from "./pcClassPreparations.js";
 import { arcaneRecoveryUses, extraPrepared, volumePreparations, wizardVolumeBuild, wizardVolumePlay } from "./pcWizard/volumes.js";
 import { reconcileWizards, wizardSpellViews } from "./pcWizard/state.js";
 import { pcWornRows } from "./pcTypedArmor.js";
+import { pcArmorClass, type PcArmorBody, type PcBoardArmor } from "./pcArmor.js";
 import { extraMonkWeapons } from "./pcMonk/kensei.js";
 import { reconcileMonk } from "./pcMonk/state.js";
 import { availableBrewPools } from "./pcMonk/brewing.js";
@@ -109,22 +110,23 @@ export function initialPcBuild(entity: DnD5eEntityDetails): PcBuild {
     attacks: [],
     skills: {},
     saves: {},
-    armor: { options: [] },
+    // Until somebody saves a build, the stat block's number is what the character has.
+    armor: { options: [], manual: entity.ac },
   };
 }
 
 /**
  * The first build of a character whose stat block shows exactly the AC the rules give it, with or without what it wears.
  * Nobody typed that number (a character made from its name alone has 10), so the build derives AC and follows the armor
- * put on. Any other AC was typed and stays manual, and so does what the build itself says about armor.
+ * put on. So does one that picks a calculation. Any other AC was typed and stays manual.
  */
 export function pcWithDerivedFirstArmor(build: PcBuild, entity: DnD5eEntityDetails, rows: readonly PcInventoryRow[]): PcBuild {
-  if (build.armor.manual !== undefined || build.armor.selectedId !== undefined) return build;
-  const plain = initialPcBuild(entity);
-  const derived = { ...plain, armor: { ...plain.armor, manual: null } };
+  if (build.armor.manual !== entity.ac) return build;
+  const untyped = { ...build, armor: { ...build.armor, manual: null } };
+  if (build.armor.selectedId !== undefined) return untyped;
+  const derived = { ...initialPcBuild(entity), armor: { options: [], manual: null } };
   // Gear put on before the first build left the stat block as it was.
-  const untyped = [rows, []].some(worn => calculatePcSheet(entity, derived, initialPcPlayState(), worn).ac.total === entity.ac);
-  return untyped ? { ...build, armor: { ...build.armor, manual: null } } : build;
+  return [rows, []].some(worn => calculatePcSheet(entity, derived, initialPcPlayState(), worn).ac.total === entity.ac) ? untyped : build;
 }
 
 export function initialPcPlayState(): PcPlayState {
@@ -417,8 +419,15 @@ export function pcCapacityContext(build: Pick<PcBuild, "classes" | "proficiencyO
   return { classes: build.classes, characterLevel: level, derivedProficiency, proficiency, scores, modifiers };
 }
 
+/** What is true of the character now and in no saved document. Without it the sheet is as at rest. */
+export interface PcSheetSituation {
+  conditions?: PaladinConditions;
+  board?: PcBoardArmor;
+  body?: PcArmorBody;
+}
+
 export function calculatePcSheet(
-  entity: LegacyEntity, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[] = [], conditions?: PaladinConditions,
+  entity: LegacyEntity, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[] = [], { conditions, board, body }: PcSheetSituation = {},
 ): PcCalculatedSheet {
   const picks = pcItemPicks(build, items);
   const wielder = pcItemWielder(build, entity.alignment);
@@ -460,31 +469,11 @@ export function calculatePcSheet(
   const passiveOverride = build.passivePerceptionOverride === null
     ? undefined : build.passivePerceptionOverride ?? entity.passivePerception;
 
-  const unarmored = 10 + modifiers.dex;
-  const wearer = pcArmorWearer(build, items, effects);
-  const options = build.armor.options.map(option => ({
-    ...option,
-    total: option.base + (option.ability
-      ? Math.min(modifiers[option.ability], option.maximumAbilityBonus ?? Infinity) : 0)
-      + (wearer.untrainedOwnShield ? 0 : option.shieldBonus ?? 0) + (option.adjustment ?? 0),
-  }));
-  const selectedArmor = options.find(option => option.id === build.armor.selectedId);
-  const formulas = pcArmorFormulas(build, items, modifiers, effects, selectedArmor || build.armor.manual != null ? undefined : itemModifiers);
-  const selectedFormula = selectedArmor ? undefined : formulas.find(entry => entry.id === build.armor.selectedId);
-  const selectedId = selectedArmor?.id ?? selectedFormula?.id;
-  // Without an explicit null, the stat block's AC is a manual one. It also holds the last written total,
-  // so adding item effects to it would add them again on every save.
-  const manual = build.armor.manual ?? (selectedId || build.armor.manual === null ? undefined : entity.ac);
-  if (manual !== undefined) overruleItemArmorClass(itemModifiers);
-  const ownShield = selectedArmor?.shieldBonus ?? 0;
-  const untrainedShield = ownShield > 0 && wearer.untrainedOwnShield || items.some(row => row.equipped && wearer.untrainedShields?.has(row.rowId));
+  const ac = pcArmorClass({ build, alignment: entity.alignment, items, itemModifiers, abilities: modifiers, proficiency, effects, board, body });
+  const ownShield = ac.options.find(option => option.id === ac.selectedId)?.shieldBonus ?? 0;
   // Everything that asks what is worn reads these rows: a printed armor typed as the selected option counts like its item.
   const wornRows = pcWornRows(build, items);
   const untrainedArmor = pcUntrainedArmor(build, wornRows);
-  // An ineligible formula already reports the fallback, including the same item and catalog bonuses.
-  const armorClass = manual ?? selectedFormula?.total ?? (selectedArmor
-    ? itemArmorClass(itemModifiers, wornRows, { base: selectedArmor.total - (wearer.untrainedOwnShield ? 0 : ownShield), shield: ownShield }, modifiers.dex, wearer)
-    : pcFallbackArmorClass(itemModifiers, items, modifiers.dex, wearer)) + pcArmorBonus(build, wornRows, effects);
   const worn = pcWornArmor(wornRows);
   const unarmedAttacks = effects.unarmedRules ? pcUnarmedAttacks(effects.unarmedRules, {
     rows: items, weaponRules: effects.weaponRules ?? new Set(), abilities: modifiers, armor: worn.armor.size > 0, shield: worn.shield || ownShield > 0,
@@ -543,7 +532,7 @@ export function calculatePcSheet(
       effects.initiative.has("plusFive") ? 5 : 0, bonusesFor(PC_INITIATIVE_TARGETS)),
     hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
     size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
-    ac: { total: armorClass, unarmored, manual, options, formulas, selectedId, ...(untrainedShield && { untrainedShield: true as const }) },
+    ac,
     attacks: deriveAttacks(monkAttacks(build, items, [
       ...withMarkedWeapons(build, wornRows, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules, picks, wielder),
       ...modelAttacks(build, play, items, unarmedAttacks), ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false),
@@ -585,7 +574,7 @@ export function calculatePcSheet(
  * An effect one alternative of a group gives names it at the end (`pcBranchMarks.ts`).
  */
 export { PC_EFFECT_MARK };
-export const pcEffectMark = (effect: "initiative" | "jack" | "toolExpertise" | "bonus" | "walking" | "hp" | "armor" | "armorBonus" | "attackBonus" | "mediumArmorDexterity" | "size" | "fixedSpeed" | "speedBonus" | "saveSwap" | "weapon" | "unarmed" | "poolRule" | "shieldTraining" | "featSpellSlot", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
+export const pcEffectMark = (effect: "initiative" | "jack" | "toolExpertise" | "bonus" | "walking" | "hp" | "armor" | "change" | "attackBonus" | "mediumArmorDexterity" | "size" | "fixedSpeed" | "speedBonus" | "saveSwap" | "weapon" | "unarmed" | "poolRule" | "shieldTraining" | "featSpellSlot", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
 export const pcWalkingMark = ({ mode, restriction, branch }: PcWalkingSpeed): string =>
   pcBranchedMark(pcEffectMark("walking", restriction ? `${mode}/${restriction}` : mode), branch);
 export const pcSpeedBonusMark = ({ amount, modes, when }: PcSpeedBonus): string =>
@@ -857,7 +846,8 @@ function currentBody(
   entity: DnD5eEntityDetails, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[], shown: Pick<PcSheet, "context" | "vitals" | "ranger">,
 ) {
   const conditions = paladinConditions(shown);
-  const calculate: typeof calculatePcSheet = (body, held, state, gear) => calculatePcSheet(body, held, state, gear, conditions);
+  const board = pcBoardArmor(build, shown.context.authority);
+  const calculate: typeof calculatePcSheet = (entity, held, state, gear, more) => calculatePcSheet(entity, held, state, gear, { conditions, board, ...more });
   const wizard = activeWizardForm(build, play) && wizardFormSheet(calculate, entity, build, play, items);
   const { calculated, worn } = calculateDruidSheet(entity, build, play, items, calculate, shown.context.authority, wizard);
   pcRangerPayments(shown.ranger, calculated.spells);
@@ -962,7 +952,7 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   if (build.proficiencyOverride !== undefined && !isPcInteger(build.proficiencyOverride, 0, PC_LIMITS.proficiency)) {
     issue("proficiencyOverride", "Invalid proficiency bonus.");
   }
-  if (build.armor.manual !== undefined && build.armor.manual !== null && !isPcInteger(build.armor.manual, 0, PC_LIMITS.combatBonus)) {
+  if (build.armor.manual !== null && !isPcInteger(build.armor.manual, 0, PC_LIMITS.combatBonus)) {
     issue("armor.manual", "Invalid manual armor class.");
   }
 

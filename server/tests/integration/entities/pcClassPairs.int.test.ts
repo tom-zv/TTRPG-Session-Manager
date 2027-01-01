@@ -202,7 +202,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('an
     const [artificer, armorer] = [await named('class', 'Artificer', 'EFA'), await named('subclass', 'Armorer', 'EFA')];
     const model = await named('subclassFeature', 'Armor Model', 'EFA');
     const { body } = await asToken(http.post('/api/dnd5e/items'), gm.token).send({ source: 'XPHB', rarity: 'none', requiresAttunement: false, aliases: [],
-      name: 'Leather Armor', category: 'light armor', details: { armorClass: 11, effects: [{ kind: 'armorClass', mode: 'base', value: 11 }] }, placement: { campaignIds: null, hidden: false } }).expect(201);
+      name: 'Leather Armor', category: 'light armor', details: { armorClass: 11, effects: [{ kind: 'base', to: 'ac', base: 11, abilities: ['dex'] }] }, placement: { campaignIds: null, hidden: false } }).expect(201);
     const lines = (sheet: PcSheet) => sheet.calculated.attacks.filter(entry => entry.id.startsWith('unarmed:'))
       .map(entry => [entry.name, entry.rollValue, entry.damageValues[0].expression]);
     const counter = 'Spell-Storing Item (refills when you store a spell after a Long Rest)';
@@ -276,7 +276,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('an
     const [artificer, armorer, model] = [await named('class', 'Artificer', book), await named('subclass', 'Armorer', book), await named('subclassFeature', 'Armor Model', book)];
     const wear = async (name: string, strength: number, value: number) => {
       const { body } = await asToken(http.post('/api/dnd5e/items'), gm.token).send({ name, category: 'heavy armor', source: 'HB', rarity: 'none', requiresAttunement: false, aliases: [],
-        details: { armorClass: value, strength, effects: [{ kind: 'armorClass', mode: 'base', value, dexCap: 0 }] }, placement: { campaignIds: null, hidden: false } }).expect(201);
+        details: { armorClass: value, strength, effects: [{ kind: 'base', to: 'ac', base: value, abilities: [] }] }, placement: { campaignIds: null, hidden: false } }).expect(201);
       await replaceInventory([{ name, quantity: 1, itemId: (body as { item: { id: number } }).item.id, equipped: true }]);
       const worn = await read();
       expect(worn.calculated.speeds).toEqual({ walk: book === 'EFA' ? 20 : 30 });

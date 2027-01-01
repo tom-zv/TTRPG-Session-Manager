@@ -1,5 +1,6 @@
 import React from "react";
-import { ITEM_LIMITS, ITEM_SPELL_TIMINGS, type ItemEffect, type ItemEffectKind, type ItemEffectRequirement } from "shared/domain/dnd5e/item.js";
+import { ITEM_LIMITS, ITEM_SPELL_TIMINGS, type ItemEffect, type ItemEffectRequirement } from "shared/domain/dnd5e/item.js";
+import { NUMBER_NAMES, STAT_CHANGE_LIMITS, WORN_NEEDS, WORN_TEXT } from "shared/domain/dnd5e/statChange.js";
 import { termOptions } from "../../../api/query/libraryVocabulary.js";
 import { EditTarget } from "../../sheetEditor/EditTarget.js";
 import { useEditorState } from "../../sheetEditor/SheetEditContext.js";
@@ -21,6 +22,7 @@ import {
   placeEffect,
   withKind,
   type EffectForm,
+  type EffectFormKind,
 } from "./model/effects.js";
 import styles from "../Items.module.css";
 import effectStyles from "./Effects.module.css";
@@ -42,6 +44,9 @@ const COST_OPTIONS = [
   { value: "perRest", label: "uses per rest" },
   { value: "atWill", label: "at will" },
 ];
+
+const AMOUNT_OPTIONS = [{ value: "", label: "a number" }, ...Object.entries(NUMBER_NAMES).map(([value, label]) => ({ value, label: `the ${label}` }))];
+const WORN_OPTIONS = [{ value: "", label: "whatever is worn" }, ...WORN_NEEDS.map(value => ({ value, label: WORN_TEXT[value] }))];
 
 const TIMING_OPTIONS = [{ value: "", label: "as the spell says" }, ...ITEM_SPELL_TIMINGS.map(value => ({ value, label: value }))];
 const CONCENTRATION_OPTIONS = [{ value: "spell", label: "as the spell says" }, { value: "none", label: "not needed" }];
@@ -91,8 +96,24 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
       return (
         <>
           {mode("Type")}
-          {number("value", form.mode === "base" ? "Armor Class" : "Bonus")}
+          {form.mode === "add" && (
+            <Field label="Amount">
+              {id => <Select id={id} value={form.of} options={AMOUNT_OPTIONS} onChange={value => set({ of: value as EffectForm["of"] })} />}
+            </Field>
+          )}
+          {(form.mode !== "add" || !form.of) && number("value", form.mode === "add" ? "Bonus" : "Armor Class")}
           {form.mode === "base" && number("dexCap", "Maximum Dexterity bonus", "no limit")}
+          {form.mode !== "atLeast" && (
+            <Field label="Armor">
+              {id => <Select id={id} value={form.needs} options={WORN_OPTIONS} onChange={value => set({ needs: value as EffectForm["needs"] })} />}
+            </Field>
+          )}
+          {form.mode === "add" && (
+            <Field label="Only when">
+              {id => <input id={id} value={form.when} placeholder="always" maxLength={STAT_CHANGE_LIMITS.text} aria-invalid={"when" in errors || undefined}
+                onChange={event => set({ when: event.target.value })} />}
+            </Field>
+          )}
         </>
       );
     case "attack":
@@ -201,6 +222,8 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
 /** The validator's field for each form value, so a message marks the right input. */
 const ERROR_KEYS: Record<string, keyof EffectForm> = {
   "cost.amount": "costAmount",
+  amount: "value",
+  base: "value",
   "cost.uses": "costUses",
   "cost.rest": "costRest",
   name: "spellName",
@@ -246,7 +269,7 @@ const EffectEditor: React.FC<{ index?: number }> = ({ index }) => {
       <Field label="Effect">
         {id => (
           <Select id={id} value={form.kind} options={EFFECT_KIND_OPTIONS} onChange={kind => {
-            setForm(current => withKind(current, kind as ItemEffectKind));
+            setForm(current => withKind(current, kind as EffectFormKind));
             setErrors({});
           }} />
         )}

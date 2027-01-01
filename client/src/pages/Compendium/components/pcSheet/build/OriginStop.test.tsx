@@ -1619,7 +1619,7 @@ test("a species formula starts unchecked, includes the additive bonus once and s
     build: { ...sheet.build, armor: { options: [], manual: null } },
   }) }, adapter => adapter, [{
     ...gnomeling, id: 791, name: "Shellkin", metadata: {
-      armorFormulas: [PC_ARMOR_FORMULAS.tortle], armorBonus: { when: "always", amount: 1 },
+      armorFormulas: [PC_ARMOR_FORMULAS.tortle], changes: [{ row: { kind: "add", to: "ac", amount: 1 } }],
       sizeByLevel: [{ level: 1, size: "medium" }],
     },
   }]);

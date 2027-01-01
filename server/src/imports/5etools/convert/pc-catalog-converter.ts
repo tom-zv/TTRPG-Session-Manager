@@ -1279,7 +1279,7 @@ function featureBenefits(context: NormalizeContext): void {
     choices.push({ kind: "ability", key: PC_SAVE_DC_ABILITY, label, count: 1, values: valuesOf([...from], ABILITY_NAMES), context: "spellcasting" });
   }
   if (benefit.uses) (metadata.resources ??= []).push(...benefit.uses.map(entry => ({ ...entry })));
-  if (benefit.armorBonus) metadata.armorBonus = { ...benefit.armorBonus };
+  if (benefit.changes) metadata.changes = benefit.changes.map(entry => ({ ...entry }));
   if (benefit.attackBonus) metadata.attackBonus = { ...benefit.attackBonus };
   if (benefit.unarmedBranches) metadata.unarmedBranches = { ...benefit.unarmedBranches };
   for (const key of benefit.expertisePicks ?? []) {

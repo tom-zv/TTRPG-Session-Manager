@@ -1106,7 +1106,7 @@ describe("Item effects on gear rows", () => {
   const cloak: PcInventoryRow = {
     rowId: "r-cloak", name: "Cloak of Protection", quantity: 1, itemId: 41, item: { name: "Cloak of Protection", source: "XDMG", category: "wondrous item", rarity: "uncommon" },
     attunement: {}, copy: { attuned: true },
-    rules: { category: "wondrous item", requiresAttunement: true, effects: [{ kind: "armorClass", mode: "bonus", value: 1 }, { kind: "saves", bonus: 1 }] },
+    rules: { category: "wondrous item", requiresAttunement: true, effects: [{ kind: "add", to: "ac", amount: 1 }, { kind: "saves", bonus: 1 }] },
   };
   const wand: PcInventoryRow = {
     rowId: "r-wand", name: "Wand of Fire", quantity: 1, itemId: 42, item: { name: "Wand of Fire", source: "IRONVALE", category: "wand", rarity: "rare" },
@@ -1151,7 +1151,7 @@ describe("Item effects on gear rows", () => {
     for (const { origin } of build.classes) Object.assign(origin, { book: "XPHB", catalogRevision: 1 });
     build.training.armor = ["Light"];
     renderGear(reprojectSheet(gearHeavyNeris, { build, inventory: [
-      { rowId: "r-shield", name: "Shield", quantity: 1, rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] } },
+      { rowId: "r-shield", name: "Shield", quantity: 1, rules: { category: "shield", effects: [{ kind: "add", to: "ac", amount: 2 }] } },
       { rowId: "r-mail", name: "Mail", quantity: 1, rules: { category: "heavy armor" } },
       { rowId: "r-chain", name: "Elven Chain", quantity: 1, rules: { category: "heavy armor", armorTraining: true } },
     ] }));
@@ -1370,7 +1370,7 @@ describe("Item effects on gear rows", () => {
 
   test("an item the GM shows to players appears when Gear opens or the page is looked at again", async () => {
     const shown: PcInventoryRow = { ...hiddenRing, name: "Odd ring", item: { name: "Ring of Warding", source: "IRONVALE" }, copy: { attuned: true }, attunement: {},
-      rules: { requiresAttunement: true, effects: [{ kind: "armorClass", mode: "bonus", value: 1 }] } };
+      rules: { requiresAttunement: true, effects: [{ kind: "add", to: "ac", amount: 1 }] } };
     let stored = effectsSheet([hiddenRing]);
     const { recorder } = renderSheet(<GearTab layout="wide" />, {
       sheet: stored, refresh: () => stored, providers: { user: { id: 2, username: "player", isGm: false, createdAt: "", lastLogin: "" } },

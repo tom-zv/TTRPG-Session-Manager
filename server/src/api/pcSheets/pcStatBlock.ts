@@ -64,14 +64,8 @@ export function normalizePcBuildOverrides(
 ): PcBuild {
   const legacySkills = standardTotals(entity.skills, SKILLS);
   const legacySaves = standardTotals(entity.saves, ABILITY_KEYS);
-  // A selected formula opts into derivation. Persist that choice so losing its last owner
-  // cannot turn the last written AC into a manual override when the selection is cleared.
-  const { armor } = build;
-  const deriving = armor.manual === undefined && armor.selectedId !== undefined
-    && !armor.options.some(option => option.id === armor.selectedId);
   return {
     ...build,
-    armor: deriving ? { ...armor, manual: null } : armor,
     skills: explicitTotals(build.skills, SKILLS, key => stored ? stored.skills[key]?.totalOverride : legacySkills.get(key)),
     saves: explicitTotals(build.saves, ABILITY_KEYS, key => stored ? stored.saves[key]?.totalOverride : legacySaves.get(key)),
     passivePerceptionOverride: build.passivePerceptionOverride !== undefined

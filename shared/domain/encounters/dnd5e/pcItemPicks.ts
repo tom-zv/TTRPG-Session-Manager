@@ -139,7 +139,7 @@ export function pcItemPicks(build: Pick<PcBuild, "classes" | "features">, rows: 
 /** The effects of active picks that work as an item's own do. `featureId` tells them from those. */
 export const pcItemPickModifiers = (picks: readonly PcActiveItemPick[]): PcItemModifier[] => picks.flatMap(({ featureId, row, pick, amount }) => {
   const effects: PcItemModifier["effect"][] = [
-    ...pick.bonus?.to === "armorClass" ? [{ kind: "armorClass", mode: "bonus", value: amount } as const] : [],
+    ...pick.bonus?.to === "armorClass" ? [{ kind: "add", to: "ac", amount } as const] : [],
     ...pick.bonus?.to === "weapon" ? [{ kind: "attack", attackBonus: amount, damageBonus: amount } as const] : [],
     ...pick.bonus?.to === "spellAttack" ? [{ kind: "spellAttack", bonus: amount } as const] : [],
     ...(pick.resistances ?? []).map(value => ({ kind: "defense", mode: "resist", value }) as const),

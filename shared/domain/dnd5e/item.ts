@@ -1,6 +1,8 @@
 import type { SpellRef } from "./spell.js";
 import { validateItemUses, type ItemUse } from "./itemUse.js";
-import { DEFENSE_MODES, type DefenseChange } from "./statChange.js";
+import {
+  DEFENSE_MODES, STAT_CHANGE_LIMITS, validArmorChange, WORN_NEEDS, type ArmorBase, type ArmorChange, type ChangeAmount, type DefenseChange,
+} from "./statChange.js";
 import type { RenameResult } from "./references.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
 import type { CompendiumCampaignsInput, CompendiumPlacement, CompendiumVisibilityInput } from "../compendiumScope.js";
@@ -105,16 +107,9 @@ export type ItemSpellCost =
 export const ITEM_SPELL_TIMINGS = ["action", "bonus action", "reaction"] as const;
 export type ItemSpellTiming = typeof ITEM_SPELL_TIMINGS[number];
 
-/** When an Armor Class effect counts, beyond `requires`: without worn armor, or without worn armor and a held shield. */
-export const ITEM_ARMOR_CONDITIONS = ["noArmor", "noArmorOrShield"] as const;
-export type ItemArmorCondition = typeof ITEM_ARMOR_CONDITIONS[number];
-
 type ItemEffectRule =
-  /**
-   * `base`: armor, plus Dexterity up to `dexCap` (0: no Dexterity at all). `bonus`: added to the total. A base with
-   * `when` is no armor itself (Robe of the Archmagi).
-   */
-  | { kind: "armorClass"; mode: "base" | "bonus"; value: number; dexCap?: number; when?: ItemArmorCondition }
+  /** A base without `needs` is armor itself. One with it is not (Robe of the Archmagi). */
+  | ArmorChange
   /** Attacks made with this item. */
   | { kind: "attack"; attackBonus?: number; damageBonus?: number }
   | { kind: "saves" | "abilityChecks" | "spellAttack" | "spellDc"; bonus: number }
@@ -143,7 +138,7 @@ export interface ItemWielder { classes: string[]; alignment: ItemWielderAlignmen
 export type ItemEffect = ItemEffectRule & { requires?: ItemEffectRequirement; wielder?: ItemWielder };
 export type ItemEffectKind = ItemEffect["kind"];
 export const ITEM_EFFECT_KINDS = [
-  "armorClass", "attack", "saves", "abilityChecks", "spellAttack", "spellDc", "abilityScore", "defense", "speed", "spell",
+  "add", "base", "atLeast", "attack", "saves", "abilityChecks", "spellAttack", "spellDc", "abilityScore", "defense", "speed", "spell",
 ] as const satisfies readonly ItemEffectKind[];
 
 /** When an item's charges come back, and how many. Without `amount` all of them do. */
@@ -649,18 +644,34 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
   // Undefined after an issue.
   const readRule = (entry: Record<string, unknown>, prefix: string): ItemEffectRule | undefined => {
     const bonusLimit = ITEM_LIMITS.bonus;
+    const needs = () => isAbsent(entry.needs) ? undefined : choice(entry, "needs", "What must be worn", WORN_NEEDS, prefix);
+    const armorChange = (row: ArmorChange, path: string) => {
+      const change = dropUndefined(row);
+      if (validArmorChange(change)) return change;
+      issue(path, "This is no change of Armor Class.");
+      return undefined;
+    };
     const kind = choice(entry, "kind", "Effect", ITEM_EFFECT_KINDS, prefix);
     switch (kind) {
       case undefined:
         return undefined;
-      case "armorClass": {
-        const mode = choice(entry, "mode", "Armor Class effect", ["base", "bonus"], prefix);
-        const value = mode === "bonus"
-          ? required(entry, "value", "Armor Class bonus", -bonusLimit, bonusLimit, prefix)
-          : required(entry, "value", "Armor Class", 0, ITEM_LIMITS.armorClass, prefix);
-        const dexCap = mode === "base" ? whole(entry, "dexCap", "Maximum Dexterity bonus", 0, bonusLimit, prefix) : undefined;
-        const when = isAbsent(entry.when) ? undefined : choice(entry, "when", "Armor Class condition", ITEM_ARMOR_CONDITIONS, prefix);
-        return mode && value !== undefined ? dropUndefined({ kind, mode, value, dexCap, when }) : undefined;
+      case "add": {
+        choice(entry, "to", "What it changes", ["ac"], prefix);
+        const amount = typeof entry.amount === "object" && entry.amount !== null ? entry.amount as ChangeAmount
+          : required(entry, "amount", "Armor Class bonus", -bonusLimit, bonusLimit, prefix);
+        const when = text(entry, "when", "Condition", STAT_CHANGE_LIMITS.text, false, prefix);
+        return amount === undefined ? undefined : armorChange({ kind, to: "ac", amount, needs: needs(), when, group: entry.group as "cover" | undefined }, `${prefix}amount`);
+      }
+      case "base": {
+        choice(entry, "to", "What it changes", ["ac"], prefix);
+        const base = required(entry, "base", "Armor Class", 0, ITEM_LIMITS.armorClass, prefix);
+        const dexCap = whole(entry, "dexCap", "Maximum Dexterity bonus", 1, bonusLimit, prefix);
+        return base === undefined ? undefined : armorChange({ kind, to: "ac", base, abilities: entry.abilities as ArmorBase["abilities"], dexCap, needs: needs() }, `${prefix}abilities`);
+      }
+      case "atLeast": {
+        choice(entry, "to", "What it changes", ["ac"], prefix);
+        const amount = required(entry, "amount", "Armor Class", 1, ITEM_LIMITS.armorClass, prefix);
+        return amount === undefined ? undefined : { kind, to: "ac", amount };
       }
       case "attack": {
         const attackBonus = whole(entry, "attackBonus", "Attack bonus", -bonusLimit, bonusLimit, prefix);

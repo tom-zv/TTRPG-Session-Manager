@@ -61,7 +61,7 @@ export interface SavedAlternative {
   level?: number;
   /** Picks asked with this answer alone. */
   picks?: readonly FeaturePick[];
-  /** The benefit gives this answer something the record holds beside its questions (`armorBonus`, `attackBonus`, `uses`, `unarmedBranches`). */
+  /** The benefit gives this answer something the record holds beside its questions (`changes`, `attackBonus`, `uses`, `unarmedBranches`). */
   effect?: true;
 }
 
@@ -114,7 +114,7 @@ export interface FeatureBenefit {
   unarmedBranches?: NonNullable<PcCatalogMetadata["unarmedBranches"]>;
   /** The ability the player sets for the save DC of a trait that casts nothing. The sheet shows the DC with the record's own spells. */
   saveAbility?: { label: string; from: readonly PcAbility[] };
-  armorBonus?: NonNullable<PcCatalogMetadata["armorBonus"]>;
+  changes?: NonNullable<PcCatalogMetadata["changes"]>;
   attackBonus?: NonNullable<PcCatalogMetadata["attackBonus"]>;
   /** Limited uses the text gives with one answer. */
   uses?: ReadonlyArray<NonNullable<PcCatalogMetadata["resources"]>[number]>;
@@ -274,7 +274,7 @@ const SIMIC: FeatureBenefit = {
   ],
   unarmedRules: ["grapplingAppendage6", "acidSpit"],
   unarmedBranches: { grapplingAppendage6: later("grappling-appendage"), acidSpit: later("acid-spit") },
-  armorBonus: { when: "notHeavy", amount: 1, branch: later("carapace") },
+  changes: [{ row: { kind: "add", to: "ac", amount: 1, needs: "notHeavyArmor" }, branch: later("carapace") }],
   uses: [{
     key: "acid-spit", label: "Acid Spit", branch: later("acid-spit"),
     capacity: { kind: "formula", by: "characterLevel", factor: 0, ability: "con", minimum: 1 }, recovery: [{ on: "long", kind: "all" }],

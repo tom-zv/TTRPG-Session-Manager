@@ -309,13 +309,13 @@ describe('a homebrew feature whose answers give a speed, an armor bonus or a nat
     const made = await world({});
     const { id } = await made.create({ kind: 'classFeature', name: 'Forms', description: 'Take a form.', level: 2, metadata: {
       groups: [{ id: 'form', label: 'Choose a form', alternatives: [{ id: 'eagle', label: 'Eagle' }, { id: 'shell', label: 'Shell' }, { id: 'claw', label: 'Claw' }, { id: 'wits', label: 'Wits', textOnly: true }] }],
-      speeds: { fly: 40 }, speedBranches: { fly: of('eagle') }, armorBonus: { when: 'always', amount: 1, branch: of('shell') },
+      speeds: { fly: 40 }, speedBranches: { fly: of('eagle') }, changes: [{ row: { kind: 'add', to: 'ac', amount: 1 }, branch: of('shell') }],
       unarmedRules: ['bite6'], unarmedBranches: { bite6: of('claw') },
     } });
     const shaper = await made.detail((await made.create({ kind: 'class', name: 'Shaper', description: 'Shapes.', metadata: { hitDie: { count: 1, faces: 8 } }, references: [{ relation: 'progression', optionId: id, level: 2 }] })).id);
     await made.save(made.levelTo(await made.read(), shaper, 2)).expect(200);
     // The character's typed Armor Class covers a bonus, so the bonus itself is read.
-    const shown = (sheet: PcSheet) => ({ fly: sheet.calculated.speeds.fly, ac: (pcGrantedEffects(sheet.build).armorBonus ?? []).reduce((sum, bonus) => sum + bonus.amount, 0), bites: sheet.calculated.attacks.filter(attack => attack.id === 'unarmed:bite6').length });
+    const shown = (sheet: PcSheet) => ({ fly: sheet.calculated.speeds.fly, ac: (pcGrantedEffects(sheet.build).changes ?? []).flatMap(({ rows }) => rows).reduce((sum, row) => sum + (row.kind === 'add' && typeof row.amount === 'number' ? row.amount : 0), 0), bites: sheet.calculated.attacks.filter(attack => attack.id === 'unarmed:bite6').length });
     return { ...made, forms: await made.detail(id), shaper, shown };
   }
 
@@ -339,12 +339,12 @@ describe('a homebrew feature whose answers give a speed, an armor bonus or a nat
     const { change, read, owner, hide, forms, shown } = await homebrew();
     await change('Forms', [form('shell')]);
     const open = await read();
-    expect(named(open, 'Forms').source.applied).toContain('effect.armorBonus=always:1|form:shell');
+    expect(named(open, 'Forms').source.applied).toContain('effect.change={"kind":"add","to":"ac","amount":1}|form:shell');
     const before = shown(open);
     await hide(forms.id);
     const seen = await read(owner.token);
     expect(shown(seen)).toEqual(before);
     const hidden = named(seen, 'Forms');
-    expect([hidden.source.applied, hidden.choices]).toEqual([['effect.armorBonus=always:1'], [branch('form', 'shell', 'Shell')]]);
+    expect([hidden.source.applied, hidden.choices]).toEqual([['effect.change={"kind":"add","to":"ac","amount":1}'], [branch('form', 'shell', 'Shell')]]);
   });
 });

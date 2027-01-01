@@ -9,10 +9,10 @@ import { asToken, createHttpAgent } from '../../support/http.js';
 
 const CLOAK: Partial<ItemInput> = {
   name: 'Cloak of Protection', category: 'wondrous item', requiresAttunement: true,
-  details: { effects: [{ kind: 'armorClass', mode: 'bonus', value: 1 }, { kind: 'saves', bonus: 1 }] },
+  details: { effects: [{ kind: 'add', to: 'ac', amount: 1 }, { kind: 'saves', bonus: 1 }] },
 };
 const SHIELD: Partial<ItemInput> = {
-  name: 'Oak Shield', category: 'shield', details: { effects: [{ kind: 'armorClass', mode: 'bonus', value: 2 }] },
+  name: 'Oak Shield', category: 'shield', details: { effects: [{ kind: 'add', to: 'ac', amount: 2 }] },
 };
 
 async function setup(ac = 12) {
@@ -68,9 +68,9 @@ describe('worn items on the sheet and the stat block', () => {
     const { read, deriveAc, carry, statBlock, createItem } = await setup();
     await deriveAc();
     const bracers = await createItem({
-      name: 'Bracers of Defense', category: 'wondrous item', details: { effects: [{ kind: 'armorClass', mode: 'bonus', value: 2, when: 'noArmorOrShield' }] },
+      name: 'Bracers of Defense', category: 'wondrous item', details: { effects: [{ kind: 'add', to: 'ac', amount: 2, needs: 'noArmorOrShield' }] },
     });
-    const leather = await createItem({ name: 'Leather', category: 'light armor', details: { effects: [{ kind: 'armorClass', mode: 'base', value: 11 }] } });
+    const leather = await createItem({ name: 'Leather', category: 'light armor', details: { effects: [{ kind: 'base', to: 'ac', base: 11, abilities: ['dex'] }] } });
     const rows = await carry([
       { name: 'Bracers of Defense', quantity: 1, itemId: bracers.id, equipped: true }, { name: 'Leather', quantity: 1, itemId: leather.id },
     ]);
@@ -93,7 +93,7 @@ describe('worn items on the sheet and the stat block', () => {
     for (const token of [undefined, gm.token]) {
       const { calculated } = await read(token);
       expect(calculated.ac.total).toBe(14);
-      expect(calculated.itemModifiers).toMatchObject([{ rowId: row.rowId, item: 'Old shield', effect: { kind: 'armorClass', value: 2 } }]);
+      expect(calculated.itemModifiers).toMatchObject([{ rowId: row.rowId, item: 'Old shield', effect: { kind: 'add', to: 'ac', amount: 2 } }]);
     }
     expect((await statBlock()).ac).toBe(14);
 

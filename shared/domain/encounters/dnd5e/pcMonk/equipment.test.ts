@@ -15,7 +15,7 @@ const spear = weapon("Spear", "1d6", "simple", false, ["Thrown"]);
 const bow = weapon("Longbow", "1d8", "martial", true, ["Heavy", "Two-Handed"]);
 const sword: PcInventoryRow = { ...weapon("Longsword", "1d8", "martial", false), itemId: 11 };
 const net: PcInventoryRow = { rowId: "net", name: "Net", quantity: 1, equipped: true, rules: { category: "ranged weapon" } };
-const shield: PcInventoryRow = { ...net, name: "Shield", rules: { category: "shield", effects: [{ kind: "armorClass", mode: "bonus", value: 2 }] } };
+const shield: PcInventoryRow = { ...net, name: "Shield", rules: { category: "shield", effects: [{ kind: "add", to: "ac", amount: 2 }] } };
 const pick = (key: string, type: string) => ({ key: `kensei-${key}`, selections: [{ key: `weapon:${type}`, label: type }] });
 const chosen = feature("kenseiWeapons", { choices: [pick("melee", "longsword"), pick("ranged", "longbow")] });
 const calculated = (build: PcBuild, ...inventory: PcInventoryRow[]) => sheetOf(build, { inventory }).calculated;

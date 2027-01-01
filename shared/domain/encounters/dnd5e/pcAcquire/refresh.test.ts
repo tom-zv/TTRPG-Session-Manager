@@ -248,7 +248,7 @@ describe("catalog vitals are marks on their accepted owner (catalog-vitals 02)",
   const dwarf = option(905, "species", "Dwarf", { metadata: { hitPointBonus: { by: "level", amount: 1 } } });
   const verdan = option(906, "species", "Verdan", { metadata: { sizeByLevel: [{ level: 1, size: "small" }, { level: 5, size: "medium" }] } });
   const tortle = option(907, "species", "Tortle", { metadata: { armorFormulas: [PC_ARMOR_FORMULAS.tortle] } });
-  const warforged = option(908, "species", "Warforged", { metadata: { armorBonus: { when: "always", amount: 1 } } });
+  const warforged = option(908, "species", "Warforged", { metadata: { changes: [{ row: { kind: "add", to: "ac", amount: 1 } }] } });
   const barbarianDefense = option(909, "classFeature", "Unarmored Defense", { level: 1, metadata: { armorFormulas: [PC_ARMOR_FORMULAS.barbarian] } });
   const boon = option(910, "feat", "Boon of Fortitude", { metadata: { hitPointBonus: { by: "flat", amount: 40 } } });
   const featOf = (build: PcBuild, detail: PcCatalogOptionDetail) => build.features.find(feature => feature.source.catalogId === detail.id)!;
@@ -351,15 +351,15 @@ describe("catalog vitals are marks on their accepted owner (catalog-vitals 02)",
     // A species formula is not a class formula (D5 starts only class formulas picked).
     expect(pcVitalEffects(shell).armor).toEqual([{ ...PC_ARMOR_FORMULAS.tortle, classGranted: false }]);
     const plated = acquire(warforged, { ...fighter3(), species: { name: warforged.name, catalogId: warforged.id, choices: [] } }).build;
-    expect(plated.species?.applied).toEqual(["effect.armorBonus=always:1"]);
-    expect(pcVitalEffects(plated).armorBonus).toEqual([{ when: "always", amount: 1 }]);
+    expect(plated.species?.applied).toEqual(['effect.change={"kind":"add","to":"ac","amount":1}']);
+    expect(pcVitalEffects(plated).changes).toEqual([{ source: warforged.name, rows: [{ kind: "add", to: "ac", amount: 1 }] }]);
     // Refreshing to a catalog row without the rule drops the mark; an unchanged one keeps it as it was.
     expect(refreshPcOrigin(sized, "species", { ...verdan, revision: 2, metadata: {} })!.species?.applied).toBeUndefined();
     expect(refreshPcOrigin(sized, "species", { ...verdan, revision: 2 })!.species?.applied).toEqual(sized.species?.applied);
   });
 
   test("the mark writer replaces stale vitals marks and keeps unrelated ones", () => {
-    const origin = { name: "Tough", catalogId: tough.id, applied: ["grant.skill:athletics", "effect.hp=level:3", "effect.armor=formula:monk", "effect.armorBonus=body:1", "effect.size=small@1"] };
+    const origin = { name: "Tough", catalogId: tough.id, applied: ["grant.skill:athletics", "effect.hp=level:3", "effect.armor=formula:monk", 'effect.change={"kind":"add","to":"ac","amount":1,"needs":"armor"}', "effect.size=small@1"] };
     expect(pcWithOptionMarks(origin, tough).applied).toEqual(["grant.skill:athletics", "effect.hp=level:2"]);
     expect(pcWithOptionMarks(origin, { ...tough, metadata: {} }).applied).toEqual(["grant.skill:athletics"]);
   });

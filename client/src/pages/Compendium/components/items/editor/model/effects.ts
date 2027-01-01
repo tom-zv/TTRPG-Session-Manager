@@ -1,14 +1,12 @@
 import {
-  ITEM_EFFECT_KINDS,
   ITEM_EFFECT_REQUIREMENTS,
   validateItemInput,
-  type ItemArmorCondition,
   type ItemEffect,
   type ItemEffectKind,
   type ItemSpellTiming,
   type ItemEffectRequirement,
 } from "shared/domain/dnd5e/item.js";
-import { DEFENSE_MODES } from "shared/domain/dnd5e/statChange.js";
+import { DEFENSE_MODES, isArmorChange, type ArmorAdd, type ArmorBase, type ArmorChange, type HolderAmount } from "shared/domain/dnd5e/statChange.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { itemVocabulary } from "../../../../api/query/libraryVocabulary.js";
 import { EFFECT_REQUIREMENT_TEXT } from "../../itemFormat.js";
@@ -17,14 +15,22 @@ import { draftToInput, type ItemDraft } from "./itemDraft.js";
 // One item effect as its editor holds it: text for every value, whatever the kind, so switching the
 // kind keeps what was typed. `formToEffect` builds the effect the shared validator checks.
 
+/** The form asks for the stat first, then for what happens to it. */
+export type EffectFormKind = Exclude<ItemEffectKind, ArmorChange["kind"]> | "armorClass";
+
 export type EffectForm = {
-  kind: ItemEffectKind;
-  /** Armor Class: base or bonus; ability score: set or bonus; defense: resist and the others; speed: the movement. */
+  kind: EffectFormKind;
+  /** Armor Class: add, base or atLeast; ability score: set or bonus; defense: resist and the others; speed: the movement. */
   mode: string;
   value: string;
   dexCap: string;
-  /** Armor Class: when it counts. Not edited here, only kept; the effect's words show it. */
-  when?: ItemArmorCondition;
+  /** Armor Class: the number of its bearer that a bonus is, blank for the typed one. */
+  of: HolderAmount["of"] | "";
+  /** Armor Class: what must be worn, and what only the table can judge. */
+  needs: NonNullable<ArmorAdd["needs"]> | "";
+  when: string;
+  /** Armor Class: the rest of the row. Not edited here, only kept; the effect's words show it. */
+  kept?: { amount?: ArmorAdd["amount"]; abilities?: ArmorBase["abilities"]; group?: ArmorAdd["group"] };
   /** Who it works for. Not edited here, only kept; the effect's words show it. */
   wielder?: ItemEffect["wielder"];
   attackBonus: string;
@@ -50,7 +56,7 @@ export type EffectForm = {
   requires: ItemEffectRequirement | "";
 };
 
-const EFFECT_KIND_LABELS: Record<ItemEffectKind, string> = {
+const EFFECT_KIND_LABELS: Record<EffectFormKind, string> = {
   armorClass: "Armor Class",
   attack: "Attack and damage",
   saves: "Saving throws",
@@ -63,7 +69,7 @@ const EFFECT_KIND_LABELS: Record<ItemEffectKind, string> = {
   spell: "Spell",
 };
 
-export const EFFECT_KIND_OPTIONS = ITEM_EFFECT_KINDS.map(kind => ({ value: kind, label: EFFECT_KIND_LABELS[kind] }));
+export const EFFECT_KIND_OPTIONS = (Object.keys(EFFECT_KIND_LABELS) as EffectFormKind[]).map(kind => ({ value: kind, label: EFFECT_KIND_LABELS[kind] }));
 
 const DEFENSE_MODE_LABELS: Record<typeof DEFENSE_MODES[number], string> = {
   resist: "Resistance",
@@ -75,19 +81,22 @@ const DEFENSE_MODE_LABELS: Record<typeof DEFENSE_MODES[number], string> = {
 export const REQUIREMENT_OPTIONS = ITEM_EFFECT_REQUIREMENTS.map(value => ({ value, label: EFFECT_REQUIREMENT_TEXT[value] }));
 
 /** The modes each kind offers; the first is the default. */
-export const EFFECT_MODES: Partial<Record<ItemEffectKind, readonly { value: string; label: string }[]>> = {
-  armorClass: [{ value: "bonus", label: "bonus" }, { value: "base", label: "base (armor)" }],
+export const EFFECT_MODES: Partial<Record<EffectFormKind, readonly { value: string; label: string }[]>> = {
+  armorClass: [{ value: "add", label: "bonus" }, { value: "base", label: "base (armor)" }, { value: "atLeast", label: "at least" }],
   abilityScore: [{ value: "bonus", label: "bonus" }, { value: "set", label: "set to" }],
   defense: DEFENSE_MODES.map(mode => ({ value: mode, label: DEFENSE_MODE_LABELS[mode] })),
 };
 
 export const SPEED_MODES = ["walk", "fly", "swim", "climb", "burrow"];
 
-export const blankEffectForm = (kind: ItemEffectKind = "armorClass"): EffectForm => ({
+export const blankEffectForm = (kind: EffectFormKind = "armorClass"): EffectForm => ({
   kind,
   mode: EFFECT_MODES[kind]?.[0]?.value ?? (kind === "speed" ? "fly" : ""),
   value: "",
   dexCap: "",
+  of: "",
+  needs: "",
+  when: "",
   attackBonus: "",
   damageBonus: "",
   bonus: "",
@@ -109,7 +118,7 @@ export const blankEffectForm = (kind: ItemEffectKind = "armorClass"): EffectForm
 });
 
 /** A changed kind takes that kind's default mode; every typed value stays. */
-export const withKind = (form: EffectForm, kind: ItemEffectKind): EffectForm => ({
+export const withKind = (form: EffectForm, kind: EffectFormKind): EffectForm => ({
   ...form,
   kind,
   mode: EFFECT_MODES[kind]?.some(option => option.value === form.mode)
@@ -120,10 +129,21 @@ export const withKind = (form: EffectForm, kind: ItemEffectKind): EffectForm => 
 const text = (value: number | undefined) => (value === undefined ? "" : String(value));
 
 export function effectToForm(effect: ItemEffect): EffectForm {
-  const form: EffectForm = { ...blankEffectForm(effect.kind), requires: effect.requires ?? "", wielder: effect.wielder };
+  const form: EffectForm = {
+    ...blankEffectForm(isArmorChange(effect) ? "armorClass" : effect.kind), requires: effect.requires ?? "", wielder: effect.wielder,
+  };
   switch (effect.kind) {
-    case "armorClass":
-      return { ...form, mode: effect.mode, value: text(effect.value), dexCap: text(effect.dexCap), when: effect.when };
+    case "add": {
+      const { amount, needs = "", when = "", group } = effect;
+      return { ...form, mode: effect.kind, value: typeof amount === "number" ? text(amount) : "", of: typeof amount === "object" && "of" in amount ? amount.of : "",
+        needs, when, kept: { amount, group } };
+    }
+    case "base": {
+      const { base, abilities, dexCap, needs = "" } = effect;
+      return { ...form, mode: effect.kind, value: text(base), dexCap: abilities.length ? text(dexCap) : "0", needs, kept: { abilities } };
+    }
+    case "atLeast":
+      return { ...form, mode: effect.kind, value: text(effect.amount) };
     case "attack":
       return { ...form, attackBonus: text(effect.attackBonus), damageBonus: text(effect.damageBonus) };
     case "saves":
@@ -163,6 +183,17 @@ const number = (value: string) => (value.trim() === "" ? undefined : Number(valu
 const compact = <T extends object>(value: T): T =>
   Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T;
 
+function armorFields({ mode, value, dexCap, of, needs, when, kept = {} }: EffectForm): Record<string, unknown> {
+  if (mode === "atLeast") return { amount: number(value) };
+  if (mode === "base") {
+    const cap = number(dexCap);
+    return { base: number(value), abilities: cap === 0 ? [] : kept.abilities?.length ? kept.abilities : ["dex"], dexCap: cap || undefined, needs: needs || undefined };
+  }
+  const held = typeof kept.amount === "object" ? kept.amount : undefined;
+  const amount = of ? { ...held && "of" in held && held, of } : held && "ask" in held && value.trim() === "" ? held : number(value);
+  return { amount, needs: needs || undefined, when: when.trim() || undefined, group: kept.group };
+}
+
 /**
  * The effect as the form describes it, unchecked: a value left blank is left out, so the shared
  * validator reports it as required.
@@ -172,10 +203,7 @@ export function formToEffect(form: EffectForm): ItemEffect {
   const effect = ((): Record<string, unknown> => {
     switch (form.kind) {
       case "armorClass":
-        return {
-          kind: form.kind, mode: form.mode, value: number(form.value),
-          dexCap: form.mode === "base" ? number(form.dexCap) : undefined, when: form.when,
-        };
+        return { kind: form.mode, to: "ac", ...armorFields(form) };
       case "attack":
         return { kind: form.kind, attackBonus: number(form.attackBonus), damageBonus: number(form.damageBonus) };
       case "saves":

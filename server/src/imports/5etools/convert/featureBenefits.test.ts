@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { armorChangeText } from "shared/domain/dnd5e/statChange.js";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
@@ -235,7 +236,7 @@ function answerGives({ content: { metadata, choices } }: PcCatalogImportRow, gro
     ...(metadata.proficiencies ?? []).filter(of).map(entry => `${entry.kind}:${entry.value}`),
     ...(metadata.saveSwaps ?? []).filter(of).map(({ from, to }) => `save ${to} instead of ${from}`),
     ...(metadata.speedBonus?.branches ?? []).filter(branch => of({ branch })).map(() => `+${metadata.speedBonus!.amount} ft. ${metadata.speedBonus!.modes.join()}`),
-    ...(metadata.armorBonus && of(metadata.armorBonus) ? [`+${metadata.armorBonus.amount} AC ${metadata.armorBonus.when}`] : []),
+    ...(metadata.changes ?? []).filter(of).map(({ row }) => armorChangeText(row)),
     ...Object.entries(metadata.unarmedBranches ?? {}).flatMap(([rule, branch]) => of({ branch }) ? [`attack ${rule}`] : []),
     ...(metadata.resources ?? []).filter(of).map(({ key, capacity, recovery }) =>
       `uses of ${key}: ${capacity.kind === "formula" ? `${capacity.ability} modifier, at least ${capacity.minimum}` : capacity.kind}, ${recovery.map(({ on, kind }) => `${kind} on ${on}`).join()}`),
@@ -350,7 +351,7 @@ const ASKED: Readonly<Record<string, Record<string, Record<string, string[]>>>> 
   "species:reborn|vrgr": LEGACY,
   // GGR p20: the first of the three at level 1; at 5 another of them or one of the three below.
   "species:simic hybrid|ggr": { "Choose an animal enhancement": EARLY_ENHANCEMENTS, "Choose a second animal enhancement": {
-    ...EARLY_ENHANCEMENTS, "Grappling Appendage": ["attack grapplingAppendage6"], Carapace: ["+1 AC notHeavy"],
+    ...EARLY_ENHANCEMENTS, "Grappling Appendage": ["attack grapplingAppendage6"], Carapace: ["AC +1 without Heavy armor"],
     "Acid Spit": ["attack acidSpit", "uses of acid-spit: con modifier, at least 1, all on long"],
   } },
 };
@@ -500,11 +501,11 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
 
   test("the Armor Class rules of features, feats and the Taunka", () => {
     const vitals = (key: string) => {
-      const { armorBonus, armorFormulas, mediumArmorDexterity } = rows.get(key)!.content.metadata;
-      return { ...(armorBonus ? { armorBonus } : {}), ...(armorFormulas ? { formula: armorFormulas.map(({ base, abilities, armor, shield }) => [base, ...abilities, armor, shield].join(" ")) } : {}),
+      const { changes, armorFormulas, mediumArmorDexterity } = rows.get(key)!.content.metadata;
+      return { ...(changes ? { changes } : {}), ...(armorFormulas ? { formula: armorFormulas.map(({ base, abilities, armor, shield }) => [base, ...abilities, armor, shield].join(" ")) } : {}),
         ...(mediumArmorDexterity ? { mediumArmorDexterity } : {}) };
     };
-    const always = { armorBonus: { when: "always", amount: 1 } };
+    const always = { changes: [{ row: { kind: "add", to: "ac", amount: 1 } }] };
     expect(Object.fromEntries([
       "species:tortle|mpmm", "feat:dragon hide|xge", "feat:medium armor master|xphb", "feat:medium armor master|phb",
       "classFeature:improved defense|warrior sidekick|tce|10|tce", "species:tauren|wow", ...[...rows.keys()].filter(key => key.startsWith("lineage:tauren;")),

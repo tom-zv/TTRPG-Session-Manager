@@ -1366,12 +1366,12 @@ describe('speed and Armor Class follow held features and worn gear through the i
   const SPEEDY = { name: 'Speedy', source: 'XPHB', category: 'G', entries: ['You gain the following benefits.', { type: 'entries', name: 'Speed Increase', entries: ['Your {@variantrule Speed|XPHB} increases by 10 feet.'] }] };
   const AARAKOCRA = { name: 'Aarakocra', source: 'EEPC', size: ['M'], speed: { walk: 25, fly: 50 }, entries: [
     { type: 'entries', name: 'Flight', entries: ["You have a flying speed of 50 feet. To use this speed, you can't be wearing medium or heavy armor."] }] };
-  const armor = (value: number, dexCap?: number) => ({ kind: 'armorClass', mode: 'base', value, ...(dexCap === undefined ? {} : { dexCap }) });
+  const armor = (base: number, ...abilities: 'dex'[]) => ({ kind: 'base', to: 'ac', base, abilities });
   const ITEMS = {
-    chainMail: { name: 'Chain Mail', category: 'heavy armor', details: { armorClass: 16, strength: 13, effects: [armor(16, 0)] } },
-    plate: { name: 'Plate Armor', category: 'heavy armor', details: { armorClass: 18, strength: 15, effects: [armor(18, 0)] } },
-    leather: { name: 'Leather Armor', category: 'light armor', details: { armorClass: 11, effects: [armor(11)] } },
-    shield: { name: 'Shield', category: 'shield', details: { armorClass: 2, effects: [{ kind: 'armorClass', mode: 'bonus', value: 2 }] } },
+    chainMail: { name: 'Chain Mail', category: 'heavy armor', details: { armorClass: 16, strength: 13, effects: [armor(16)] } },
+    plate: { name: 'Plate Armor', category: 'heavy armor', details: { armorClass: 18, strength: 15, effects: [armor(18)] } },
+    leather: { name: 'Leather Armor', category: 'light armor', details: { armorClass: 11, effects: [armor(11, 'dex')] } },
+    shield: { name: 'Shield', category: 'shield', details: { armorClass: 2, effects: [{ kind: 'add', to: 'ac', amount: 2 }] } },
   };
   const weapon = (name: string, weaponCategory: string, properties: string[], damage: object, more: object = {}, category = 'melee weapon') =>
     ({ name, category, details: { weaponCategory, damage: { type: 'piercing', ...damage }, properties, ...more } });

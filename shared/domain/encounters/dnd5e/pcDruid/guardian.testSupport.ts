@@ -15,8 +15,8 @@ export function withHide(rank: GuardianRank, base: PcSheet = druidFixture(8), pa
   const row: PcInventoryRow = {
     itemId: 48, rowId: "hide", name: "Vestige", equipped: true, quantity: 1, copy: { attuned: true },
     rules: { feralGuardian: rank, category: "light armor", requiresAttunement: true, effects: [
-      { kind: "armorClass", mode: "base", value: 12, requires: "equipped" },
-      { kind: "armorClass", mode: "bonus", value: rank },
+      { kind: "base", to: "ac", base: 12, abilities: ["dex"], requires: "equipped" },
+      { kind: "add", to: "ac", amount: rank },
       { kind: "spell", spellId: 8, name: "Polymorph", cost: { kind: "perRest", uses: 1, rest: "dawn" } },
     ] }, ...patch,
   };

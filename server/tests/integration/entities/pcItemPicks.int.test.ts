@@ -21,8 +21,8 @@ const taken = ['Enhanced Defense', 'Enhanced Weapon', 'Hill Rune'];
 const records = () => (JSON.parse(readFileSync(join(pinnedData, 'optionalfeatures.json'), 'utf8')) as { optionalfeature: { name: string; source: string }[] })
   .optionalfeature.filter(({ name, source }) => source === 'TCE' && taken.includes(name));
 
-const MAIL: Partial<ItemInput> = { name: 'Chain Mail', category: 'heavy armor', details: { effects: [{ kind: 'armorClass', mode: 'base', value: 16, dexCap: 0 }] } };
-const SHIELD: Partial<ItemInput> = { name: 'Shield', category: 'shield', details: { effects: [{ kind: 'armorClass', mode: 'bonus', value: 2 }] } };
+const MAIL: Partial<ItemInput> = { name: 'Chain Mail', category: 'heavy armor', details: { effects: [{ kind: 'base', to: 'ac', base: 16, abilities: [] }] } };
+const SHIELD: Partial<ItemInput> = { name: 'Shield', category: 'shield', details: { effects: [{ kind: 'add', to: 'ac', amount: 2 }] } };
 const SWORD: Partial<ItemInput> = { name: 'Longsword', category: 'melee weapon', details: { weaponCategory: 'martial', damage: { dice: '1d8', type: 'slashing' }, properties: [] } };
 
 /** A level 9 Artificer who knows the three options and has the items in Gear, worn. */

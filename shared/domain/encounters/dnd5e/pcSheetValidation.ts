@@ -341,7 +341,7 @@ const build = object<PcBuild>({
       id, label, base: combatTotal, ability: optional(ability), maximumAbilityBonus: optional(combatBonus),
       shieldBonus: optional(combatTotal), adjustment: optional(combatBonus), condition: optional(label),
     })),
-    selectedId: optional(id), manual: optional(derivedOr(combatTotal)),
+    selectedId: optional(id), manual: derivedOr(combatTotal),
   }),
   attunementLimit: optional(integer(0, PC_LIMITS.combatBonus)),
   rest: optional(object({ keepExhaustion: optional(flag), keepTempHp: optional(flag) })),

@@ -18,7 +18,7 @@ describe("effects that only one alternative of a group gives", () => {
     senseEffects: [{ sense: "darkvision", mode: "add", distance: 60, branch: of("owl") }],
     walkingSpeeds: [{ mode: "climb", branch: of("panther") }],
     speeds: { fly: 40 }, speedBranches: { fly: of("eagle") },
-    armorBonus: { when: "always", amount: 1, branch: of("shell") },
+    changes: [{ row: { kind: "add", to: "ac", amount: 1 }, branch: of("shell") }],
     unarmedRules: ["bite6"], unarmedBranches: { bite6: of("claw") },
   };
   const form = option(2100, "feat", "Forms", { metadata });
@@ -37,14 +37,14 @@ describe("effects that only one alternative of a group gives", () => {
   const shown = ({ build, entity: changed }: State) => {
     const { speeds } = calculatePcSheet({ ...entity, ...changed }, build, initialPcPlayState());
     const effects = pcGrantedEffects(build);
-    return { speeds, armor: effects.armorBonus ?? [], senses: changed.senses ?? [], unarmed: [...effects.unarmedRules?.keys() ?? []] };
+    return { speeds, armor: effects.changes?.flatMap(({ rows }) => rows) ?? [], senses: changed.senses ?? [], unarmed: [...effects.unarmedRules?.keys() ?? []] };
   };
   const none = shown(start);
   const given: Record<string, object> = {
     owl: { ...none, senses: ["darkvision 60 ft."] },
     panther: { ...none, speeds: { walk: 30, climb: 30 } },
     eagle: { ...none, speeds: { walk: 30, fly: 40 } },
-    shell: { ...none, armor: [{ when: "always", amount: 1 }] },
+    shell: { ...none, armor: [{ kind: "add", to: "ac", amount: 1 }] },
     claw: { ...none, unarmed: ["bite6"] },
     wits: none,
   };

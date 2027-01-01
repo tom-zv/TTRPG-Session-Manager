@@ -15,7 +15,7 @@ import {
   type ItemSpellCost,
   type StoredItemDetails,
 } from "shared/domain/dnd5e/item.js";
-import { DEFENSE_MODES } from "shared/domain/dnd5e/statChange.js";
+import { DEFENSE_MODES, type ArmorBase } from "shared/domain/dnd5e/statChange.js";
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
@@ -812,12 +812,16 @@ const CONDITIONAL_AC = new RegExp([
   String.raw`\bbonus to (?:your |their )?(?:AC|Armor Class)(?: against\b| for every\b|[^.\n]*\b(?:if|as long as|until)\b)`,
   String.raw`\b(?:creatures?|allies|riders|transfer)\b[^.\n]*\bbonus to (?:your |their |attack rolls and )?(?:AC|Armor Class)\b`,
 ].join("|"));
-// The two conditions an effect can state (`ITEM_ARMOR_CONDITIONS`), in the wordings the books print. Any other stays text.
+// The two conditions an effect can state (`WORN_NEEDS`), in the wordings the books print. Any other stays text.
 const BONUS_WITHOUT_ARMOR_OR_SHIELD = new RegExp(String.raw`\byou (?:gain|have) a \+\d+ bonus to (?:AC|Armor Class)(?: while wearing [^.,\n]*)?,? if you `
   + String.raw`(?:are wearing no armor and using no (?:shield|\{@item shield(?:\|[^}\n]*)?\})|do not wear armor or use a shield at the same time)\.`, "i");
 const BASE_WITHOUT_ARMOR = new RegExp(String.raw`\b(?:If|While) you aren't wearing armor, (?:your base (?:AC|Armor Class) is|the \w+ grants you an (?:AC|Armor Class) of) (\d+)`
   + String.raw`( (?:\+|plus) your Dexterity (?:modifier|bonus)(?: \(maximum of \+(\d+)\))?)?(?: while wearing it)?\.`, "i");
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
+
+/** `dexCap`: 0 is no Dexterity at all, and without one all of it counts. */
+const armorBase = (base: number, dexCap: number | undefined): ArmorBase =>
+  ({ kind: "base", to: "ac", base, abilities: dexCap === 0 ? [] : ["dex"], ...(dexCap ? { dexCap } : {}) });
 
 /**
  * The upstream rules fields as effects. A consumable (potion, scroll) acts once when used, not while
@@ -835,20 +839,20 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
   // Worn armor protects anyone; only its magic needs attunement.
   const worn = attunes ? { requires: "equipped" as const } : {};
   const ac = asNumber(record.ac);
-  if (ac !== undefined && type === "S") effects.push({ kind: "armorClass", mode: "bonus", value: ac, ...worn });
+  if (ac !== undefined && type === "S") effects.push({ kind: "add", to: "ac", amount: ac, ...worn });
   else if (ac !== undefined && Object.hasOwn(ARMOR_DEX_CAPS, type)) {
     const dexCap = record.dexterityMax === null ? undefined : asNumber(record.dexterityMax) ?? ARMOR_DEX_CAPS[type];
-    effects.push({ kind: "armorClass", mode: "base", value: ac, ...(dexCap !== undefined ? { dexCap } : {}), ...worn });
+    effects.push({ ...armorBase(ac, dexCap), ...worn });
   }
   const bonusAc = signed(record.bonusAc);
   if (bonusAc !== undefined) {
-    if (BONUS_WITHOUT_ARMOR_OR_SHIELD.test(description)) effects.push({ kind: "armorClass", mode: "bonus", value: bonusAc, when: "noArmorOrShield" });
-    else if (!CONDITIONAL_AC.test(description)) effects.push({ kind: "armorClass", mode: "bonus", value: bonusAc });
+    if (BONUS_WITHOUT_ARMOR_OR_SHIELD.test(description)) effects.push({ kind: "add", to: "ac", amount: bonusAc, needs: "noArmorOrShield" });
+    else if (!CONDITIONAL_AC.test(description)) effects.push({ kind: "add", to: "ac", amount: bonusAc });
   }
   const bare = BASE_WITHOUT_ARMOR.exec(description);
   if (bare) {
     const dexCap = bare[2] === undefined ? 0 : bare[3] === undefined ? undefined : Number(bare[3]);
-    effects.push({ kind: "armorClass", mode: "base", value: Number(bare[1]), ...(dexCap !== undefined ? { dexCap } : {}), when: "noArmor" });
+    effects.push({ ...armorBase(Number(bare[1]), dexCap), needs: "noArmor" });
   }
 
   const weapon = signed(record.bonusWeapon) ?? 0;

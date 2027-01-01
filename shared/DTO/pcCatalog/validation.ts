@@ -18,6 +18,7 @@ import { checkPcCatalogResource, checkPcSpellcasting, checkPcSpellTerms } from "
 import { pcFixedIdentity, pcTrainingIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
 import { validateFeatureUses } from "shared/domain/dnd5e/featureUse.js";
+import { validArmorChange } from "shared/domain/dnd5e/statChange.js";
 import { SPELL_CASTING_UNITS, SPELL_SCHOOLS } from "shared/domain/dnd5e/spell.js";
 import type { OptionRef, OptionResolveRequest } from "shared/domain/dnd5e/references.js";
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
@@ -207,7 +208,7 @@ const metadata = object<PcCatalogMetadata>({
   sizes: optional(list(label)),
   sizeByLevel: optional(byLevel(object({ level, size: oneOf(...PLAYER_CHARACTER_SIZES) }))),
   hitPointBonus: optional(object({ by: oneOf("level", "class", "flat"), amount: integer(1, PC_VITAL_BONUS_MAX) })),
-  armorBonus: optional(object({ when: oneOf("always", "body", "heavy", "notHeavy"), amount: integer(1, PC_VITAL_BONUS_MAX), branch: optional(branch) })),
+  changes: optional(list(object({ row: (value, path) => validArmorChange(value) ? undefined : issue(path, "Expected a change of Armor Class."), branch: optional(branch) }), 1)),
   mediumArmorDexterity: optional(integer(3, 10)),
   armorFormulas: optional(list(object({
     id: ruleId, label, base: integer(0, PC_LIMITS.combatBonus), abilities: list(ability, 0, 2),
@@ -444,7 +445,7 @@ function checkGroups(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
     }
   }
   const single = {
-    armorBonus: metadata.armorBonus?.branch,
+    ...Object.fromEntries((metadata.changes ?? []).map((entry, index) => [`changes.${index}`, entry.branch])),
     attackBonus: metadata.attackBonus?.branch,
     ...Object.fromEntries(Object.entries(metadata.speedBranches ?? {}).map(([mode, entry]) => [`speedBranches.${mode}`, entry])),
     ...Object.fromEntries((metadata.speedBonus?.branches ?? []).map((entry, index) => [`speedBonus.branches.${index}`, entry])),
