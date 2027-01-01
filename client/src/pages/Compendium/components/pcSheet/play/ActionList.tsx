@@ -275,7 +275,7 @@ function SpellRow({ spell, rowKey, reaction, onCast }: { spell: PcSpellView; row
     // The GM reader and the player board write the study's short forms: "L1 · 30 ft.".
     spell.level > 0 ? short ? `L${spell.level}` : `Level ${spell.level}` : "Cantrip",
     short ? spell.details?.range?.replace(/(\d)[ -](?:feet|foot)\b/i, "$1 ft.") : spell.details?.range,
-    spell.details?.concentration ? "Concentration" : undefined,
+    spell.details?.concentration && !spell.castTerms?.brief ? "Concentration" : undefined,
     !spell.level && sheet.calculated.untrainedArmor ? "Untrained armor prevents casting" : undefined,
   ].filter(Boolean).join(" · ");
   const pool = sheet.calculated.pools.find(entry => entry.id === castPoolId(spell));

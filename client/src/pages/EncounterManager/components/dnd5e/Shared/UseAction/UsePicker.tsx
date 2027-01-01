@@ -1,7 +1,9 @@
 import { useState } from "react";
 import type { EffectSuggestion } from "shared/DTO/effects/library.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcSheet, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { pcTrainingOwners } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { markCopy } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { castable } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { offeredUses, payerOf, usableRows, type HeldUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
@@ -19,7 +21,16 @@ interface Entry { pick: UsePick | EffectSuggestion; name: string; detail: string
 /** What a use without a time of its own takes: "1 Superiority Die". Nothing where it is free or no counter pays. */
 function costOf(sheet: PcSheet, held: HeldUse): string | undefined {
   const label = payerOf(sheet, held)?.label, amount = held.use.cost?.amount;
-  return label && amount ? `${amount} ${amount === 1 ? label.replace(/\bDice$/, "Die").replace(/\bPoints$/, "Point") : label}` : label;
+  return label && amount ? priced(label, amount) : label;
+}
+const priced = (label: string, amount: number) => `${amount} ${amount === 1 ? label.replace(/\bDice$/, "Die").replace(/\bPoints$/, "Point") : label}`;
+
+/** What pays for a copy of a spell that takes no slots, and the feature that gives it: the same spell often stands beside it. */
+function ownPayerOf({ build, calculated }: PcSheet, { id, level, binding, rights, withSlot, freeUsePoolId, atWill }: PcSpellView): (string | undefined)[] {
+  if (!level || (rights?.withSlot ?? withSlot) !== false || binding?.kind === "pactSlot") return [];
+  const pool = binding?.kind === "resource" && calculated.pools.find(row => row.id === rights?.poolId);
+  const paid = pool && binding.kind === "resource" ? priced(pool.label, binding.amount) : binding?.kind === "atWill" || atWill ? "At will" : binding?.kind === "limited" || freeUsePoolId ? "Free use" : undefined;
+  return paid ? [paid, pcTrainingOwners(build).find(({ origin }) => pcSpellMarks(origin).some(mark => mark.id === id))?.origin?.name] : [];
 }
 
 export function entriesOf(actor: DnD5eEntity, board: Board, sheet?: PcSheet): Entry[] {
@@ -40,8 +51,9 @@ export function entriesOf(actor: DnD5eEntity, board: Board, sheet?: PcSheet): En
   return [
     ...offeredUses(sheet).map(held => { const { feature, use: { key, name, timing } } = held; return { pick: { kind: "feature", featureId: feature.id, use: key } as const, name,
       detail: [timing ? titleCase(timing) : costOf(sheet, held), feature.name !== name && feature.name].filter(Boolean).join(" · ") }; }),
-    ...sheet.calculated.spells.filter(castable).toSorted((a, b) => a.level - b.level || a.name.localeCompare(b.name)).map(({ sourceId, id, name, level }) => ({
-      pick: { kind: "spell", sourceId, entryId: id } as const, viaCast: !!markCopy(sheet.huntersMarks, { sourceId, spellId: id }), name: titleCase(name), detail: [level ? `Level ${level}` : "Cantrip", origin(sourceId)].filter(Boolean).join(" · ") })),
+    ...sheet.calculated.spells.filter(castable).toSorted((a, b) => a.level - b.level || a.name.localeCompare(b.name)).map(spell => { const { sourceId, id, name, level } = spell; return {
+      pick: { kind: "spell", sourceId, entryId: id } as const, viaCast: !!markCopy(sheet.huntersMarks, { sourceId, spellId: id }), name: titleCase(name),
+      detail: [...new Set([level ? `Level ${level}` : "Cantrip", origin(sourceId), ...ownPayerOf(sheet, spell)])].filter(Boolean).join(" · ") }; }),
     ...carriedUses(sheet).map(({ row, title, use }) => ({ pick: { kind: "item", rowId: row.rowId, use: use.key } as const, name: title,
       detail: [use.timing ? titleCase(use.timing) : "Item", title === row.name ? use.name : title === use.name && row.name, ...termsOfItemUse(use)].filter(Boolean).join(" · ") })),
     ...sheet.calculated.itemSpells.flatMap(source => source.spells.flatMap(spell => {

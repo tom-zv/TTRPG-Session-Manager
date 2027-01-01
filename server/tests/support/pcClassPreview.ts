@@ -17,8 +17,8 @@ export type Preview = {
 export type Answers = [PcCatalogOptionDetail, PcFeatureChoice[]][];
 type Item = { option: PcCatalogOptionDetail; featureId?: string; editChoices?: boolean };
 
-/** Imports the classes the case takes and saves the choices through the client's real preview. */
-export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>, earlier?: Parameters<typeof pinnedWorld>[1], more: Omit<PinnedRecords, 'classFile'> = {}) {
+/** Imports the classes the case takes and saves the choices through the client's real preview. `withSpells`: the case holds the spells they grant. */
+export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>, earlier?: Parameters<typeof pinnedWorld>[1], more: Omit<PinnedRecords, 'classFile'> = {}, withSpells = false) {
   const classFile = classes();
   const made = await pinnedWorld({ classFile, ...more }, earlier);
   /** What the last preview said its save removes. */
@@ -59,8 +59,8 @@ export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>
     }
     expect([final.loading, final.invalid]).toEqual([false, false]);
     removed.splice(0, removed.length, ...new Set(final.nodes.flatMap(node => node.removes)));
-    // The test world holds no spells: the subclasses' spell lines are left out.
-    const acquire = final.requests.map(request => ({ ...request, keys: request.keys.filter(key => !key.includes(':spell:')) }));
+    // A test world without spells leaves out the subclasses' spell lines.
+    const acquire = final.requests.map(request => ({ ...request, keys: request.keys.filter(key => withSpells || !key.includes(':spell:')) }));
     // Editing a saved feature submits its original answer format, separate from the preview's dirty picks.
     const editing = items.find(item => item.editChoices);
     const submitted = editing ? { ...next, features: next.features.map(feature => feature.id === editing.featureId

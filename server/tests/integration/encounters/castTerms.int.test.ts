@@ -1,0 +1,92 @@
+import { existsSync } from "node:fs";
+import { describe, expect, test, vi } from "vitest";
+import { castFight, castWorld } from "../../support/castTable.js";
+import { holdSpells, rebuild } from "../../support/markedHunt.js";
+import { pinnedData } from "../../support/pinnedPcCatalog.js";
+
+vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/ChoiceChooser.js", () => ({ ChoiceChooser: () => null }));
+vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/OptionChooser.js", () => ({ PendingOptionTag: () => null }));
+
+// Features that cast a spell on other terms than its own, as the import gives them, from the sheet and from the form of a fight.
+// Reads the pinned records (CATALOG_CACHE, or server/.cache/5etools). Skipped without them.
+
+const SUCCESS = { success: true };
+
+describe.skipIf(!existsSync(pinnedData))("a cast on a feature's own terms", () => {
+  test("War God's Blessing leaves a held Bless alone, lasts while its Cleric can act, and makes way for its next cast", async () => {
+    const app = await castWorld({ file: "cleric", subclass: "War|XPHB", spells: ["Bless", "Shield of Faith", "Spiritual Weapon", "Guiding Bolt", "Magic Weapon", "Crusader's Mantle", "Spirit Guardians"] });
+    const sheet = await app.levelUp(6);
+    expect(app.copies(sheet, "Shield of Faith")).toHaveLength(2);
+    expect(app.copies(sheet, "Spiritual Weapon")).toHaveLength(2);
+    const channel = async () => app.pool(await app.read(), "Channel Divinity").current;
+    await rebuild(app.id, build => { holdSpells(build, { id: "bless", name: "Bless", source: "XPHB", spellId: app.printing("Bless") }); });
+    const t = await castFight(app);
+    expect(await t.cast("Bless", { free: false, on: [1] })).toEqual(SUCCESS);
+    const [bless] = (await t.held()).applications;
+    expect(bless).toBeDefined();
+    const full = await channel();
+    const before = [await t.lying(), await t.marks()];
+
+    await t.advance();
+    const quiet = await t.marks();
+    expect(await t.cast("Shield of Faith", { on: [2] })).toEqual(SUCCESS);
+    expect(await channel()).toBe(full - 1);
+    expect((await t.held()).applications.map(({ id }) => id)).toEqual([bless.id]);
+    expect(await t.lying()).toEqual(["Bless@1", "Shield of Faith@2"]);
+    const own = (await t.effects()).applications.find(({ id }) => id !== bless.id)!;
+    expect(own.snapshot).toMatchObject({ concentration: false, duration: { kind: "rounds", count: 10 }, endsWhen: ["sourceIncapacitated", "sourceDead"] });
+    await t.turnBack();
+    expect([await t.lying(), await channel(), await t.marks()]).toEqual([before[0], full, quiet]);
+    await t.turnBack(true);
+    expect([await t.lying(), await channel()]).toEqual([["Bless@1", "Shield of Faith@2"], full - 1]);
+
+    // Cast this way again it moves.
+    expect(await t.cast("Shield of Faith", { on: [0], gm: true })).toEqual(SUCCESS);
+    expect(await t.lying()).toEqual(["Bless@1", "Shield of Faith@0"]);
+    await t.turnBack();
+    expect(await t.lying()).toEqual(["Bless@1", "Shield of Faith@2"]);
+    await t.turnBack(true);
+    await t.board.send({ type: "effect", values: { type: "apply", source: "manual", targets: [{ instanceId: 0 }], preset: { name: "Hit", conditions: [{ name: "stunned" }] } } });
+    expect((await t.lying()).filter(name => !name.startsWith("Hit"))).toEqual([]);
+  });
+
+  test("the sheet's own Cast of War God's Blessing ends no concentration, and its spells come with Update", async () => {
+    const key = "subclassFeature:war god's blessing|cleric|xphb|war|xphb|6|xphb";
+    const app = await castWorld({ file: "cleric", subclass: "War|XPHB", spells: ["Shield of Faith", "Spiritual Weapon"], earlier: { [key]: { metadata: {} } } });
+    const old = await app.levelUp(6);
+    expect(app.copies(old, "Shield of Faith")).toHaveLength(1);
+    await app.reimport();
+    const feature = app.featureOf(old, "War God's Blessing"), option = app.options.get(feature.source.catalogId!)!;
+    const asked = app.asks(await app.read(), option, feature.choices, feature.id);
+    await app.command({ kind: "refreshOrigin", originRef: `feature:${feature.id}`, keys: asked.keys, expected: { build: old.revisions.build } }).expect(200);
+    expect(app.copies(await app.read(), "Shield of Faith")).toHaveLength(2);
+
+    const t = await castFight(app);
+    expect(await t.cast("Shield of Faith", { free: false, on: [1] })).toEqual(SUCCESS);
+    await t.turnBack();
+    await t.turnBack(true);
+    const held = await t.held();
+    await t.advance();
+    expect(await t.sheetCast("Spiritual Weapon", "bonus")).toEqual(SUCCESS);
+    expect(await t.held()).toEqual(held);
+    expect(await t.marks()).toContain("bonus: Spiritual Weapon");
+  });
+
+  test("Mind Magic casts Legend Lore with an action, from the form and from the sheet", async () => {
+    const app = await castWorld({ file: "cleric", subclass: "Knowledge|FRHoF", spells: ["Legend Lore", "Scrying", "Mind Spike", "Banishment"] });
+    const sheet = await app.levelUp(9);
+    expect(app.copies(sheet, "Legend Lore")).toHaveLength(2);
+    expect(app.copies(sheet, "Banishment")).toHaveLength(1);
+    const channel = async () => app.pool(await app.read(), "Channel Divinity").current;
+    const full = await channel(), t = await castFight(app);
+    expect(await t.cast("Legend Lore")).toEqual(SUCCESS);
+    expect([await t.marks(), await channel()]).toEqual([["action: Legend Lore"], full - 1]);
+    await t.turnBack();
+    expect([await t.marks(), await channel()]).toEqual([[], full]);
+    expect(await t.sheetCast("Legend Lore", "action")).toEqual(SUCCESS);
+    expect([await t.marks(), await channel()]).toEqual([["action: Legend Lore"], full - 1]);
+    await t.turnBack();
+    await t.turnBack(true);
+    expect([await t.marks(), await channel()]).toEqual([["action: Legend Lore"], full - 1]);
+  });
+});

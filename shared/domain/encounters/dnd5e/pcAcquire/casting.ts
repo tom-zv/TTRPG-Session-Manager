@@ -402,6 +402,7 @@ export function grantedSpell(spell: Omit<PcSpell, "availability">, offer: PcGran
     ...spell, availability: learned ? "learned" : whilePrepared ? "preparable" : "alwaysPrepared",
     ...(withSlot !== undefined ? { withSlot } : {}),
     ...(offer.spellGrant?.castLevel ? { castLevel: offer.spellGrant.castLevel } : {}),
+    ...(offer.spellGrant?.castTerms ? { castTerms: offer.spellGrant.castTerms } : {}),
     ...(source.classId && offer.ability ? { ability: offer.ability } : {}),
   };
 }

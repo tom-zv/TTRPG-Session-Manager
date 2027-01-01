@@ -1,5 +1,8 @@
 import { expect } from "vitest";
 import { seedEffectCarry } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { PcConditionId } from "shared/DTO/pcSheets/types.js";
 import encounterEngineManager from "src/services/encounters/encounterEngineManager.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
@@ -7,7 +10,7 @@ import type { WizardLiveCommand } from "shared/DTO/pcSheets/wizard.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
-import { addEntity, encounterRequest } from "../fixtures/encounters.js";
+import { addEntity, encounterRequest, turnRequest } from "../fixtures/encounters.js";
 import { scriptedEncounterClient } from "./scriptedEncounterClient.js";
 import { emitWithAck, startSocketServer } from "./socket.js";
 import { asToken } from "./http.js";
@@ -60,5 +63,17 @@ export async function wizardEncounter(app: WizardTable, duplicate = false, attac
     if (!correction?.ok) throw new Error(JSON.stringify({ text: entry.summary, correction }));
     expect(await send([{ type: "history", values: correction.preview }], correction.preview.version, gm)).toEqual({ success: true });
   };
-  return { encounterId, connect: server.connect, owner, board, stored, apply, send, correct };
+  /** The GM ends the turn that is being played. */
+  const advance = async () => {
+    const state = await stored();
+    const { runId } = (await asToken(app.http.get(`/api/dnd5e/encounters/${encounterId}/history`), app.gm.token)
+      .query({ mine: 0 }).expect(200)).body as EncounterHistory;
+    const templates = currentSlot(rosterState(state))!.memberIds.map(id => state.entityStates.find(row => row.instanceId === id)!.templateId);
+    const profiles = await getCombatProfiles(templates);
+    await board.send(turnRequest(state, runId, templates.map(id => {
+      const { controllerUserIds, controllerRevision } = profiles.find(row => row.id === id)!;
+      return { controllerUserIds, controllerRevision };
+    })));
+  };
+  return { encounterId, connect: server.connect, owner, board, stored, apply, send, correct, advance };
 }

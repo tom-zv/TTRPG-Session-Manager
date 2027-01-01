@@ -197,6 +197,7 @@ function refreshedPcOrigin(
       }
       delete copy.withSlot;
       delete copy.castLevel;
+      delete copy.castTerms;
       delete copy.ability;
       delete copy.binding;
       const refreshed = grantedSpell(copy, offer, source, entry);

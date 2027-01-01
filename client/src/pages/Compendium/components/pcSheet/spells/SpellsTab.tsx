@@ -5,6 +5,7 @@ import type { PcSheet, PcSheetCommand, PcSpellSource, PcSpellView } from "shared
 import { pcRitualAvailable } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { isCaster } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcCastingRows } from "shared/domain/encounters/dnd5e/pcClassPreparations.js";
+import { listedCastingTime } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { sourceDc } from "shared/domain/encounters/dnd5e/pcDc.js";
 import { pcIsSaveDcSource } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -231,15 +232,15 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
           </SpellActionName>
           {blocked && <small className={styles.timing}>{blocked}</small>}
           {isToolCantrip(spell.id) && <small className={styles.timing}>All-Purpose Tool</small>}
-          {gm && <small className={styles.timing}>{timingLine(spell, spell.details?.castingTime || catalogTime?.(spell))}</small>}
+          {gm && <small className={styles.timing}>{timingLine(spell, listedCastingTime(spell, catalogTime?.(spell)))}</small>}
         </span>
         {player && <small className={styles.playerNote} data-spent={spent || undefined}>
           {spent ? <span id={spentId} title={uncastableTitle}><span aria-hidden="true">No slots</span><span className="visually-hidden">{uncastableTitle}</span></span>
-            : timingLine(spell, spell.details?.castingTime || catalogTime?.(spell), false)}
+            : timingLine(spell, listedCastingTime(spell, catalogTime?.(spell)), false)}
         </small>}
         <span className={styles.markers}>
           {!gm && !player && showLevelTag && spell.level > 0 && <span className={styles.levelTag}>L{spell.level}</span>}
-          {spell.details?.concentration && <SpellMarker short="C" full="Concentration" tone="info" />}
+          {spell.details?.concentration && !spell.castTerms?.brief && <SpellMarker short="C" full="Concentration" tone="info" />}
           {spell.ritual && <SpellMarker short="R" full="Ritual" />}
         </span>
         <span className={styles.spellActions}>

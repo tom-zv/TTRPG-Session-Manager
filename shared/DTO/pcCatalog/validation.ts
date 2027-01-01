@@ -14,7 +14,7 @@ import { PALADIN_GRANTS } from "shared/domain/encounters/dnd5e/pcPaladin/traits.
 import { PC_MONK_RULES } from "shared/domain/encounters/dnd5e/pcMonk/grants.js";
 import { WARCRAFT_RULES } from "shared/DTO/pcSheets/warcraft.js";
 import { WIZARD_RULES } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
-import { checkPcCatalogResource, checkPcSpellcasting, checkPcSpellTerms } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import { checkPcCastTerms, checkPcCatalogResource, checkPcSpellcasting, checkPcSpellTerms } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { pcFixedIdentity, pcTrainingIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
 import { validateFeatureUses } from "shared/domain/dnd5e/featureUse.js";
@@ -126,6 +126,7 @@ const spellGrant = object<PcCatalogSpellGrant>({
   groupId: ruleId, levelBasis: optional(oneOf("classLevel", "characterLevel", "slotLevel")), withSlot: optional(flag),
   book: optional(oneOf(true)),
   castLevel: optional(integer(1, 9)),
+  castTerms: optional(checkPcCastTerms),
   daily: optional(object({ uses: count, per: oneOf("group", "spell"), recovery: oneOf("short", "long") })),
 });
 const suggestion = {
@@ -491,11 +492,12 @@ function checkSpells(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
     const { groupId, daily, terms, withSlot, levelBasis } = spellGrant;
     const group = groups.get(groupId);
     if (!group || (branch && !sameBranch(group.branch, branch))) return issue(path, "Use a spell group from this branch.");
-    if (!mode || (mode === "expanded" && (daily || withSlot !== undefined || spellGrant.castLevel !== undefined))) return issue(path, "Supply a mode. List expansions cannot grant casts.");
+    if (!mode || (mode === "expanded" && (daily || withSlot !== undefined || spellGrant.castLevel !== undefined || spellGrant.castTerms))) return issue(path, "Supply a mode. List expansions cannot grant casts.");
     if (levelBasis && !level && !(levelBasis === "classLevel" && terms?.kind === "resource")) return issue(path, "A level basis requires a level gate.");
     if (levelBasis === "slotLevel" && (mode === "expanded" || (level && level > 9))) {
       return issue(path, "Only grants can require a spell slot of rank 1 to 9.");
     }
+    if (spellGrant.castTerms && (!terms || withSlot)) return issue(path, "Only a cast that the grant pays for alone can have terms of its own.");
     if (terms) {
       // A slot spent beside the use needs the use. Every other payment stands alone.
       if (terms.kind === "pactSlot" ? daily?.per !== "spell" : daily) return issue(path, "Use a daily allowance per spell with a Pact Magic slot, and with no other payment.");

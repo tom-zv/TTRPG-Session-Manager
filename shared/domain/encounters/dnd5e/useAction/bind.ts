@@ -1,11 +1,12 @@
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
+import type { PcCastTerms } from "../../../../DTO/pcCatalog/types.js";
 import type { PcCastingPayment, PcFeature, PcInventoryRowId, PcSheet, PcSheetCommand, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import type { ActionUse } from "../../../dnd5e/actionUse.js";
 import { needsClassLevel, printedNeeds, type FeatureUse, type UseCost } from "../../../dnd5e/featureUse.js";
 import { leftPreset } from "../../../dnd5e/leftEffect.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import { canonicalJson, sameJson } from "../../../sameJson.js";
-import { castAt } from "../../../dnd5e/spellEffect.js";
+import { briefly, castAt } from "../../../dnd5e/spellEffect.js";
 import type { UseResult, UseRules, UseStep, UseTest } from "../../../dnd5e/useRules.js";
 import { readActionChecks, readActionFacts, type ActionDamagePart } from "../actionFacts.js";
 import type { ActiveUse, EffectApplication, UseOwner } from "../combat/effectsState.js";
@@ -16,7 +17,7 @@ import { markCopy } from "../pcRangerMark.js";
 import { pcBranchSelected } from "../pcBranchMarks.js";
 import { castCandidates } from "../pcCastCandidates.js";
 import { castTiming } from "../pcConcentration.js";
-import { pcCastTiming } from "../pcCastingTime.js";
+import { castTermsOf, castTermsText, pcCastTiming } from "../pcCastingTime.js";
 import { pcMonk } from "../pcMonk/grants.js";
 import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
 import { sheetNumber, spellAttackId } from "../pcHits.js";
@@ -50,6 +51,8 @@ export interface BoundUse extends UseScale {
   concentration: boolean;
   /** Whether it ends the concentration its user holds, without starting another. */
   endsConcentration?: true;
+  /** A minute without concentration by the terms of its grant. Made again, it ends the one before. */
+  brief?: true;
   /** Null when nothing is taken: a creature's action, a later step, or one marked before. */
   command: PcSheetCommand | null;
   /** What it takes of a turn, as printed. Null for a longer casting, one whose time is unknown, and one marked before. */
@@ -149,6 +152,16 @@ function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment) {
 /** How much of a spell's attack on the sheet comes from what changes attacks, dice aside. */
 export const attackAddsOf = ({ attackCard }: Pick<PcSpellView, "attackCard">) => (attackCard?.counts ?? []).reduce((sum, { amount }) => sum + (typeof amount === "number" ? amount : 0), 0);
 
+/**
+ * A spell's rules as the terms of its cast leave them. The spell and its slot decide about concentration, never the part that
+ * one target gets. `sustained`: whether a copy without a Compendium spell takes it.
+ */
+function onTerms(known: ReturnType<typeof spellUse> | undefined, terms: PcCastTerms | undefined, sustained: boolean): Pick<BoundUse, "rules" | "owner" | "concentration" | "brief"> {
+  const { owner, rules = { steps: [] } } = known ?? {}, text = castTermsText(terms);
+  const concentration = !terms?.brief && (owner ? owner.concentration : sustained), note = [rules.note, text].filter(Boolean).join(" ");
+  return { rules: { ...terms?.brief ? briefly(rules) : rules, ...(note && { note }) }, ...(owner && { owner: { ...owner, concentration } }), concentration, ...(terms?.brief && { brief: true }) };
+}
+
 function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseIntent, spell: Spell | null): Binding {
   const [copy, other] = sheet.calculated.spells.filter(entry => entry.sourceId === source.sourceId && entry.id === source.entryId);
   if (!copy || other) return refuse("This spell is no longer on the sheet.");
@@ -159,13 +172,11 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
   const paid = pay(sheet, copy, payment);
   if (!paid.ok) return paid;
   const { casting, castLevel, command, turnSlot } = paid;
-  const printed = source.spell && spell ? spell : undefined, known = printed && spellUse(printed, castLevel);
+  const printed = source.spell && spell ? spell : undefined, terms = castTermsOf(copy, casting);
   return { ok: true, use: {
-    name: copy.name, rules: { steps: [] }, ...known, command,
+    name: copy.name, command, ...onTerms(printed && spellUse(printed, castLevel), terms, !!copy.details?.concentration),
     level: copy.level, castLevel, characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
     ...(copy.attack !== undefined && { attackAdds: attackAddsOf(copy), attackOf: spellAttackId(copy.sourceId, copy.id) }),
-    // The spell and its slot decide, never the part that one target gets.
-    concentration: known ? known.owner.concentration : !!copy.details?.concentration,
     spends: command && pcCastTiming(copy, { payment: casting, castLevel }, { printed }).spends,
     ...(command && turnSlot && { turnSlot }),
   } };

@@ -6,16 +6,13 @@ import type { PcAcquireRequest, PcBuild, PcSheet, PcSheetCommand, PcSpell, PcSpe
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { spendChoice, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { readPcSheetRow, storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.js";
-import { addEntity, turnRequest } from "../fixtures/encounters.js";
+import { addEntity } from "../fixtures/encounters.js";
 import { asToken } from "./http.js";
 import { ID, previewClassRules } from "./pcAcquireSetup.js";
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from "./pinnedPcCatalog.js";
@@ -161,19 +158,7 @@ export async function hunt({ master = false, older, klass = "Ranger", second = f
       expect(await attempt()).toEqual({ success: false, error: expect.stringMatching(error) as string });
       expect({ board: await board.stored(), sheet: await app.read() }).toEqual(before);
     };
-    /** The GM ends the turn that is being played. */
-    const advance = async () => {
-      const state = await board.stored();
-      const { runId } = (await asToken(app.http.get(`/api/dnd5e/encounters/${board.encounterId}/history`), app.gm.token)
-        .query({ mine: 0 }).expect(200)).body as EncounterHistory;
-      const templates = currentSlot(rosterState(state))!.memberIds.map(id => state.entityStates.find(row => row.instanceId === id)!.templateId);
-      const profiles = await getCombatProfiles(templates);
-      await board.board.send(turnRequest(state, runId, templates.map(id => {
-        const { controllerUserIds, controllerRevision } = profiles.find(row => row.id === id)!;
-        return { controllerUserIds, controllerRevision };
-      })));
-    };
-    return { ...board, advance, goblin, ogre, effects, marks, held, free, paying, takes, cast, history, refused };
+    return { ...board, goblin, ogre, effects, marks, held, free, paying, takes, cast, history, refused };
   };
   return { ...app, hold, creature, table, printing };
 }

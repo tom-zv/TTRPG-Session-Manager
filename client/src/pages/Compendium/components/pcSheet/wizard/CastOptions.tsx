@@ -20,7 +20,7 @@ import styles from "./Wizard.module.css";
 type Props = {
   sheet: PcSheet; spell: PcSpellView; choices: PcCastChoice[]; locked: boolean;
   /** The dialog's choice of a duration without Concentration. */
-  brief?: boolean;
+  brief?: true;
   cast: (choice: PcCastChoice, options?: WizardCasting) => Promise<void>;
 };
 

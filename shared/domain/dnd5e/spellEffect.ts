@@ -1,7 +1,8 @@
 import type { EffectOffer } from "../../DTO/effects/library.js";
-import type { EffectPreset } from "../../DTO/effects/types.js";
+import type { EffectEnding, EffectPreset } from "../../DTO/effects/types.js";
 import type { SpellCast, SpellEffect } from "./spellCast.js";
 import { leftPreset } from "./leftEffect.js";
+import type { UseRules } from "./useRules.js";
 import { atSlot, growsBySlot } from "./settledEffect.js";
 
 interface EffectSpell {
@@ -32,6 +33,12 @@ export function castAt({ concentration, cast }: Pick<EffectSpell, "concentration
   const { concentration: holds, ...left } = atCastLevel({ ...effect, concentration }, bySlot, castLevel);
   return { rules: { ...cast, effect: left }, concentration: holds };
 }
+
+/** What ends a cast that lasts a minute without concentration. */
+export const BRIEF_ENDINGS = ["sourceIncapacitated", "sourceDead"] as const satisfies EffectEnding[];
+/** Its rules. */
+export const briefly = (rules: UseRules): UseRules => !rules.effect ? rules : { ...rules, effect: { ...rules.effect, duration: { kind: "minutes", count: 1, anchor: "source", boundary: "start" },
+  endsWhen: [...new Set([...rules.effect.endsWhen ?? [], ...BRIEF_ENDINGS])] } };
 
 /**
  * What a spell leaves on a creature, for a slot level and one of its variants. Without `castLevel` its numbers by slot stay

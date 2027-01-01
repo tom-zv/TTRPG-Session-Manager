@@ -12,7 +12,7 @@ import { pcSpellRecall } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { paladinCastDialog } from "./paladin/PaladinCast.js";
 import { druidSpellBlock } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
-import { castNeedsConcentration, chosenCasting, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
+import { castNeedsConcentration, castTermsText, chosenCasting, listedCastingTime, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { castTiming, concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { druidCallKind, druidCalls } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
@@ -198,7 +198,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
   // A mark and a quarry each have their own words for what ends.
   const reminder = !markBoard?.marked && !quarry ? warning : undefined;
   const castingFacts = details ?? catalog?.(spell);
-  const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, castingFacts?.castingTime, details?.range].filter(Boolean).join(" · ");
+  const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, listedCastingTime(spell, castingFacts?.castingTime), details?.range].filter(Boolean).join(" · ");
   const casting = [
     source?.origin.name,
     spell.dc !== undefined ? `Save DC ${spell.dc}` : undefined,
@@ -275,7 +275,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
         <header className={styles.header}>
           <div className={styles.title}>
             <strong><SpellActionName spell={spell} preferSide>{spell.name}</SpellActionName></strong>
-            {castingFacts?.concentration && !reinforcements && <MicroBadge tone="info">Concentration</MicroBadge>}
+            {castingFacts?.concentration && !reinforcements && !spell.castTerms?.brief && <MicroBadge tone="info">Concentration</MicroBadge>}
           </div>
           <p>{facts}</p>
           <p>{casting}</p>
@@ -286,8 +286,9 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
             <p>Spell Recall · Keep a level 1–4 slot if the d4 matches the slot level. Other costs still apply.</p>}
           {owner && <p>Charges {owner}.</p>}
           {reinforcements && <p>Fey Reinforcements · Verbal and somatic only. No material component.</p>}
+          {spell.castTerms && <p>{castTermsText(spell.castTerms)}</p>}
           {spell.rangerGrant === "wanderer" && <p>Misty Wanderer · Verbal only.</p>}
-          {details?.materialCost && !reinforcements && !artificer?.noMaterial && <p>Material cost: {details.materialCost}</p>}
+          {details?.materialCost && !reinforcements && !spell.castTerms?.noMaterials && !artificer?.noMaterial && <p>Material cost: {details.materialCost}</p>}
         </header>
         {reinforcements && <label className={styles.mode}>
           Duration

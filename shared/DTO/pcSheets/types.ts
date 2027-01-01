@@ -19,7 +19,7 @@ import type { BoardChange } from "../../domain/encounters/dnd5e/combat/changesNo
 import type { AttackCard, DamageCard, HitReason } from "../../domain/dnd5e/hitNumbers.js";
 import type { ItemEffect, ItemRecharge, ItemSpellCost, ItemSpellTiming } from "../../domain/dnd5e/item.js";
 import type {
-  PcCatalogBranch, PcCatalogDefense, PcCatalogDice, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellGrant, PcCatalogSpellcastingRules, PcProgressionTable, PcSpellTerms,
+  PcCastTerms, PcCatalogBranch, PcCatalogDefense, PcCatalogDice, PcCatalogKind, PcCatalogOrigin, PcCatalogMetadata, PcCatalogProficiency, PcCatalogResource, PcCatalogSpellGrant, PcCatalogSpellcastingRules, PcProgressionTable, PcSpellTerms,
 } from "../pcCatalog/types.js";
 
 type LocalId<Kind extends string> = string & { readonly pcIdKind: Kind };
@@ -305,6 +305,8 @@ export interface PcSpell extends SpellEntry {
   atWill?: boolean;
   /** Set by its grant: the level a free use or an at will cast is made at. */
   castLevel?: number;
+  /** Set by its grant too: how that cast differs from the spell. */
+  castTerms?: PcCastTerms;
   freeUsePoolId?: PcPoolId;
   ability?: PcAbility;
   attackOverride?: number;

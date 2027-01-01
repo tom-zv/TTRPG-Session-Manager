@@ -120,7 +120,7 @@ export type PcSpellAllowance = {
 
 export type PcSpellTerms =
   | PcSpellAllowance
-  | { kind: "resource"; resourceKey: "focus-points" | "ki-points" | "rages" | "sorcery-points"; amount: number }
+  | { kind: "resource"; resourceKey: "channel-divinity" | "focus-points" | "ki-points" | "rages" | "sorcery-points"; amount: number }
   | { kind: "ritual" }
   /** `noRitual`: the Magic action alone (WoW Pact of the Legion). */
   | { kind: "chain"; noRitual?: true }
@@ -128,6 +128,20 @@ export type PcSpellTerms =
   | { kind: "atWill"; whilePrepared?: true }
   /** Each use of the grant's own `daily` allowance also spends a Pact Magic slot, and the cast is made at that slot's level. */
   | { kind: "pactSlot" };
+
+/**
+ * How a cast differs from the spell's own, apart from what pays for it. A grant that says so
+ * takes no slots. Read by `castTermsOf` and `pcCastTiming`, for the sheet's Cast and the fight's form.
+ */
+export interface PcCastTerms {
+  /** What it takes of the turn in place of the spell's casting time. */
+  takes?: "action" | "bonus action";
+  /** It lasts a minute and needs no Concentration, and ends with its caster's ability to act. */
+  brief?: true;
+  noMaterials?: true;
+  /** What the table keeps in mind. Nothing is refused over it. */
+  note?: string;
+}
 
 export interface PcCatalogSpellGrant {
   /** Requires explicit withSlot. At will spends nothing, and slots pay too where `withSlot` says so. Chain grants both the Magic action and ritual. */
@@ -140,6 +154,8 @@ export interface PcCatalogSpellGrant {
   book?: true;
   /** The level the grant's own cast is made at, where the record prints one above the spell's. A slot casts at its own level. */
   castLevel?: number;
+  /** How the grant's own cast differs from the spell. */
+  castTerms?: PcCastTerms;
   /** "group" shares uses within one daily list (group ID, mode, level basis and unlock level). "spell" gives each spell its own uses. */
   daily?: { uses: number; per: "group" | "spell"; recovery: "short" | "long" };
 }

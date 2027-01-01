@@ -1,4 +1,4 @@
-import type { PcCatalogSpellGrant, PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
+import type { PcCastTerms, PcCatalogSpellGrant, PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcClass, PcFeature, PcManualPoolId, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { initialPcBuild, projectPcSheet } from "./pcSheet.js";
@@ -12,6 +12,7 @@ interface Example {
   spells: [string, number, boolean?][];
   terms: PcSpellTerms;
   withSlot?: boolean;
+  castTerms?: PcCastTerms;
   /** Pays with a Pact Magic slot beside this use. */
   daily?: PcCatalogSpellGrant["daily"];
   /** Owned by the species, on its own source and by character level. */
@@ -38,6 +39,18 @@ const examples = {
   monk: {
     caster: "Monk", level: 3, owner: "Shadow Arts", ability: "wis", spells: [["Darkness", 2]],
     terms: { kind: "resource", resourceKey: "focus-points", amount: 1 },
+  },
+  warGod: {
+    caster: "Cleric", level: 6, owner: "War God's Blessing", ability: "wis", spells: [["Shield of Faith", 1], ["Spiritual Weapon", 2]],
+    terms: { kind: "resource", resourceKey: "channel-divinity", amount: 1 }, castTerms: { brief: true },
+  },
+  mindMagic: {
+    caster: "Cleric", level: 9, owner: "Mind Magic", ability: "wis", spells: [["Legend Lore", 5]],
+    terms: { kind: "resource", resourceKey: "channel-divinity", amount: 1 }, castTerms: { takes: "action", noMaterials: true },
+  },
+  mantle: {
+    caster: "Bard", level: 6, owner: "Mantle of Majesty", ability: "cha", spells: [["Command", 1]],
+    terms: { kind: "atWill" }, castTerms: { takes: "bonus action", note: "Only while the mantle stands." },
   },
   wild: {
     caster: "Barbarian", level: 3, owner: "Animal Speaker", ability: "wis", spells: [["Beast Sense", 2, true]],
@@ -67,7 +80,7 @@ const examples = {
 
 /** Synthetic accepted grants for shared commands and the two casting surfaces. */
 export function pcCastingFixture(key: keyof typeof examples): PcSheet {
-  const { caster, level, owner, ability, spells, terms, withSlot = false, daily, species }: Example = examples[key];
+  const { caster, level, owner, ability, spells, terms, withSlot = false, daily, species, castTerms }: Example = examples[key];
   const entity: DnD5eEntityDetails = {
     templateId: 7, name: "Sorrel", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 12,
     abilityScores: { str: 8, dex: 14, con: 12, int: 18, wis: 12, cha: 16 },
@@ -75,7 +88,7 @@ export function pcCastingFixture(key: keyof typeof examples): PcSheet {
   };
   const entry: PcClass = {
     id: "caster" as PcClass["id"], origin: { name: caster, catalogId: 10, choices: [] }, level, hitDie: 8,
-    spellcasting: caster === "Warlock" ? "pact" : caster === "Wizard" || caster === "Sorcerer" ? "full" : "none",
+    spellcasting: caster === "Warlock" ? "pact" : ["Wizard", "Sorcerer", "Cleric", "Bard"].includes(caster) ? "full" : "none",
   };
   const origin = { name: owner, catalogId: 20 };
   const feature: PcFeature = {
@@ -88,7 +101,7 @@ export function pcCastingFixture(key: keyof typeof examples): PcSheet {
   if (terms.kind === "resource") {
     const focus = terms.resourceKey === "focus-points";
     build.pools.push({
-      id: "points" as PcManualPoolId, label: focus ? "Focus Points" : "Sorcery Points", resourceKey: terms.resourceKey,
+      id: "points" as PcManualPoolId, label: focus ? "Focus Points" : terms.resourceKey === "channel-divinity" ? "Channel Divinity" : "Sorcery Points", resourceKey: terms.resourceKey,
       source: { name: caster, catalogId: 10 }, capacity: 0, scaling: { kind: "formula", by: "classLevel", classId: entry.id, factor: 1 },
       recovery: focus ? [{ on: "short", kind: "all" }, { on: "long", kind: "all" }] : [{ on: "long", kind: "all" }],
     });
@@ -97,7 +110,7 @@ export function pcCastingFixture(key: keyof typeof examples): PcSheet {
     const id = `spell-${index}` as PcSpellId;
     const line = `line-${index}`;
     feature.source.applied!.push(pcSpellMark(id, line, species ? 1 : level, species ? "characterLevel" : "classLevel"));
-    const row: PcSpell = { id, name, level: rank, availability: "alwaysPrepared", ability, ritual, withSlot };
+    const row: PcSpell = { id, name, level: rank, availability: "alwaysPrepared", ability, ritual, withSlot, ...(castTerms && { castTerms }) };
     if (terms.kind === "atWill") return { ...row, ...(terms.whilePrepared ? { availability: "preparable" } : {}), binding: { ...terms, withSlot } };
     if (terms.kind !== "limited" && terms.kind !== "pactSlot") return { ...row, binding: terms.kind === "resource" ? { ...terms, classId: entry.id } : { ...terms } };
     const pool = pcSpellPool(`feature:${feature.id}`, origin, row, line, { spellGrant: { groupId: key, terms, withSlot, daily } })!;

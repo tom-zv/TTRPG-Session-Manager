@@ -1831,6 +1831,7 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
           if (benefit?.terms) {
             spellGrant.terms = benefit.terms;
             spellGrant.withSlot = benefit.withSlot;
+            if (benefit.castTerms) spellGrant.castTerms = benefit.castTerms;
           }
           else if (slots.prepared && mode === "prepared") spellGrant.withSlot = true;
           if (level) spellGrant.levelBasis = slot ? "slotLevel" : basis;
@@ -1886,10 +1887,10 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
         }
       }
     }
-    for (const { spell, level, terms, withSlot, book } of [...reviewedAdditions(row.key, group), ...own]) {
+    for (const { spell, level, terms, withSlot, castTerms, book } of [...reviewedAdditions(row.key, group), ...own]) {
       const added = suggestion(spell, "PHB");
       const spellGrant: PcCatalogSpellGrant = {
-        groupId, ...(terms ? { terms, withSlot } : {}), ...(level ? { levelBasis: basis } : {}), ...(book ? { book } : {}),
+        groupId, ...(terms ? { terms, withSlot } : {}), ...(castTerms ? { castTerms } : {}), ...(level ? { levelBasis: basis } : {}), ...(book ? { book } : {}),
       };
       if (added) suggestions.push({ ...added, group: groupName, level, mode: terms ? "innate" : "known", spellGrant });
     }

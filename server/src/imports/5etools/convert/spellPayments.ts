@@ -1,11 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
-import type { PcCatalogSpellFilter, PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
+import type { PcCastTerms, PcCatalogSpellFilter, PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
 import { isRecord } from "./primitives.js";
 
 export interface SpellPayment {
   /** Absent for a listed spell the record gives no cast of its own (it takes away the free use upstream states), or with `shortRest`. */
   terms?: PcSpellTerms;
   withSlot: boolean;
+  /** How this cast differs from the spell's own. */
+  castTerms?: PcCastTerms;
   prepared?: true;
   /** The listed spells a bare list's payment is for. The others stay ordinary. */
   only?: string[];
@@ -103,6 +105,10 @@ const contactPatron = [freeCast("9", "contact other plane|xphb")];
 const forPoints = (level: number, amount: number, ...spells: string[]): PrintedSpell[] => spells.map(spell => (
   { spell, level, terms: { kind: "resource", resourceKey: "sorcery-points", amount }, withSlot: false }
 ));
+/** One Channel Divinity for a cast on its own terms: the feature's own copies of the spells, from these levels. */
+const channeled = (castTerms: PcCastTerms, ...from: [level: number, ...spells: string[]][]): PrintedSpell[] => from.flatMap(([level, ...spells]) => spells.map(spell => (
+  { spell, level, terms: { kind: "resource", resourceKey: "channel-divinity", amount: 1 }, withSlot: false, castTerms }
+)));
 /** Psionic Sorcery (TCE and XPHB, Aberrant 6): points equal to the level of a Psionic Spells spell. Mind Sliver is a cantrip. */
 const psionicSorcery = (hadar: string, whispers: string, calm: string, thoughts: string, hunger: string, sending: string,
   tentacles: string, aberration: string, bond: string, telekinesis: string): PrintedSpell[] => [
@@ -332,6 +338,7 @@ export interface PrintedSpell {
   level?: number;
   terms?: PcSpellTerms;
   withSlot?: boolean;
+  castTerms?: PcCastTerms;
   /** The casting ability of a record whose class casts no spells. */
   ability?: "wis";
   /** Written in the class's spellbook instead of granted. */
@@ -392,6 +399,12 @@ const mistyWanderer = (spell: string): PrintedSpell => ({
 
 /** Features upstream gives no spell list at all. They get a package of their own, and only while that stays so. */
 const printedSpells = new Map<string, PrintedSpell[]>([
+  // XPHB p. 77: beside the domain's own rows, which take the slots. Both spells are prepared from 3.
+  ["subclassFeature:war god's blessing|cleric|xphb|war|xphb|6|xphb", channeled({ brief: true }, [6, "shield of faith|xphb", "spiritual weapon|xphb"])],
+  // FRHoF p. 18: the Divination spells of the domain's own table, each from the level that the table prepares it.
+  ["subclassFeature:mind magic|cleric|xphb|knowledge|frhof|3|frhof", channeled({ takes: "action", noMaterials: true },
+    [3, "comprehend languages|xphb", "detect magic|xphb", "detect thoughts|xphb", "identify|xphb", "mind spike|xphb"],
+    [5, "tongues|xphb"], [7, "arcane eye|xphb"], [9, "legend lore|xphb", "scrying|xphb"])],
   // TCE p. 56: learned as Ranger spells, so slots pay too, and each once without one.
   ["classFeature:primal awareness|ranger|phb|3|tce", ([
     [3, "speak with animals"], [5, "beast sense"], [9, "speak with plants"], [13, "locate creature"], [17, "commune with nature"],

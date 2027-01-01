@@ -9,7 +9,7 @@ import { artificerReactions } from "./artificer/rules.js";
 import { pcRecallText } from "./pcSpellRecall.js";
 import { pcCastingRows } from "./pcClassPreparations.js";
 import { spendLabel } from "./combat/turnSpends.js";
-import { spellTiming } from "./pcCastingTime.js";
+import { listedCastingTime, spellTiming } from "./pcCastingTime.js";
 import { buildSpellLookup, resolveSpell, type SpellRef, type SpellSummary } from "../../dnd5e/spell.js";
 
 /** What can sit on a character's Play tab, under which key, with which timing. Used by Play and by the server's reaction summary. */
@@ -108,7 +108,7 @@ export function actionEntries(
       .filter(spell => castable(spell) && !attacks.some(({ roll }) =>
         roll.kind === "spell" && roll.sourceId === spell.sourceId && roll.spellId === spell.id))
       .map((spell): ActionEntry => {
-        const timing = spellTiming(spell.details?.castingTime || catalogCastingTime?.(spell));
+        const timing = spellTiming(listedCastingTime(spell, catalogCastingTime?.(spell)));
         const suggested = (timing === "bonus action" || timing === "reaction") && !named.has(spell.name.trim().toLowerCase());
         return { ...entry(`spell:${spell.sourceId}:${spell.id}`, spell.name, suggested), kind: "spell", timing, spell };
       }),

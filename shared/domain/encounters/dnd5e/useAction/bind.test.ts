@@ -1,14 +1,15 @@
 import type { ActionUse } from "../../../dnd5e/actionUse.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogFeatureValue } from "../../../../DTO/pcCatalog/types.js";
-import type { PcFeatureId, PcManualPoolId, PcSheet } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcFeatureId, PcManualPoolId, PcSheet } from "../../../../DTO/pcSheets/types.js";
 import type { FeatureUse } from "../../../dnd5e/featureUse.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import type { ChangeAmount, StatChange } from "../../../dnd5e/statChange.js";
 import type { Amount } from "../../../dnd5e/useRules.js";
 import { castingFocus } from "../artificer/casting.js";
 import { ARTIFICER_MARK } from "../artificer/rules.js";
-import { calculatePcSheetPreview } from "../pcResources.js";
+import { actionEntries } from "../pcPlayEntries.js";
+import { calculatePcSheetPreview, previewPcSheetCommand } from "../pcResources.js";
 import { pcCastingFixture } from "../pcCastingFixtures.testSupport.js";
 import { pcFeatureValueMark } from "../pcFeatureValueMarks.js";
 import { classId as monkId, feature, held as monkOf, marked, sheetOf } from "../pcMonk/monk.testSupport.js";
@@ -119,6 +120,53 @@ test("what a cast takes follows its casting time, and a ritual, a longer one, an
   const wild = pcCastingFixture("wild");
   wild.calculated.spells[0].details = { castingTime: "1 action", range: "Touch", components: "S", duration: "1 hour", paragraphs: [] };
   expect(bindUse(wild, intent(wild, { kind: "cast", casting: { kind: "ritual" } }), {})).toMatchObject({ ok: true, use: { spends: null } });
+});
+
+describe("a cast on other terms than the spell's own", () => {
+  const printed = (name: string, level: number, castingTime: string, concentration: boolean, effect?: object) => ({ id: 9, revision: 1, name, source: "XPHB", level, castingTime, concentration,
+    cast: { steps: [{ targets: { who: "self" }, test: null, results: effect ? [{ on: "always", kind: "effect" }] : [] }], ...(effect && { effect }), note: "Ours." } }) as unknown as Spell;
+  const shield = printed("Shield of Faith", 1, "1 bonus action", true, { duration: { kind: "minutes", count: 10, anchor: "source", boundary: "start" } });
+  /** The form's answer, with the sheet's own beside it. */
+  const both = (sheet: PcSheet, casting: PcCastingPayment, spell: Spell) => {
+    const [row] = sheet.calculated.spells;
+    const { castingTime, concentration } = spell;
+    for (const copy of [row, sheet.build.spellSources[0].spells[0]]) Object.assign(copy, { spellId: 9,
+      details: { castingTime, concentration, range: "60 feet", components: "V, S, M", duration: "10 minutes", paragraphs: [] } });
+    const use = intent(sheet, { kind: "cast", casting });
+    const bound = bindUse(sheet, { ...use, source: { ...use.source, spell: { id: 9, revision: 1 } } as UseIntent["source"] }, { spell });
+    if (!bound.ok) throw new Error(bound.message);
+    const own = previewPcSheetCommand(sheet, { kind: "cast", sourceId: row.sourceId, spellId: row.id, payment: casting, expected: sheet.revisions });
+    if (!own.ok) throw new Error("The sheet refuses it.");
+    expect([own.spends ?? null, !!own.takesConcentration]).toEqual([bound.use.spends, bound.use.concentration]);
+    return bound.use;
+  };
+
+  test("War God's Blessing pays one Channel Divinity and lasts a minute for as long as its caster can act, without concentration", () => {
+    const sheet = pcCastingFixture("warGod");
+    const options = paymentOptions(sheet, sheet.calculated.spells[0]);
+    expect(options.map(row => row.casting)).toEqual([{ kind: "resource", poolId: "points" }]);
+    const use = both(sheet, options[0].casting, shield);
+    expect(use).toMatchObject({ spends: "bonus", castLevel: 1, concentration: false, brief: true, owner: { concentration: false }, command: { payment: { kind: "resource", poolId: "points" } } });
+    expect(use.rules.note).toMatch(/^Ours\. Lasts 1 minute without Concentration\./);
+    expect(effectOf(use)).toMatchObject({ concentration: false, duration: { kind: "minutes", count: 1 }, endsWhen: ["sourceIncapacitated", "sourceDead"] });
+    // The spell itself is as it was.
+    expect(shield.cast.effect).toMatchObject({ duration: { count: 10 } });
+    expect(shield.cast.effect).not.toHaveProperty("endsWhen");
+  });
+
+  test("Mind Magic takes an action for a spell of ten minutes, and keeps the concentration that a spell asks for", () => {
+    const sheet = pcCastingFixture("mindMagic"), [row] = sheet.calculated.spells, { casting } = paymentOptions(sheet, row)[0];
+    expect(both(sheet, casting, printed("Legend Lore", 5, "10 minutes", false))).toMatchObject({ spends: "action", concentration: false, castLevel: 5 });
+    expect(both(sheet, casting, printed("Scrying", 5, "10 minutes", true))).toMatchObject({ spends: "action", concentration: true });
+    expect(actionEntries(sheet, []).find(entry => entry.kind === "spell")?.timing).toBe("action");
+  });
+
+  test("Mantle of Majesty casts Command for a Bonus Action as often as its holder likes", () => {
+    const sheet = pcCastingFixture("mantle"), [row] = sheet.calculated.spells;
+    expect(paymentOptions(sheet, row).map(({ casting }) => casting)).toEqual([{ kind: "atWill" }]);
+    expect(both(sheet, { kind: "atWill" }, printed("Command", 1, "1 action", false))).toMatchObject({ spends: "bonus", concentration: false, command: { payment: { kind: "atWill" } } });
+    expect(actionEntries(sheet, []).find(entry => entry.kind === "spell")?.timing).toBe("bonus action");
+  });
 });
 
 test("a creature's action takes what its section says, and a later step what its moment says", () => {

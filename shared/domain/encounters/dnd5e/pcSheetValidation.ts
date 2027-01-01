@@ -8,7 +8,7 @@ import type {
   PcLevelRecord, PcModifierInput, PcCustomNote, PcPartyLevelGrant, PcOrigin, PcOriginCustom, PcOriginScores, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
   PcSpell, PcSpellBinding, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
-import type { PcCatalogResource, PcCatalogSpellcastingRules, PcPactSlots, PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
+import type { PcCastTerms, PcCatalogResource, PcCatalogSpellcastingRules, PcPactSlots, PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 import { DAMAGE_TYPE_NAMES } from "shared/domain/dnd5e/statChange.js";
 import { isPlainObject } from "../settings.js";
@@ -216,7 +216,7 @@ const allowance = {
   }),
 };
 const resourceCost = {
-  kind: choices("resource"), resourceKey: choices("focus-points", "ki-points", "rages", "sorcery-points"), amount: spellCount,
+  kind: choices("resource"), resourceKey: choices("channel-divinity", "focus-points", "ki-points", "rages", "sorcery-points"), amount: spellCount,
 };
 const repeatable = { ritual: object({ kind: choices("ritual") }), chain: object({ kind: choices("chain"), noRitual: optional(choices(true)) }) };
 const limited = (extra: Record<string, Check>) => taggedVariant<"spell" | "group">("per", {
@@ -226,6 +226,7 @@ const limited = (extra: Record<string, Check>) => taggedVariant<"spell" | "group
 export const checkPcSpellTerms = taggedVariant<PcSpellTerms["kind"]>("kind", {
   ...repeatable, atWill: object({ kind: choices("atWill"), whilePrepared: optional(choices(true)) }), pactSlot: object({ kind: choices("pactSlot") }), limited: limited({}), resource: object(resourceCost),
 });
+export const checkPcCastTerms = object<PcCastTerms>({ takes: optional(choices("action", "bonus action")), brief: optional(choices(true)), noMaterials: optional(choices(true)), note: optional(shortText) });
 const binding = taggedVariant<PcSpellBinding["kind"]>("kind", {
   ...repeatable, atWill: object({ kind: choices("atWill"), whilePrepared: optional(choices(true)), withSlot: flag }), pactSlot: object({ kind: choices("pactSlot"), poolId: manualPoolId }),
   limited: limited({ poolId: manualPoolId, withSlot: flag }), resource: object({ ...resourceCost, classId: id }),
@@ -238,7 +239,7 @@ const pcSpell = object<PcSpell>({
   binding: optional(binding),
   id: featureId, spellId: optional(catalogId), name: label, source: optional(shortText), note: optional(longText), level: integer(0, 9),
   availability: choices("learned", "preparable", "alwaysPrepared"),
-  inSpellbook: optional(flag), ritual: optional(flag), withSlot: optional(flag), atWill: optional(flag), castLevel: optional(integer(1, 9)),
+  inSpellbook: optional(flag), ritual: optional(flag), withSlot: optional(flag), atWill: optional(flag), castLevel: optional(integer(1, 9)), castTerms: optional(checkPcCastTerms),
   freeUsePoolId: optional(poolId), ability: optional(ability), attackOverride: optional(combatBonus), dcOverride: optional(combatTotal),
   details: optional(object({
     castingTime: shortText, range: shortText, duration: shortText, concentration: optional(flag), components: shortText,

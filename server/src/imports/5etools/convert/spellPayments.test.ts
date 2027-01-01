@@ -290,6 +290,29 @@ describe.skipIf(!existsSync(data))("spell payments of the pinned records", () =>
     expect(paid("subclass:demon hunter|demon hunter|wow|wow").filter(line => /feather fall|jump|counterspell/.test(line))).toEqual([]);
   });
 
+  test("says how a grant's own cast differs from the spell's", () => {
+    const found = Object.fromEntries([...rows].flatMap(([key, { content: { metadata } }]) => {
+      const own = (metadata.spellSuggestions ?? []).filter(({ spellGrant }) => spellGrant?.castTerms);
+      return own.length ? [[key, own.map(({ name, level, spellGrant }) => [`${name}@${level}`, spellGrant!.terms, spellGrant!.castTerms])]] : [];
+    }));
+    const channel = { kind: "resource", resourceKey: "channel-divinity", amount: 1 };
+    const mind = (...spells: string[]) => spells.map(spell => [spell, channel, { takes: "action", noMaterials: true }]);
+    expect(found).toEqual({
+      "subclassFeature:war god's blessing|cleric|xphb|war|xphb|6|xphb": [["shield of faith@6", channel, { brief: true }], ["spiritual weapon@6", channel, { brief: true }]],
+      "subclassFeature:mind magic|cleric|xphb|knowledge|frhof|3|frhof": mind("comprehend languages@3", "detect magic@3", "detect thoughts@3", "identify@3", "mind spike@3",
+        "tongues@5", "arcane eye@7", "legend lore@9", "scrying@9"),
+    });
+  });
+
+  // FRHoF p. 18 asks for a Divination spell of the domain's own table.
+  test("Mind Magic casts every Divination spell of the Knowledge Domain's table, from the level it is prepared", () => {
+    const schools = new Map((JSON.parse(readFileSync(join(data, "spells/spells-xphb.json"), "utf8")) as { spell: { name: string; school: string }[] }).spell.map(spell => [spell.name.toLowerCase(), spell.school]));
+    const spells = (key: string) => (rows.get(key)!.content.metadata.spellSuggestions ?? []).map(({ name, level }) => `${name}@${level}`);
+    const domain = spells("subclass:knowledge|cleric|xphb|frhof");
+    expect(domain).toHaveLength(15);
+    expect(spells("subclassFeature:mind magic|cleric|xphb|knowledge|frhof|3|frhof").sort()).toEqual(domain.filter(line => schools.get(line.split("@")[0]) === "D").sort());
+  });
+
   test("casts at will only what a record prints without a limit", () => {
     const found = [...rows].flatMap(([key, row]) => payments(row).filter(line => line.includes("atWill")).map(line => [key, line]));
     const roteCasting = found.filter(([key]) => key === "feat:boon of magic school mastery|au");

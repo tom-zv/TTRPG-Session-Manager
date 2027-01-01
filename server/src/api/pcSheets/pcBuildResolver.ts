@@ -264,6 +264,7 @@ function withStoredSpells(build: PcBuild, stored: PcBuild | null): PcBuild {
       if (!previous) {
         if (spell.binding) throw buildIssue(`${path}.spells.${at}.binding`, "Casting terms can only be assigned by a spell grant.");
         if (spell.castLevel !== undefined) throw buildIssue(`${path}.spells.${at}.castLevel`, "Casting terms can only be assigned by a spell grant.");
+        if (spell.castTerms) throw buildIssue(`${path}.spells.${at}.castTerms`, "Casting terms can only be assigned by a spell grant.");
         if (spell.freeUsePoolId?.startsWith(PC_SPELL_POOL)) throw buildIssue(`${path}.spells.${at}.freeUsePoolId`, "This use belongs to another spell.");
         return spell;
       }

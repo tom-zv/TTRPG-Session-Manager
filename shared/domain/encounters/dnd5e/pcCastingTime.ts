@@ -1,11 +1,13 @@
 import type { PcItemSpell, PcSheet, PcSheetCommand, PcSpell, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
+import type { PcCastTerms } from "shared/DTO/pcCatalog/types.js";
 import type { WizardScroll } from "shared/DTO/pcSheets/wizard.js";
 import { timingSpends, type TurnKind } from "./combat/turnSpends.js";
 import { pcPlantGrowth } from "./pcPlantGrowth.js";
 import type { PcCastingLookup, PcCastingRef } from "./pcPlayEntries.js";
 import type { PcCastOutcome } from "./pcResources.js";
 
-export interface PcCastRules {
+/** With the terms that a choice made for this cast gives it. They join those of its grant. */
+export interface PcCastRules extends Pick<PcCastTerms, "takes" | "brief"> {
   catalog?: PcCastingLookup;
   /** The current visible printing, after resolving a linked cast on the locked sheet. */
   printed?: { castingTime?: string; concentration?: boolean };
@@ -13,8 +15,6 @@ export interface PcCastRules {
   longCast?: boolean;
   /** A verified use of Awakened Spellbook (TCE p79) removes the extra ten minutes only. */
   fastRitual?: boolean;
-  /** Only a verified choice of a duration without Concentration, e.g. Fey Reinforcements. */
-  brief?: boolean;
 }
 
 /** The timing a cast's own options choose, each only on a spell that offers it. */
@@ -42,7 +42,22 @@ export const itemSpellLevel = (spell: PcItemSpell, catalog?: PcCastingLookup) =>
 export type PcCastTiming = { longCast: boolean; sustained: boolean; spends: TurnKind | null };
 export const replacesConcentration = ({ longCast, sustained }: Pick<PcCastTiming, "longCast" | "sustained">) => longCast || sustained;
 type Payment = Pick<PcCastOutcome, "payment" | "castLevel"> | { payment: { kind: "item" }; castLevel: number };
-type Spell = PcCastingRef & Partial<Pick<PcSpell, "level" | "details" | "magic" | "binding">>;
+type Spell = PcCastingRef & Partial<Pick<PcSpell, "level" | "details" | "magic" | "binding" | "castTerms">>;
+
+/** The terms of its grant, where the grant itself pays. */
+export const castTermsOf = ({ castTerms }: Pick<PcSpell, "castTerms">, { kind }: { kind: Payment["payment"]["kind"] }) =>
+  kind === "atWill" || kind === "freeUse" || kind === "resource" ? castTerms : undefined;
+
+/** In words, for the cast dialog and the fight's form. */
+export const castTermsText = ({ takes, brief, noMaterials, note }: PcCastTerms = {}) => [
+  takes && `Takes ${takes === "action" ? "an action" : "a Bonus Action"}.`,
+  brief && "Lasts 1 minute without Concentration. Ends if you are Incapacitated, die or cast it this way again.",
+  noMaterials && "Needs no Material components.", note,
+].filter(Boolean).join(" ");
+
+/** The casting time a spell is listed under. One whose grant says its own is cast by that grant alone. */
+export const listedCastingTime = ({ castTerms, details }: Pick<PcSpell, "castTerms" | "details">, catalog?: string) =>
+  castTerms?.takes ? `1 ${castTerms.takes}` : details?.castingTime || catalog;
 
 /** "1 bonus action" → bonus action. Anything slower than an action ("10 minutes") is `other`. */
 export function spellTiming(castingTime: string | undefined): PcTiming {
@@ -53,8 +68,9 @@ export function spellTiming(castingTime: string | undefined): PcTiming {
 /** XPHB pp236, 246, 295, 363. Separate concentrating during a long casting from
  * maintaining the finished spell. An action from Pact of the Chain replaces the hour. */
 export function pcCastTiming(
-  spell: Spell, { payment, castLevel }: Payment, { catalog, longCast, fastRitual, brief, printed }: PcCastRules = {},
+  spell: Spell, { payment, castLevel }: Payment, { catalog, longCast, fastRitual, printed, ...chosen }: PcCastRules = {},
 ): PcCastTiming {
+  const own = castTermsOf(spell, payment), takes = chosen.takes ?? own?.takes, brief = chosen.brief ?? own?.brief;
   const details = printed ?? spell.details ?? catalog?.(spell);
   const first = details?.castingTime?.split(/\s+or\s+/i, 1)[0];
   const chain = payment.kind === "atWill" && spell.binding?.kind === "chain";
@@ -65,9 +81,9 @@ export function pcCastTiming(
     if (spell.name === "Bestow Curse" && castLevel >= 5) sustained = false;
     if (spell.name === "Major Image" && castLevel >= (spell.source === "XPHB" ? 4 : 6)) sustained = false;
   }
-  const long = !!longCast || (payment.kind === "ritual" && !fastRitual) || (!chain && printedLong);
+  const long = !!longCast || (payment.kind === "ritual" && !fastRitual) || (!chain && !takes && printedLong);
   // A build's own copy can name the unit alone.
-  const spends = long ? null : chain ? "action" : timingSpends(spellTiming(details?.castingTime || catalog?.(spell)?.castingTime));
+  const spends = long ? null : takes ? timingSpends(takes) : chain ? "action" : timingSpends(spellTiming(details?.castingTime || catalog?.(spell)?.castingTime));
   return { longCast: long, sustained, spends };
 }
 
