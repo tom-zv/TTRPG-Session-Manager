@@ -114,6 +114,7 @@ describe("Typed Armor Class", () => {
 describe("Stat change rows", () => {
   test.each<[string, StatChange]>([
     ["a plain number", add(-2)], ["half the Proficiency Bonus", add({ of: "proficiency", times: 0.5 })],
+    ["a nearby addition", add(1, { reach: 10 })], ["a roll taken away", add({ ask: "the d6", subtract: true })],
     ["a die that the table rolls", add({ ask: "the d6" }, { when: "until your next turn" })],
     ["a base", base(13, ["dex"], { needs: "noArmor" })], ["a minimum", { kind: "atLeast", to: "ac", amount: 17 }],
   ])("%s is a row", (_, row) => expect(validStatChanges([row])).toBe(true));
@@ -121,7 +122,8 @@ describe("Stat change rows", () => {
   test.each<[string, unknown[]]>([
     ["nothing added", [add(0)]], ["the same row twice", [add(1), add(1)]], ["a need nobody knows", [{ ...add(1), needs: "boots" }]],
     ["another number of the sheet", [{ ...add(1), to: "speed" }]], ["a limit on no ability", [base(16, [], { dexCap: 2 })]],
-    ["a text that would end a stored mark", [add(1, { when: "a|b" })]], ["an unknown field", [{ ...add(1), reach: 10 }]],
+    ["a text that would end a stored mark", [add(1, { when: "a|b" })]], ["an unknown field", [{ ...add(1), range: 10 }]],
+    ["no reach", [add(1, { reach: 0 })]], ["an invalid sign", [{ ...add(1), amount: { ask: "the d6", subtract: 1 } }]],
   ])("%s is refused", (_, rows) => expect(validStatChanges(rows)).toBe(false));
 
   test("rows read as words", () => {
