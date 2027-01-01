@@ -100,7 +100,7 @@ export function DruidRest({ kind, value = {}, change }: {
         <p>Allies inside the 30 ft. sphere get +5 to Stealth and Perception. Total cover blocks it. Light from open flames stays inside. The sphere ends if you leave or finish resting.</p>
         {(["stealth", "perception"] as const).map(skill => {
           const mod = calculated.skills[skill];
-          return <Roll key={skill} name={skill} dice={`1d20${bonus(5 - 2 * sheet.vitals.exhaustion + (typeof mod.total === "number" ? mod.total : mod.derived))}`} />;
+          return <Roll key={skill} name={skill} dice={`1d20${bonus(5 + (typeof mod.total === "number" ? mod.total : mod.derived))}`} card={mod.card} />;
         })}
       </>}
     </fieldset>}

@@ -148,3 +148,14 @@ test("two checks that read alike do not hint at a caster the viewer is not shown
   expect(rows(people(), true)).toEqual(["from Captain", "from Seren"]);
   expect(rows(seen, false)).toEqual([undefined, "from Seren"]);
 });
+
+test("a signed total with dice is final, and a later save uses the current effect", () => {
+  const card = { own: 2, total: 2, counts: [], lost: [], calls: [], dice: [{ count: 1, sides: 4 }] };
+  const [row] = list(roar, people({ rolls: { saves: { wis: card }, death: card } }));
+  expect(row.check).toBe("WIS +2 +1d4 vs DC 14");
+  for (const [text, outcome] of [["12", "failure"], ["23", "success"], ["−1", "failure"]]) {
+    const answers = rollFor({}, row, text);
+    expect(settle(answers, [row]).resolutions).toEqual([{ pendingId: row.prompt.id, revision: 1, outcome }]);
+    expect(matchAnswers(answers, list(roar)).answers[row.key].changed).toBe(true);
+  }
+});

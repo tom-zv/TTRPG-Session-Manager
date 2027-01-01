@@ -5,6 +5,10 @@ import type { DnD5eEntity, DnD5eEntityDetails, EntitySpellcasting } from "shared
 import { creatureRules, TRAIT_SECTION } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { listedSpell, listedSpells, sourceNames } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import type { UsePick } from "../../Shared/UseAction/useDraft.js";
+import { rollNotes, rollNumber, rollText } from "shared/domain/dnd5e/rollNumbers.js";
+import { printedBonus, type BoardRolls } from "shared/domain/encounters/dnd5e/combat/rollsNow.js";
+import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcSkillOf } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
@@ -67,7 +71,7 @@ export function CreatureReader({ entity, choosingUse, turnMarks, onOpenDamage, o
       {turnMarks && <div className={styles.turn}>{turnMarks}</div>}
       <InspectionConditions />
       {!pc && <SpellLinks.Provider value={choosingUse ? undefined : renderSpellLink}>
-        <StatBlock entity={entity} revealing={revealing} onOpenDamage={onOpenDamage} onUse={onUse} onRoll={roll} hits={entity.hits} />
+        <StatBlock entity={entity} revealing={revealing} onOpenDamage={onOpenDamage} onUse={onUse} onRoll={roll} hits={entity.hits} rolls={entity.rolls} />
       </SpellLinks.Provider>}
       {!pc && onOpenDamage && <output className={styles.strip}>{rolled && <AttackResult {...rolled} />}</output>}
     </div>
@@ -109,20 +113,31 @@ export function TemplateReader({ entity, source, rating }: { entity: DnD5eEntity
   </div>;
 }
 
-function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUse, onRoll, hits = [] }: {
-  entity: DnD5eEntityDetails; jumps?: boolean; revealing?: boolean;
+function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUse, onRoll, hits = [], rolls }: {
+  entity: DnD5eEntityDetails; rolls?: BoardRolls; jumps?: boolean; revealing?: boolean;
   onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick?: UsePick) => void; onRoll?: RollAttack; hits?: readonly HitReason[];
 }) {
   const sections = buildEntitySections(entity);
   const ordered = [...primary.flatMap(key => sections.filter(section => section.key === key)),
     ...sections.filter(section => !primary.includes(section.key))];
-  const lines = buildEntityInfoLines(entity);
+  const reasons = rolls?.reasons ?? [];
+  const skills = Object.fromEntries(Object.entries(entity.skills ?? {}).map(([key, text]) => {
+    const skill = pcSkillOf(key), own = printedBonus(text, undefined);
+    if (!skill || own === undefined) return [key, text];
+    const card = rollNumber(own, { to: "check", skill, ability: PC_SKILL_ABILITIES[skill] }, reasons);
+    return [key, card.counts.length || card.calls.length ? [rollText(card), rollNotes(card)].filter(Boolean).join(" · ") : text];
+  }));
+  const passivePerception = entity.passivePerception === undefined ? undefined : rollNumber(entity.passivePerception,
+    { to: "check", ability: "wis", skill: "perception", purpose: "passive" }, reasons).total;
+  const lines = buildEntityInfoLines({ ...entity, skills, passivePerception });
   const info = (lower: boolean) => lines.filter(line => details.has(line.label) === lower)
     .map(line => <div key={line.label}><b>{line.label}:</b> {line.items.join(", ")}</div>);
   const abilities = ABILITY_KEYS.map(key => {
     const score = entity.abilityScores[key];
     const mod = scoreModifier(score);
-    return { key, score, mod: formatSignedNumber(mod), save: formatSignedValue(entity.saves?.[key] ?? mod) };
+    const save = rolls?.saves[key];
+    const check = rollNumber(mod, { to: "check", ability: key }, reasons);
+    return { key, score, mod: formatSignedNumber(mod), check, save: save ? rollText(save) : formatSignedValue(entity.saves?.[key] ?? mod) };
   });
 
   const annotate: EntryAnnotator | undefined = onOpenDamage && (({ name, description, source: { list, index } }) => {
@@ -158,6 +173,13 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
           ))}
         </tbody>
       </table>}
+      {abilities.map(({ key, check }) => {
+        const save = rolls?.saves[key];
+        return <div key={key}>
+          {save && rollNotes(save) && <div>{ABILITY_LABELS[key]} save · {rollText(save)} · {rollNotes(save)}</div>}
+          {rollNotes(check) && <div>{ABILITY_LABELS[key]} check · {rollText(check)} · {rollNotes(check)}</div>}
+        </div>;
+      })}
       {info(false)}
       <SpellLookupStatus />
       <EntrySections entity={entity} sections={ordered} decorate={emphasize} annotate={annotate} spellcastingControl={useSpells} />
@@ -166,6 +188,7 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
         {entity.printedDetails?.hp && <div><b>Hit Points:</b> {formatHp(entity)}</div>}
         {info(true)}
         <div><b>Initiative:</b> {formatInitiative(entity)}</div>
+        {rolls?.initiative && rollNotes(rolls.initiative) && <div>Initiative now · {rollText(rolls.initiative)} · {rollNotes(rolls.initiative)}</div>}
       </section>
     </>
   );

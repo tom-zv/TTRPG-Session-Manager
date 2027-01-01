@@ -5,8 +5,8 @@ import { isExtraTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js"
 import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
-import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
-import { formatSignedValue } from "../../Shared/dnd5eUtils.js";
+import { rollNotes, rollText, type RollCard } from "shared/domain/dnd5e/rollNumbers.js";
+import { savingThrow, type D20 } from "../../Shared/UseAction/saves.js";
 import { knownSource } from "../../Shared/Effects/causes.js";
 import { memberLabel, shownEffectName } from "../../Shared/Effects/useEffectPicker.js";
 import { copyTag } from "../../Shared/turnText.js";
@@ -40,8 +40,10 @@ export interface SaveRow extends SaveText {
   ends?: true;
   /** The modifier as a number, for a rolled d20. */
   bonus?: number;
-  /** Its level. What it takes off a d20 depends on the rules in use, so the bonus leaves it out. */
-  exhaustion?: number;
+  card?: RollCard;
+  dice?: D20;
+  guidance?: string;
+  final?: boolean;
 }
 
 /**
@@ -63,12 +65,12 @@ const rulesOf = (effects: EffectsState, { applicationId, recipientId }: PendingE
 
 /** Everything an answer depends on besides which check it is. With another number of equal rules nobody can say which
  * of them a forecast check was, so that number counts too. */
-function saveSignature(effects: EffectsState, prompt: PendingEffect, member: DnD5eEntity, modifier: string | undefined, projected: boolean, concentrationLoss: boolean) {
+function saveSignature(effects: EffectsState, prompt: PendingEffect, member: DnD5eEntity, modifier: string | undefined, projected: boolean, concentrationLoss: boolean, roll: unknown) {
   const { save, revision, instanceId } = prompt;
   const rules = rulesOf(effects, prompt), same = JSON.stringify(save);
   return JSON.stringify([revision, instanceId, save, modifier, member.controllerRevision,
     prompt.reason === "concentration" ? concentrationLoss : rules?.concentration,
-    projected && rules?.saves.filter(rule => JSON.stringify(rule) === same).length]);
+    projected && rules?.saves.filter(rule => JSON.stringify(rule) === same).length, roll]);
 }
 
 /** What became of a check since it was answered, in the words of its row. `was` is the signature it had then. */
@@ -146,21 +148,28 @@ export function saveRows(effects: EffectsState, due: PendingEffect[], members: D
   const actors = new Map(members.map(m => [m.instanceId, m]));
   const stored = new Set(effects.pending.map(p => p.id));
   const checks = [...effects.pending, ...due.filter(p => !stored.has(p.id))].filter(p => actors.has(p.instanceId));
-  const value = (member: DnD5eEntity, { save }: PendingEffect) => {
-    const score = member.abilityScores?.[save.ability];
-    return exact(member) ? member.saves?.[save.ability] ?? (Number.isFinite(score) ? scoreModifier(score!) : undefined) : undefined;
-  };
-  const modifier = (member: DnD5eEntity, prompt: PendingEffect) => {
-    const known = value(member, prompt);
-    return known === undefined ? undefined : formatSignedValue(known) || undefined;
+  const rolls = new Map(checks.flatMap(prompt => {
+    const member = actors.get(prompt.instanceId)!;
+    if (!exact(member)) return [];
+    const spell = prompt.reason !== "concentration" && effects.applications.find(app => app.id === prompt.applicationId)?.preset?.kind === "spell";
+    return [[prompt.id, savingThrow(member, prompt.save.ability, spell, prompt.reason === "concentration")] as const];
+  }));
+  const modifier = (_: DnD5eEntity, { id }: PendingEffect) => {
+    const card = rolls.get(id)?.card;
+    return card && rollText(card);
   };
   const texts = saveTexts(checks, { effects, members: sources, viewer, turnOwner, modifier });
   return checks.map((prompt): SaveRow => {
     const member = actors.get(prompt.instanceId)!, projected = !stored.has(prompt.id);
-    const shown = modifier(member, prompt), bonus = shown === undefined ? NaN : Number(shown.replace("−", "-"));
+    const roll = rolls.get(prompt.id), card = roll?.card;
+    const dice = gm ? roll?.dice : undefined;
+    const shown = modifier(member, prompt);
+    const guidance = [roll?.outcome ? roll.detail : roll?.rule, card && rollNotes(card, !dice || prompt.save.dc === null)].filter(Boolean).join(" · ");
     return { ...texts.get(prompt.id)!, prompt, projected, key: saveKey(prompt, projected),
-      signature: saveSignature(effects, prompt, member, shown, projected, concentrationLoss), rule: saveRule(prompt, concentrationLoss),
-      ...(prompt.reason === "concentration" && concentrationLoss && { ends: true as const }), ...(shown !== undefined && { modifier: shown }), ...(Number.isSafeInteger(bonus) && { bonus }), ...(member.exhaustion && { exhaustion: member.exhaustion }) };
+      signature: saveSignature(effects, prompt, member, shown, projected, concentrationLoss, [card?.calls, roll?.rule, roll?.outcome]),
+      rule: saveRule(prompt, concentrationLoss), guidance, card, dice, modifier: shown, bonus: card?.total,
+      final: !!(card?.dice.length || card?.calls.length),
+      ...(prompt.reason === "concentration" && concentrationLoss && { ends: true as const }) };
   }).sort((a, b) => priority(a) - priority(b));
 }
 

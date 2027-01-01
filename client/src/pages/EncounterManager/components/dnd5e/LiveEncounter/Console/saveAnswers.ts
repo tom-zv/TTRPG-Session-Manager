@@ -9,7 +9,9 @@ export interface SaveAnswer {
   /** The row's signature when it was chosen. Another one means another question. */
   signature: string;
   outcome?: SaveOutcome;
-  /** The d20 as typed. A valid one has set the outcome. */
+  /** The d20, or a final total where extra dice or choices are involved. */
+  final?: boolean;
+  detail?: string;
   roll?: string;
   /** Set by "Fail remaining", not by hand. */
   filled?: true;
@@ -23,15 +25,16 @@ export type SaveAnswers = Readonly<Record<string, SaveAnswer>>;
 
 export const OUTCOMES = { success: "Pass", failure: "Fail", later: "Later", dismiss: "Dismiss" } as const satisfies Record<SaveOutcome, string>;
 
-const validRoll = (roll: string | undefined) => !!roll && /^([1-9]|1\d|20)$/.test(roll);
+const validRoll = (roll: string | undefined, final?: boolean) => !!roll && (final
+  ? /^[+-]?\d+$/.test(roll) && Number.isSafeInteger(Number(roll)) : /^([1-9]|1\d|20)$/.test(roll));
 /** Whether a d20 can decide this check. Without a known modifier or DC only the table can. */
 export const rollable = ({ bonus, prompt }: SaveRow) => bonus !== undefined && prompt.save.dc !== null;
-export const rollTotal = ({ bonus }: SaveRow, roll: string | undefined) => validRoll(roll) && bonus !== undefined ? Number(roll) + bonus : undefined;
+export const rollTotal = ({ bonus, final }: SaveRow, roll: string | undefined) => validRoll(roll, final) && bonus !== undefined ? Number(roll) + (final ? 0 : bonus) : undefined;
 
 /** The answer to a check as it stands. One given to an earlier form of it counts for nothing. */
 export const answerFor = (answers: SaveAnswers, { key, signature }: SaveRow): SaveAnswer | undefined =>
   answers[key]?.signature === signature ? answers[key] : undefined;
-export const isInvalid = (answer: SaveAnswer | undefined) => !!answer?.roll && !validRoll(answer.roll);
+export const isInvalid = (answer: SaveAnswer | undefined) => !!answer?.roll && !validRoll(answer.roll, answer.final);
 
 const isGiven = ({ outcome, roll }: SaveAnswer) => !!outcome || !!roll;
 export const isAnswered = (answer: SaveAnswer | undefined) => !!answer && isGiven(answer);
@@ -66,12 +69,11 @@ export function answer(answers: SaveAnswers, rows: SaveRow[], outcome?: SaveOutc
   return next;
 }
 
-/** A typed d20 answers the check by its total. Anything that is no d20 leaves it open. */
-export function rollFor(answers: SaveAnswers, row: SaveRow, text: string): SaveAnswers {
-  const roll = text.replace(/\D/g, "").slice(0, 2), { dc } = row.prompt.save;
+export function rollFor(answers: SaveAnswers, row: SaveRow, text: string, detail?: string): SaveAnswers {
+  const roll = text.trim().replace("−", "-"), { dc } = row.prompt.save;
   if (!roll) return answer(answers, [row]);
   const total = rollTotal(row, roll);
-  return { ...answers, [row.key]: { signature: row.signature, roll,
+  return { ...answers, [row.key]: { signature: row.signature, roll, final: row.final, detail,
     ...(total !== undefined && dc !== null && { outcome: total >= dc ? "success" as const : "failure" as const }) } };
 }
 

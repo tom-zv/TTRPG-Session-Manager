@@ -1,3 +1,4 @@
+import { creatureRolls } from "shared/domain/encounters/dnd5e/combat/rollsNow.js";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
@@ -87,6 +88,8 @@ async function open(board: DnD5eEncounterState, width = 390, { controls = [SEREN
     templateId, name: NAMES[instanceId], role: instanceId < 2 ? "pc" : "creature", controllerUserIds: now.includes(instanceId) ? [2] : [9], controllerRevision: now.includes(instanceId) === controls.includes(instanceId) ? 3 : revision, createdAt: "2026-01-01", source: "MM",
     hp: 10, ac: 15, speeds: { walk: 30 }, saves: { dex: "+2", con: "+2", wis: "+4" }, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 12, cha: 10 } }));
   server.use(
+    http.get("/api/dnd5e/encounters/7/numbers", () => json({ members: templates(controls).slice(0, 2).map((template, instanceId) =>
+      ({ instanceId, ac: template.ac, rolls: creatureRolls(template) })) })),
     http.get("/api/users/me/preferences", () => json({ preferences: {} })),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: templates(controls) })),

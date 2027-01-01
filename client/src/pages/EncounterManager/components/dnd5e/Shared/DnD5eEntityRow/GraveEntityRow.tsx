@@ -84,6 +84,7 @@ const GraveEntityRowComponent: React.FC<GraveEntityRowProps> = ({
         {status === "stable" && <EntityVitalBadge status={status} />}
         {showDeathSaves && (
           <DeathSaveTracker
+            card={entity.rolls?.death}
             entityName={entityName}
             successes={entity.deathSaveSuccesses}
             failures={entity.deathSaveFailures}

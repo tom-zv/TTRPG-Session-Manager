@@ -1,4 +1,6 @@
-import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useState, useRef, type ReactNode } from "react";
+import { rollD20, saveDice } from "../../Shared/UseAction/saves.js";
+import { hitCallText } from "src/pages/Compendium/components/ArmorCard/HitCard.js";
 import { FiShield } from "react-icons/fi";
 import { EffectBoard } from "../../Shared/Effects/useEffectPicker.js";
 import { once } from "../../Shared/PlayerActions/PlayerDraftParts.js";
@@ -21,10 +23,10 @@ export function SaveList({ rows, marks, outcome }: { rows: SaveRow[]; marks: Sav
       {group.length > 1 && <GroupBar rows={group} marks={marks} />}
       {group.map(row => {
         const given = answerFor(answers, row), off = outcome.canceled.has(row.key), gone = outcome.gone.has(row.key);
-        return <SaveLine key={row.key} row={row} inactive={off} changed={given?.changed} note={[lineFor(board, row, answers, outcome), !off && !gone && rollable(row) && row.exhaustion && `Exhaustion ${row.exhaustion} is not included`].filter(Boolean).join(" · ")}
+        return <SaveLine key={row.key} row={row} inactive={off} changed={given?.changed} note={[lineFor(board, row, answers, outcome), !off && !gone && row.guidance, given?.detail].filter(Boolean).join(" · ")}
           bad={!off && isInvalid(given)}>
           <div className={styles.controls}>
-            {rollable(row) && <Die row={row} marks={marks} disabled={busy || off} />}
+            {rollable(row) && <Die key={row.signature} row={row} marks={marks} disabled={busy || off} />}
             <div className={styles.pick}>
               {CHOICES.map(choice => (choice !== "later" || row.prompt.status === "due") &&
                 <button key={choice} type="button" data-choice={choice} disabled={busy || off} aria-pressed={!off && given?.outcome === choice}
@@ -62,8 +64,18 @@ function GroupBar({ rows, marks }: { rows: SaveRow[]; marks: SaveMarks }) {
 
 function Die({ row, marks, disabled }: { row: SaveRow; marks: SaveMarks; disabled: boolean }) {
   const given = answerFor(marks.answers, row), total = rollTotal(row, given?.roll);
-  return <div className={styles.die}>
-    <input type="text" inputMode="numeric" autoComplete="off" maxLength={2} placeholder="d20" data-roll aria-label={`d20 for ${row.label}`}
+  const [ticked, setTicked] = useState<string[]>([]);
+  const { dice, card } = row, label = row.final ? "Total" : "d20";
+  return <>
+    {dice && card && card.calls.map(call => call.amount !== undefined && <label key={call.key}>
+      <input type="checkbox" disabled={disabled} checked={ticked.includes(call.key)} onChange={event => setTicked(event.target.checked
+        ? [...ticked, call.key] : ticked.filter(key => key !== call.key))} />{hitCallText(call, "to save")}</label>)}
+    {dice && card && <button type="button" disabled={disabled} onClick={once(() => {
+      const result = rollD20(saveDice(card, ticked, dice.keep));
+      marks.roll(row, String(row.final ? result.total : result.natural), result.text);
+    })}>Roll</button>}
+    <div className={styles.die}>
+    <input type="text" inputMode={row.final ? "text" : "numeric"} autoComplete="off" maxLength={row.final ? undefined : 2} placeholder={label} data-roll aria-label={`${label} for ${row.label}`}
       aria-invalid={isInvalid(given) || undefined} disabled={disabled} value={given?.roll ?? ""} onChange={event => marks.roll(row, event.target.value)}
       onKeyDown={event => {
         if (event.key !== "Enter") return;
@@ -75,7 +87,8 @@ function Die({ row, marks, disabled }: { row: SaveRow; marks: SaveMarks; disable
         next?.select();
       }} />
     <output>{total !== undefined && `= ${total}`}</output>
-  </div>;
+    </div>
+  </>;
 }
 
 /** One save of the turn that ends, or one that waits. */

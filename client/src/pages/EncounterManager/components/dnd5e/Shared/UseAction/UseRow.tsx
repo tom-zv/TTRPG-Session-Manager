@@ -13,6 +13,7 @@ import { titleCase } from "../Effects/effectText.js";
 import type { Board } from "../Effects/useEffectPicker.js";
 import { AmountLine, MARKS, resultLabel, TypeSelect } from "./Fields.js";
 import { conditionOptions, conditionPicks, endOptions, type Outcome } from "./outcomes.js";
+import { rollNotes, type RollCard } from "shared/domain/dnd5e/rollNumbers.js";
 import { evasionText, rollD20, saveOutcome, type D20 } from "./saves.js";
 import { lowers } from "shared/domain/encounters/dnd5e/useAction/hits.js";
 import { isPcUnarmedStrike } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
@@ -47,7 +48,7 @@ function WeaponPick({ viewer, member, name, value, change }: { viewer: Board["vi
  * `first` of its target, a line also tells what everything on that target does together.
  */
 export function UseRow({ form, rows, resolved, told, repeat, first, number, save }: {
-  form: Form; rows: RowDraft[]; resolved?: ResolvedRow; told?: Outcome; repeat?: boolean; first: boolean; number?: number; save?: { detail: string; dice?: D20 };
+  form: Form; rows: RowDraft[]; resolved?: ResolvedRow; told?: Outcome; repeat?: boolean; first: boolean; number?: number; save?: { detail: string; dice?: D20; card?: RollCard; ticked: string[]; choose: (keys: string[]) => void };
 }) {
   const { rules, use, scale, isGm } = form;
   const [row] = rows;
@@ -112,7 +113,8 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
       <div className={s.identity}><strong>{name}{!test && rows.length > 1 && ` × ${rows.length}`}</strong>
         {attack && isGm && member && <span>AC <ArmorValue ac={member.ac} card={member.armorCard} />{sentAc !== undefined && sentAc !== member.ac && ` now, ${sentAc} when sent`}</span>}
         {(row.rolled ?? save?.detail) && <span>{row.rolled?.text ?? save?.detail}</span>}
-        {!row.rolled && !outcome && dice && (dice.dice?.length || attack && form.attackAt(row.step) === undefined) ? <span>{attackText(dice.bonus, { dice: [...dice.dice ?? []] })}</span> : null}
+        {save?.card && <small>{rollNotes(save.card, !save.dice)}</small>}
+        {!save && !row.rolled && !outcome && dice && (dice.dice?.length || attack && form.attackAt(row.step) === undefined) ? <span>{attackText(dice.bonus, { dice: [...dice.dice ?? []] })}</span> : null}
         {save && test?.kind === "save" && test.ability === "dex" && results.some(result => result.kind === "damage" && result.half) && member && <Evasion viewer={form.board.viewer} member={member} />}</div>
       {test && form.mayMark(row) && <div className={s.marks} data-open={!outcome || undefined} role="group" aria-label={`Result for ${name}`}>
         {MARKS[test.kind].map(mark => <button key={mark.outcome} type="button" data-mark={mark.outcome} aria-pressed={outcome === mark.outcome}
@@ -133,6 +135,9 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
         }} />
       </>}
     </div>
+    {save?.dice && !outcome && save.card?.calls.map(call => call.amount !== undefined && <label key={call.key} className={s.tick}>
+      <input type="checkbox" checked={save.ticked.includes(call.key)} onChange={event => save.choose(event.target.checked
+        ? [...save.ticked, call.key] : save.ticked.filter(key => key !== call.key))} />{hitCallText(call, "to save")}</label>)}
     {[...conditions].map(([condition, all]) => <label key={condition} className={s.tick}><input type="checkbox" checked={all.every(({ at }) => counts(at))} onChange={event =>
       change({ results: { ...row.results, ...Object.fromEntries(all.map(({ at }) => [at, { ...row.results?.[at], applies: event.target.checked || undefined }])) } })} />{conditionText(all.map(({ result }) => result), rules.effect)}</label>)}
     {calls.map(({ key, text, amount }) => amount === undefined ? <p key={key} className={s.hint}>{text}</p>

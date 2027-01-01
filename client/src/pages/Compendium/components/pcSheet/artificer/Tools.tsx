@@ -3,6 +3,7 @@ import type { PcInventoryRow, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { ARTISAN_TOOLS } from "shared/domain/encounters/dnd5e/pcTools.js";
 import { planName, signed, transformedTool } from "shared/domain/encounters/dnd5e/artificer/rules.js";
 import { activeMagicTool, toolUse } from "shared/domain/encounters/dnd5e/artificer/tools.js";
+import { rollNotes, rollText } from "shared/domain/dnd5e/rollNumbers.js";
 import { checkTerms, trainedTools } from "shared/domain/encounters/dnd5e/artificer/toolChecks.js";
 import { Act, Entry, fits, namedChoice, NumberField, Pick, type Desk } from "./Controls.js";
 import styles from "./Workshop.module.css";
@@ -57,6 +58,7 @@ function Utilize({ desk }: { desk: Desk }) {
   const [action, setAction] = useState<string>();
   const [skill, setSkill] = useState<PcSkill | "">("");
   const [first, setFirst] = useState<number>();
+  const [final, setFinal] = useState<number>();
   const [second, setSecond] = useState<number>();
   const { sheet } = desk;
   const list = trainedTools(sheet, desk.owner);
@@ -68,7 +70,8 @@ function Utilize({ desk }: { desk: Desk }) {
   });
   const terms = checkTerms(sheet, tool, skill && options.includes(skill) ? skill : undefined);
   const [task, dc] = tool.uses.find(([key]) => key === action) ?? tool.uses[0];
-  const total = fits(first, 1, 20) && (!terms.advantage || fits(second, 1, 20))
+  const manual = !!(terms.card.dice.length || terms.card.calls.length);
+  const total = manual ? final : fits(first, 1, 20) && (!terms.advantage || fits(second, 1, 20))
     ? Math.max(first, terms.advantage ? second! : first) + terms.bonus : undefined;
   return (
     <Entry title="Tool check" meta="Utilize action">
@@ -81,10 +84,13 @@ function Utilize({ desk }: { desk: Desk }) {
       <p>{tool.ability.toUpperCase()} {signed(terms.modifier)} · {terms.expert ? "Expertise" : "Proficiency"} +{terms.proficiency}
         {terms.other ? ` · Other ${signed(terms.other)}` : ""}{terms.advantage && " · Advantage"}</p>
       <div className={styles.fields}>
+        {manual ? <NumberField label="Final total" min={-100} max={200} value={final} change={setFinal} /> : <>
         <NumberField label="d20" min={1} max={20} value={first} change={setFirst} />
         {terms.advantage && <NumberField label="Second d20" min={1} max={20} value={second} change={setSecond} />}
+        </>}
       </div>
-      <p role="status">{total === undefined ? `Roll ${terms.advantage ? "twice and take the higher" : "once"} · ${signed(terms.bonus)} vs DC ${dc}`
+      <small>{rollNotes(terms.card)}</small>
+      <p role="status">{total === undefined ? `Roll ${terms.advantage ? "twice and take the higher" : "once"} · ${rollText(terms.card)} vs DC ${dc}`
         : `${total} vs DC ${dc} · ${total >= dc ? "Success" : "Failure"}`}</p>
     </Entry>
   );

@@ -191,7 +191,7 @@ export function useTurnReview(options: Options) {
   const marks: SaveMarks = {
     answers: work.answers, busy, lost: work.lost,
     choose: (chosen, outcome) => mark(answers => answer(answers, chosen, outcome)),
-    roll: (row, text) => mark(answers => rollFor(answers, row, text)),
+    roll: (row, text, detail) => mark(answers => rollFor(answers, row, text, detail)),
     fill: chosen => mark(answers => failBlanks(answers, chosen)),
     unfill: chosen => mark(answers => answer(answers, filledIn(answers, chosen))),
   };
@@ -231,7 +231,7 @@ export interface SaveMarks {
   /** How many answers went with a check that is gone. */
   lost: number;
   choose: (rows: SaveRow[], outcome?: SaveOutcome) => void;
-  roll: (row: SaveRow, text: string) => void;
+  roll: (row: SaveRow, text: string, detail?: string) => void;
   fill: (rows: SaveRow[]) => void;
   unfill: (rows: SaveRow[]) => void;
 }

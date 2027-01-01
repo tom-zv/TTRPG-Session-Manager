@@ -1,3 +1,5 @@
+import { rollNotes, rollText } from "shared/domain/dnd5e/rollNumbers.js";
+import { hitAmountText } from "shared/domain/dnd5e/statChange.js";
 import { Fragment } from "react";
 import { FiChevronDown, FiChevronUp } from "react-icons/fi";
 import type { PcAbility, PcCalculatedModifier, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
@@ -29,6 +31,8 @@ export function formatModifier(value: number | string): string {
   return value < 0 ? `−${Math.abs(value)}` : `+${value}`;
 }
 
+export const modifierText = (value: PcCalculatedModifier) => typeof value.total === "string" ? value.total : rollText(value.card);
+
 function RankMark({ rank }: { rank: PcRank }) {
   const mark = RANK_MARKS[rank];
   if (!mark) return <span className={styles.mark} aria-hidden="true" />;
@@ -55,7 +59,7 @@ export function RankLegend() {
  */
 export function AbilitiesAndSaves() {
   const { sheet } = usePcSheetAdapter();
-  const { abilities, saves } = sheet.calculated;
+  const { abilities, saves, checks } = sheet.calculated;
   return (
     <table className={styles.abilityTable}>
       <thead>
@@ -76,6 +80,8 @@ export function AbilitiesAndSaves() {
         </tr>
       </tbody>
       <tbody>
+        {ABILITY_ORDER.some(key => checks[key].total !== abilities[key].modifier || checks[key].card.dice.length || checks[key].card.calls.length) &&
+          <tr><td colSpan={6}>Checks · {ABILITY_ORDER.map(key => `${key.toUpperCase()} ${modifierText(checks[key])}`).join(" · ")}</td></tr>}
         {infinitusSaves(sheet.build, sheet.inventory.items) && <tr>
           <td colSpan={ABILITY_ORDER.length} className={styles.muted}>Grimoire Infinitus · Advantage against spells and magical effects</td>
         </tr>}
@@ -87,11 +93,18 @@ export function AbilitiesAndSaves() {
             const save = saves[ability];
             return (
               <td key={ability} className={styles.abilitySave} data-proficient={save.rank !== "none" || undefined}>
-                {save.rank !== "none" && <RankMark rank={save.rank} />} {formatModifier(save.total)}<ArmorRoll ability={save.ability} />
+                {save.rank !== "none" && <RankMark rank={save.rank} />} {modifierText(save)}<ArmorRoll ability={save.ability} />
               </td>
             );
           })}
         </tr>
+        {["Checks", "Saves"].map((label, index) => {
+          const rows = index ? saves : checks;
+          const notes = Map.groupBy(ABILITY_ORDER, key => rollNotes(rows[key].card));
+          return [...notes].map(([text, keys]) => text && <tr key={label + text}><td colSpan={6} className={styles.muted}>
+            {label}{keys.length < 6 && ` (${keys.join(", ").toUpperCase()})`} · {text}
+          </td></tr>);
+        })}
       </tbody>
     </table>
   );
@@ -103,7 +116,7 @@ function ModifierExplanation({ title, value }: { title: string; value: PcCalcula
   return (
     <article className={styles.featurePreview}>
       <header>
-        <strong>{title} {formatModifier(value.total)}</strong>
+        <strong>{title} {modifierText(value)}</strong>
         <span className={styles.muted}>{ABILITY_NAMES[value.ability]}</span>
       </header>
       <dl className={styles.breakdown}>
@@ -117,10 +130,10 @@ function ModifierExplanation({ title, value }: { title: string; value: PcCalcula
             <dd>{formatModifier(value.adjustment)}</dd>
           </>
         )}
-        {value.grantedBy?.map((bonus, index) => (
+        {value.card.counts.map((bonus, index) => (
           <Fragment key={index}>
             <dt>{bonus.source}</dt>
-            <dd>{formatModifier(bonus.amount)}</dd>
+            <dd>{hitAmountText(bonus.amount)}</dd>
           </Fragment>
         ))}
         {value.override !== undefined && (
@@ -130,6 +143,8 @@ function ModifierExplanation({ title, value }: { title: string; value: PcCalcula
           </>
         )}
       </dl>
+      {value.card.calls.map(({ key, source, amount, when }) => <p key={key}>{source} {amount !== undefined && hitAmountText(amount)} {when}</p>)}
+      {value.card.lost.map(({ source, why }, index) => <p key={index}>{source} · {why}</p>)}
       {pcArmorDisadvantage(sheet.calculated, value.ability) && <p>Disadvantage from untrained armor.</p>}
       {value.conditional.map((bonus, index) => (
         <p key={index} className={styles.muted}>
@@ -153,7 +168,7 @@ function SkillRow({ skill, showAbility }: { skill: PcSkill; showAbility: boolean
   return (
     <li className={styles.skillRow} data-trained={trained || undefined} data-rank={value.rank} data-grouped={!showAbility || undefined}>
       <SheetPreview
-        label={`${name} ${formatModifier(value.total)}${disadvantage ? ", Disadvantage from untrained armor" : ""}`}
+        label={`${name} ${modifierText(value)}${disadvantage ? ", Disadvantage from untrained armor" : ""}`}
         closeLabel={`Close ${name}`}
         preview={<ModifierExplanation title={name} value={value} />}
       >
@@ -162,7 +177,7 @@ function SkillRow({ skill, showAbility }: { skill: PcSkill; showAbility: boolean
         {showAbility
           ? <span className={styles.skillAbility}>{value.ability.toUpperCase()}</span>
           : <span className="visually-hidden">{ABILITY_NAMES[value.ability]}</span>}
-        <span className={styles.skillTotal}>{formatModifier(value.total)}</span>
+        <span className={styles.skillTotal}>{modifierText(value)}</span>
       </SheetPreview>
     </li>
   );
@@ -242,7 +257,7 @@ export function ProficientSkillSummary() {
       <span className={styles.muted}>Proficient: </span>
       {trained.length === 0
         ? "none"
-        : trained.map(skill => `${skillName(skill)} ${formatModifier(sheet.calculated.skills[skill].total)}${pcArmorDisadvantage(sheet.calculated, sheet.calculated.skills[skill].ability) ? " (Disadvantage)" : ""}`).join(", ")}
+        : trained.map(skill => `${skillName(skill)} ${modifierText(sheet.calculated.skills[skill])}${pcArmorDisadvantage(sheet.calculated, sheet.calculated.skills[skill].ability) ? " (Disadvantage)" : ""}`).join(", ")}
     </p>
   );
 }
@@ -262,7 +277,7 @@ export function StickySaves({ open, onToggle, detailsId }: { open: boolean; onTo
           {ABILITY_ORDER.map(ability => (
             <li key={ability} className={styles.stickySave} data-proficient={saves[ability].rank !== "none" || undefined}>
               <abbr title={`${ABILITY_NAMES[ability]} save`}>{ability.toUpperCase()}</abbr>
-              <span>{formatModifier(saves[ability].total)}<ArmorRoll ability={saves[ability].ability} /></span>
+              <span>{modifierText(saves[ability])}<ArmorRoll ability={saves[ability].ability} /></span>
             </li>
           ))}
         </ul>

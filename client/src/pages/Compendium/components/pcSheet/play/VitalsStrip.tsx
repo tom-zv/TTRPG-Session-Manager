@@ -12,7 +12,8 @@ import { CommandNote } from "../CommandNote.js";
 import type { PcQuickVitals } from "../PcSheetFrame.js";
 import { useCommand } from "../useCommand.js";
 import { ArmorCard } from "../../ArmorCard/ArmorCard.js";
-import { formatModifier } from "./AbilitiesAndSkills.js";
+import { rollNotes } from "shared/domain/dnd5e/rollNumbers.js";
+import { modifierText } from "./AbilitiesAndSkills.js";
 import { ShieldPick } from "./ShieldPick.js";
 import { SheetPreview } from "./SheetPreview.js";
 import { HpAdjust, HpFields, VitalsPopover } from "./VitalsForm.js";
@@ -253,7 +254,7 @@ export function PlayVitals() {
         <dl className={styles.statBar}>
           <div className={styles.statCell}>
             <dt>Initiative</dt>
-            <dd className={styles.statValue}>{formatModifier(calculated.initiative.total)}<ArmorRoll ability={calculated.initiative.ability} /></dd>
+            <dd className={styles.statValue}>{modifierText(calculated.initiative)}<ArmorRoll ability={calculated.initiative.ability} /><small>{rollNotes(calculated.initiative.card)}</small></dd>
           </div>
           <div className={styles.statCell}>
             <dt>Speed</dt>

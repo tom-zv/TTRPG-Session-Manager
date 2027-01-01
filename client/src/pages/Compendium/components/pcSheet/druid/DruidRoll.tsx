@@ -2,7 +2,9 @@ import { useState } from "react";
 import { readActionFacts } from "shared/domain/encounters/dnd5e/actionFacts.js";
 import { guardianBonus } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
 import type { EntityAction } from "shared/domain/encounters/dnd5e/entity.js";
-import { rollDice } from "src/pages/EncounterManager/components/dnd5e/Shared/dice.js";
+import { rollNotes, type RollCard } from "shared/domain/dnd5e/rollNumbers.js";
+import { hitAmountText } from "shared/domain/dnd5e/statChange.js";
+import { rollDice, rollExtra } from "src/pages/EncounterManager/components/dnd5e/Shared/dice.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { useDruid } from "./DruidControls.js";
@@ -15,21 +17,23 @@ function addBonus(dice: string, amount: number) {
   return amount && roll ? roll[1] + bonus(Number(roll[2] ?? 0) + amount) : dice;
 }
 
-export function Roll({ name, dice, critical, onRoll }: {
-  name: string; dice: string; critical?: boolean; onRoll?: (total: number) => void;
+export function Roll({ name, dice, critical, onRoll, card }: {
+  name: string; dice: string; card?: RollCard; critical?: boolean; onRoll?: (total: number) => void;
 }) {
   const { rollDie } = usePcSheetAdapter();
   const [last, setLast] = useState<{ label: string; result: string }>();
-  const label = `${name} ${dice}`;
+  const label = [name, dice, ...card?.dice.map(hitAmountText) ?? []].join(" ");
   const roll = (crit: boolean) => {
     const { rolls, modifier } = rollDice(dice, crit, rollDie);
-    const total = rolls.reduce((sum, n) => sum + n, modifier);
-    setLast({ label, result: `${crit ? "Critical · " : ""}${rolls.join(" + ")}${bonus(modifier)} = ${total}` });
+    const extra = rollExtra(card?.dice ?? [], rollDie);
+    const total = rolls.reduce((sum, n) => sum + n, modifier) + extra.total;
+    setLast({ label, result: `${crit ? "Critical · " : ""}${rolls.join(" + ")}${bonus(modifier)}${extra.text} = ${total}` });
     onRoll?.(total);
   };
   return <div className={styles.row}>
     <Button size="sm" onClick={() => roll(false)}>{label}</Button>
     {critical && <Button size="sm" variant="ghost" aria-label={`Critical ${name}`} onClick={() => roll(true)}>Crit</Button>}
+    {card && <small>{rollNotes(card)}</small>}
     <output>{last?.label === label && last.result}</output>
   </div>;
 }

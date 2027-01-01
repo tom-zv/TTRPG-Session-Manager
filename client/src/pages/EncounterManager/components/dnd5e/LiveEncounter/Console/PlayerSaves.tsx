@@ -110,12 +110,12 @@ function Check({ row, marks, outcome, board, busy, open, toggle }: {
   const off = outcome.canceled.has(row.key), gone = outcome.gone.has(row.key), bad = !off && isInvalid(given);
   const input = useRef<HTMLInputElement>(null);
   const member = board.members.find(({ instanceId }) => instanceId === prompt.instanceId);
-  const note = bad ? "Enter a roll from 1 to 20."
+  const label = row.final ? "Total" : "d20";
+  const note = bad ? row.final ? "Enter the final total." : "Enter a roll from 1 to 20."
     : off || gone ? lineFor(board, row, marks.answers, outcome)
     : given?.outcome === "dismiss" ? "Remove this check without a result."
     : given?.outcome === "later" ? "Keep in Saves for later."
-    : [total, total !== undefined && given?.outcome && OUTCOMES[given.outcome], lineFor(board, row, marks.answers, outcome),
-      rolls && row.exhaustion && `Exhaustion ${row.exhaustion} is not included`].filter(part => part !== undefined && part !== false && part !== 0).join(" · ");
+    : [total, total !== undefined && given?.outcome && OUTCOMES[given.outcome], lineFor(board, row, marks.answers, outcome)].filter(part => part !== undefined && part !== false && part !== 0).join(" · ");
   const choice = (key: SaveOutcome) => <button type="button" data-result={key} disabled={busy || off} aria-pressed={!off && given?.outcome === key} aria-label={`${OUTCOMES[key]} · ${row.label}`}
     onClick={once(() => marks.choose([row], given?.outcome === key ? undefined : key))}>{OUTCOMES[key]}</button>;
   return <section className={styles.check} role="group" aria-label={row.label} data-save={row.key}>
@@ -123,16 +123,17 @@ function Check({ row, marks, outcome, board, busy, open, toggle }: {
       <small data-future={row.projected || undefined}>{row.projected ? "Turn end" : status === "deferred" ? "Deferred" : "Due now"}</small></div>
     <div className={styles.rule}><span>{what}<small> · {[when, round !== undefined && `Round ${round}`, apart].filter(Boolean).join(" · ")}</small></span>
       <b>{save.ability.toUpperCase()}{modifier && ` ${modifier}`} · {save.dc === null ? "manual DC" : `DC ${save.dc}`}</b></div>
+    {row.guidance && <small>{row.guidance}</small>}
     <div className={styles.buttons}>
       {choice("success")}{choice("failure")}{status === "due" && choice("later")}
       <button type="button" className={styles.more} disabled={busy || off} aria-expanded={open} aria-label={`${rolls ? "Roll entry and more options" : "More options"} · ${row.label}`}
         onClick={once(() => {
           toggle();
           if (!open) setTimeout(() => input.current?.focus());
-        })}>{open ? "Close" : rolls ? "d20" : "More"}</button>
+        })}>{open ? "Close" : rolls ? label : "More"}</button>
     </div>
     {open && !off && <div className={styles.extra}>
-      {rolls && <label>d20 <input ref={input} type="text" inputMode="numeric" maxLength={2} autoComplete="off" aria-label={`d20 for ${row.label}`} aria-invalid={bad || undefined}
+      {rolls && <label>{label} <input ref={input} type="text" inputMode={row.final ? "text" : "numeric"} maxLength={row.final ? undefined : 2} autoComplete="off" aria-label={`${label} for ${row.label}`} aria-invalid={bad || undefined}
         disabled={busy} value={given?.roll ?? ""} onChange={event => marks.roll(row, event.target.value)} /></label>}
       <output>{total !== undefined && `Total ${total}`}</output>
       {choice("dismiss")}

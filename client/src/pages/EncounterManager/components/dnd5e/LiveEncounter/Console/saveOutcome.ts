@@ -56,7 +56,7 @@ function keptConditions(board: Board, next: EffectsState, app: number, ids: numb
 export function lineFor(board: Board | null, row: SaveRow, answers: SaveAnswers, { canceled, gone, after, concentrationLoss }: SavesOutcome): string {
   const given = answerFor(answers, row), { prompt } = row;
   if (canceled.has(row.key)) return "Canceled if the earlier save fails";
-  if (isInvalid(given)) return "Enter 1–20";
+  if (isInvalid(given)) return row.final ? "Enter the final total" : "Enter 1–20";
   if (gone.has(row.key)) return "Goes when its effect ends";
   if (given?.outcome === "later") return "Waits in Pending";
   if (given?.outcome === "dismiss") return "Cleared without a result";

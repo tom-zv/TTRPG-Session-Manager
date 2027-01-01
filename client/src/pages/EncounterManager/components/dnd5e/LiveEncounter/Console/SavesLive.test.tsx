@@ -680,15 +680,15 @@ test("a passed hit does not say that concentration holds when another one ends i
   expect(pending().queryByText("Concentration holds")).toBeNull();
 });
 
-test("a d20 beside an exhausted creature says that exhaustion is not in the bonus", async () => {
+test("repeat and concentration saves include Exhaustion once", async () => {
   const board = waiting();
   board.entityStates[2].exhaustion = 2;
   board.entityStates[1].exhaustion = 1;
   const { user } = await open(board);
   await user.click(button("5 pending"));
-  expect(on(/^Rook .*Roar/).getByText(/ · Exhaustion 2 is not included$/)).toBeVisible();
+  expect(on(/^Rook .*Roar/).getByText(/ · Exhaustion 2 −4$/)).toBeVisible();
   await user.click(on(/Hit 1/).getByRole("button", { name: "Fail" }));
-  expect(on(/Hit 1/).getByText("Concentration ends · Exhaustion 1 is not included")).toBeVisible();
+  expect(on(/Hit 1/).getByText("Concentration ends · Exhaustion 1 −2")).toBeVisible();
   expect(on(/Hit 2/).getByText("Canceled if the earlier save fails")).toBeVisible();
 });
 

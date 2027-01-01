@@ -343,6 +343,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
       {showDeathSaves && (
         <div className={styles.saves} inert={!!targets?.draft}>
           <DeathSaveTracker
+            card={entity.rolls?.death}
             entityName={entityName}
             successes={entity.deathSaveSuccesses}
             failures={entity.deathSaveFailures}

@@ -86,4 +86,11 @@ export function rollReasons(changes: readonly HitReason[]): RollReason[] {
 export const exhaustionRolls = (level = 0): RollReason[] => level > 0 ? [{ source: `Exhaustion ${level}`, running: true,
   rows: [{ kind: "add", to: "save", amount: -2 * level }, { kind: "add", to: "check", amount: -2 * level }] }] : [];
 
+export function rollNotes(card: RollCard, calls = true) {
+  return [...card.counts.map(({ source, amount }) => `${source} ${hitAmountText(amount)}`),
+    ...card.calls.flatMap(({ source, amount, when }) => calls || amount === undefined
+      ? [[source, amount !== undefined && hitAmountText(amount), when].filter(Boolean).join(" ")] : []),
+    ...card.lost.map(({ source, why }) => `${source} · ${why}`)].join(" · ");
+}
+
 export const rollText = ({ total, dice }: AttackCard) => [total < 0 ? `−${-total}` : `+${total}`, ...dice.map(hitAmountText)].join(" ");

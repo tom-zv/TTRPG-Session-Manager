@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { extraAt, isDerived } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
@@ -6,7 +7,7 @@ import { stepName, testText } from "shared/domain/dnd5e/useRulesText.js";
 import { Button } from "src/components/Button/Button.js";
 import { titleCase } from "../Effects/effectText.js";
 import { AmountLine, resultLabel, TargetList, TypeSelect } from "./Fields.js";
-import { rollD20, saveOutcome, savingThrow, signed } from "./saves.js";
+import { rollD20, saveDice, saveOutcome, savingThrow, signed } from "./saves.js";
 import { asksTotal, hasAmount, rolls, totalKey, unique, type RowDraft } from "./useDraft.js";
 import type { Form } from "./formState.js";
 import { UseRow } from "./UseRow.js";
@@ -45,9 +46,14 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const sent = form.reviewing && form.proposal ? dcAt({ rules, dc: form.proposal.dc }, index) : undefined;
   const dcText = dc !== undefined && `DC ${dc}${sent !== undefined && dc !== sent ? ` now, ${sent} when sent` : ""}`;
   const facts = test && [test.kind === "attack" && form.pick.kind === "creatureAction" ? `${titleCase(test.reach)} attack` : testText(test, owner), test.kind === "save" ? dcText : attack !== undefined && signed(attack)].filter(Boolean).join(" · ");
+  const [answers, setAnswers] = useState<Record<string, string[]>>({});
   const savers = test?.kind === "save" && form.isGm ? rows.flatMap(row => {
     const member = form.memberOf(row.target);
-    return member ? [{ row, ...savingThrow(member, test.ability, spell) }] : [];
+    if (!member) return [];
+    const save = savingThrow(member, test.ability, spell);
+    const key = JSON.stringify([index, row.target, save.card]), ticked = answers[key] ?? [];
+    const choose = (keys: string[]) => setAnswers(current => ({ ...current, [key]: keys }));
+    return [{ row, ...save, ticked, choose, dice: save.dice && save.card && saveDice(save.card, ticked, save.dice.keep) }];
   }) : [];
   const markAll = (outcome: "landed" | "resisted") => form.editRows(row => row.step === index ? { outcome, rolled: undefined } : undefined);
   /** Results with the same types to choose from are one roll of the spell, so its type is chosen once, beside the first that is asked. */

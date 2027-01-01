@@ -1,10 +1,12 @@
 import React from "react";
+import { rollNotes, rollText, type RollCard } from "shared/domain/dnd5e/rollNumbers.js";
 import styles from "./DeathSaveTracker.module.css";
 import { useBoardHeld } from "../BoardHold.js";
 
 const PIPS = [1, 2, 3] as const;
 
 type DeathSaveTrackerProps = {
+  card?: RollCard;
   entityName: string;
   successes: number;
   failures: number;
@@ -56,7 +58,7 @@ const PipGroup: React.FC<PipGroupProps> = ({ kind, entityName, count, onSet }) =
 };
 
 /** Three success and three failure pips. Clicking sets the count directly. */
-export const DeathSaveTracker: React.FC<DeathSaveTrackerProps> = ({ entityName, successes, failures, onChange, compact, stable }) => {
+export const DeathSaveTracker: React.FC<DeathSaveTrackerProps> = ({ entityName, successes, failures, onChange, compact, stable, card }) => {
   const held = useBoardHeld();
   if (stable) return onChange && (
     <button type="button" className={styles.clearButton} disabled={held}
@@ -66,6 +68,7 @@ export const DeathSaveTracker: React.FC<DeathSaveTrackerProps> = ({ entityName, 
   );
   return <div className={`${styles.tracker}${compact ? ` ${styles.compact}` : ""}`}>
     <span className={styles.trackerLabel}>Death saves</span>
+    {card && !!(card.counts.length || card.calls.length) && <small>{rollText(card)} · {rollNotes(card)}</small>}
     <PipGroup
       kind="success"
       entityName={entityName}

@@ -1,3 +1,4 @@
+import { modifierText } from "../play/AbilitiesAndSkills.js";
 import { useState } from "react";
 import type { PcSpellId } from "shared/DTO/pcSheets/types.js";
 import type { WizardPayment } from "shared/DTO/pcSheets/wizard.js";
@@ -44,7 +45,7 @@ export function CopySpell({ panel }: { panel: WizardPanel }) {
   const [spell, setSpell] = useState<SpellSummary>();
   const [arcana, setArcana] = useState(Number.NaN);
   const { write, sheet } = panel;
-  const total = sheet.calculated.skills.arcana.total;
+  const total = modifierText(sheet.calculated.skills.arcana);
   const scroll = from === "scroll";
   const dc = 10 + (spell?.level ?? 0);
   const submit = async (payment: WizardPayment) => {
@@ -73,7 +74,7 @@ export function CopySpell({ panel }: { panel: WizardPanel }) {
       {from === "library" && <p>Use your institution’s benefit for a Player’s Handbook spell. It pays half the gold cost.</p>}
       <LearnSpell panel={panel} selected={spell} onPick={setSpell} handbook={from === "library"} volume={from === "volume"} />
       {spell && scroll && <>
-        <p>Intelligence (Arcana) {typeof total === "number" && total >= 0 && "+"}{total} · DC {dc}. The scroll is destroyed on success or failure.</p>
+        <p>Intelligence (Arcana) {total} · DC {dc}. The scroll is destroyed on success or failure.</p>
         <NumberField label="Arcana check total" value={arcana} min={-100} max={200} onChange={setArcana} />
       </>}
       {spell && <PayForWriting key={spell.id} panel={panel} rank={spell.level} kind={from} submit={payment => void submit(payment)}
