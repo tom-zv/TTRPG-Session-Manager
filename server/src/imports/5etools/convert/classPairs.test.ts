@@ -2,6 +2,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcClass, PcClassId } from "shared/DTO/pcSheets/types.js";
+import { pcWithOptionMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { classPrintings } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
+import { castingItemActive, type PcCastingItem } from "shared/domain/encounters/dnd5e/pcCastingItems.js";
+import { evaluatePcPrerequisites, pcPrerequisiteContext } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
+import { goldAlternative, hasStartingPackage, itemLabel, startingBundle, type StartingOwner } from "shared/domain/encounters/dnd5e/startingGear/packages.js";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter } from "./source-filter.js";
@@ -28,8 +36,70 @@ const pairs = (row: PcCatalogImportRow) => (row.content.metadata.groups ?? []).f
 const progression = (row: PcCatalogImportRow) => row.references.flatMap(({ relation, target }) =>
   relation === "progression" || relation === "grant" ? [target.key.split(":")[1].split("|")[0]] : []);
 
-describe.skipIf(!existsSync(join(data, "class/index.json")))("printed replacements and armor models", () => {
+function heldClass(row: PcCatalogImportRow, id: number) {
+  const option: PcCatalogOptionDetail = {
+    id, kind: row.kind, name: row.name, source: row.source, edition: row.edition, origin: "imported",
+    metadata: row.content.metadata, choices: [], sections: [], references: [],
+  };
+  const origin = pcWithOptionMarks(pcBuildOrigin(option), option);
+  const entry: PcClass = { id: String(id) as PcClassId, level: 1, hitDie: 8, origin };
+  return { option, entry };
+}
+
+function equipment({ option, entry }: ReturnType<typeof heldClass>) {
+  const owner: StartingOwner = { part: "firstClass", option, origin: { ...entry.origin, choices: [
+    { key: "tools", selections: ["Flute", "Lute"].map(label => ({ key: label, label })) },
+  ] } };
+  const { questions } = startingBundle(owner, "equipment");
+  const kit = startingBundle(owner, "equipment", questions.map(q => ({ key: q.key, value: q.values[0].key })));
+  return { kit, gold: goldAlternative(owner)?.gp };
+}
+
+describe.skipIf(!existsSync(join(data, "class/index.json")))("printed class options", () => {
   const rows = () => new Map(pinnedRows().map(row => [row.key, row]));
+
+  test("every Warcraft class follows its imported original for levels, duplicate checks, casting items and equipment", () => {
+    const all = rows();
+    const items: PcCastingItem[] = ["sickle", "grimoire", "tool", "devout", "vial", "drum", "concertina", "rod"];
+    const active = (entry: PcClass) => items.filter(castingItem => castingItemActive({
+      name: "Focus", quantity: 1, rowId: "a", itemId: 1, equipped: true, copy: { attuned: true }, rules: { castingItem },
+    }, [entry]));
+    const copies = [...all.values()].filter(row => row.kind === "class" && row.source === "WoW");
+    expect(copies).toHaveLength(13);
+    for (const row of copies) {
+      const [original] = row.upstream.reskinOf as string[];
+      const base = heldClass(all.get("class:" + original.toLowerCase())!, 1);
+      const copy = heldClass(row, 2);
+      const family = classPrintings.find(rule => rule.printing(base.option))!;
+      const context = pcPrerequisiteContext([{ id: copy.entry.id, level: copy.entry.level, identity: copy.option }])!;
+      const level = evaluatePcPrerequisites([[{ kind: "level", minimum: 1, class: base.option }]], context);
+      expect([row.key, family.printing(copy.option), family.holds(copy.entry), level]).toEqual([row.key, true, true, "met"]);
+      expect([row.key, active(copy.entry)]).toEqual([row.key, active(base.entry)]);
+      expect([row.key, equipment(copy)]).toEqual([row.key, equipment(base)]);
+    }
+  });
+
+  test("all revised classes offer their kits, including the instrument, symbol, focuses and book", () => {
+    const classes = [...rows().values()].filter(row => row.kind === "class" && row.edition === "2024");
+    expect(classes).toHaveLength(26);
+    const kits = new Map(classes.map(row => {
+      const { kit, gold } = equipment(heldClass(row, 1));
+      expect([row.key, hasStartingPackage(row.name, row.source), kit.blocked, kit.items.length > 0])
+        .toEqual([row.key, true, undefined, true]);
+      return [row.key, { kit, gold }];
+    }));
+    const check = (name: string, gp: number, gold: number, items: string[], choices: string[] = []) => {
+      const result = kits.get("class:" + name + "|xphb")!;
+      expect(result.kit.questions.flatMap(q => q.values.map(value => value.label))).toEqual(choices);
+      expect(result.kit.items.map(itemLabel)).toEqual(items);
+      expect(result.kit.items.every(item => item.link)).toBe(true);
+      expect([result.kit.coins.gp, result.gold]).toEqual([gp, gold]);
+    };
+    check("bard", 19, 90, ["Leather Armor", "2 × Dagger", "Flute", "Entertainer's Pack"], ["Flute", "Lute"]);
+    check("cleric", 7, 110, ["Chain Shirt", "Shield", "Mace", "Amulet", "Priest's Pack"], ["Amulet", "Emblem", "Reliquary"]);
+    check("sorcerer", 28, 50, ["Spear", "2 × Dagger", "Arcane Focus (Crystal)", "Dungeoneer's Pack"]);
+    check("warlock", 15, 100, ["Leather Armor", "Sickle", "2 × Dagger", "Arcane Focus (Orb)", "Book (Occult Lore)", "Scholar's Pack"]);
+  });
 
   test("every 2014 Cleric domain offers Blessed Strikes against its own level 8 feature, and each row stays valid", () => {
     const all = [...rows().values()];

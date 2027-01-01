@@ -10,7 +10,7 @@ import { pcMartialArtsDie, type PcUnarmedRules } from "./pcUnarmedRules.js";
 import { extraMonkWeapons } from "./pcMonk/kensei.js";
 import { canBePactWeapon, isPcAttackAtHand, pcAttackRow } from "./pcAttackCount.js";
 import { pcItemPickModifiers, pcItemPicks, type PcActiveItemPick } from "./pcItemPicks.js";
-import { castingItemActive } from "./pcCastingItems.js";
+import { castingItemActive, itemClass } from "./pcCastingItems.js";
 import { pcAttackKinds, pcItemHits, weaponKinds, type PcPlainAttack } from "./pcHits.js";
 import {
   fightsAsMonk, hasPcPactRule, isFirearm, isOwnBonus, PC_WEAPON_BONUS_RULES, pcMarkedWeaponAttack, pcPactWeaponHit, pcWeaponHas, pcWeaponUse, type PcWeaponRule,
@@ -47,8 +47,11 @@ type PcItemWielder = Pick<PcBuild, "classes" | "story">;
 /** No alignment entered, or one without the word ("Neutral"), matches nothing. */
 const isWielder = ({ classes, alignment }: ItemWielder, build: PcItemWielder | undefined): boolean =>
   build !== undefined && new RegExp(`\\b${alignment}\\b`, "i").test(build.story.alignment ?? "")
-  && build.classes.some(entry => entry.level > 0
-    && classes.some(name => name.toLowerCase() === entry.origin.name.trim().toLowerCase()));
+  && build.classes.some(entry => {
+    if (entry.level <= 0) return false;
+    const held = (itemClass(entry) ?? entry.origin.name).trim().toLowerCase();
+    return classes.some(name => name.toLowerCase() === held);
+  });
 
 /** An object within reach can illuminate without being equipped. The plate
  * needs both attunement and wear, including when it grants Etherealness. */

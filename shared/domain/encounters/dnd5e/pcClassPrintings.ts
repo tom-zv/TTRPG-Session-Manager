@@ -14,58 +14,78 @@ interface ClassPrinting {
   holds(entry: PcClass, linked?: PcCatalogOptionIdentity | null): boolean;
 }
 
-const druidPrinting = (row: PcCatalogOptionIdentity) => row.kind === "class" && row.origin === "imported"
-  && row.name === "Druid" && (row.source === "XPHB" || row.source === "WoW");
-
-// WoW p38 tells a Mage to use the revised Wizard class.
-const wizardPrinting = (row: PcCatalogOptionIdentity) => row.kind === "class" && row.origin === "imported"
-  && ((row.name === "Wizard" && row.source === "XPHB") || (row.name === "Mage" && row.source === "WoW"));
-
-// WoW pp11–13. Death Knight is the Paladin progression with its oath fixed at creation.
-const paladinPrinting = (row: PcCatalogOptionIdentity) => row.kind === "class" && row.origin === "imported"
-  && ((row.name === "Paladin" && (row.source === "XPHB" || row.source === "WoW"))
-    || row.name === "Death Knight" && row.source === "WoW");
-
-// WoW p65: the Warrior is the revised Fighter under another name.
-const fighterPrinting = (row: PcCatalogOptionIdentity) => row.kind === "class" && row.origin === "imported"
-  && ((row.name === "Fighter" && row.source === "XPHB") || (row.name === "Warrior" && row.source === "WoW"));
-
 export const FIGHTER_MARK = PC_EFFECT_MARK + "fighter=";
-
-/** Neither class has another rule of its own to be recognised by once the catalog link is hidden. */
-export const fighterMarks = (option: PcCatalogOptionDetail): string[] =>
-  fighterPrinting(option) ? [FIGHTER_MARK + option.source] : [];
-
-// WoW p55 directs the player to the revised Rogue.
-const roguePrinting = (row: PcCatalogOptionIdentity) => row.kind === "class" && row.origin === "imported"
-  && row.name === "Rogue" && (row.source === "XPHB" || row.source === "WoW");
-
-export const ROGUE_MARK = PC_EFFECT_MARK + "rogue=";
-export const rogueMarks = (option: PcCatalogOptionDetail): string[] =>
-  roguePrinting(option) ? [ROGUE_MARK + option.source] : [];
-
-// WoW p58: the Shaman follows the revised Barbarian progression.
-const barbarianPrinting = (row: PcCatalogOptionIdentity) => row.kind === "class" && row.origin === "imported"
-  && ((row.name === "Barbarian" && row.source === "XPHB") || (row.name === "Shaman" && row.source === "WoW"));
-
-/** Its book still tells a Shaman from a Barbarian once the link is hidden. */
 export const BARBARIAN_MARK = PC_EFFECT_MARK + "barbarian=";
-export const barbarianMarks = (option: PcCatalogOptionDetail): string[] =>
-  barbarianPrinting(option) ? [BARBARIAN_MARK + option.source] : [];
+export const RANGER_MARK = PC_EFFECT_MARK + "ranger=";
+const DEMON_HUNTER_SUBCLASS = RANGER_MARK + "Demon Hunter subclass";
 
-// WoW pp16–17, 34–36. Both variants follow the revised Ranger, but the book alone cannot tell them apart.
-const rangerNames = ["Ranger", "Hunter", "Demon Hunter"];
 export const demonHunterPrinting = (row?: PcCatalogOptionIdentity | null) =>
   row?.kind === "class" && demonHunterOption(row);
 
-const rangerPrinting = (row: PcCatalogOptionIdentity) => demonHunterPrinting(row)
-  || row.kind === "class" && row.origin === "imported"
-    && (row.name === "Ranger" && row.source === "XPHB" || row.name === "Hunter" && row.source === "WoW");
+/** A class with no separate rule mark records the source on acquisition and Update. */
+function revised(base: string, copies: string[], mark: string | ((entry: PcClass, names: string[]) => boolean),
+  extra?: ClassPrinting["printing"]) {
+  const names = [...new Set([base, ...copies])];
+  const matches = (name: string, source?: string) =>
+    source === "XPHB" && name === base || source === "WoW" && copies.includes(name);
+  const printing = (row: PcCatalogOptionIdentity) => extra?.(row) || row.kind === "class" && row.origin === "imported"
+    && matches(row.name, row.source);
+  const holds = (entry: PcClass, linked?: PcCatalogOptionIdentity | null) =>
+    (typeof mark === "string" ? !!entry.origin.applied?.some(value => value === mark + "XPHB" || value === mark + "WoW") : mark(entry, names))
+    || (!!linked && linked.id === entry.origin.catalogId && printing(linked));
+  return { base, copies, names, matches, printing, holds, prefix: typeof mark === "string" ? mark : undefined };
+}
 
-export const RANGER_MARK = PC_EFFECT_MARK + "ranger=";
-const DEMON_HUNTER_SUBCLASS = RANGER_MARK + "Demon Hunter subclass";
+// WoW pp16–17, 34–36. The book alone cannot tell the two Ranger variants apart.
+const ranger = revised("Ranger", ["Hunter", "Demon Hunter"],
+  (entry, names) => names.some(name => entry.origin.applied?.includes(RANGER_MARK + name)), demonHunterPrinting);
+
+/** Reviewed class copies only. Borrowing subclasses does not make two classes the same. */
+const revisedPrintings = [
+  revised("Barbarian", ["Shaman"], BARBARIAN_MARK), // WoW p58
+  revised("Cleric", ["Priest"], PC_EFFECT_MARK + "cleric="),
+  revised("Druid", ["Druid"], ({ origin }) =>
+    !!origin.applied?.some(mark => mark === PC_DRUID_MARK + "XPHB" || mark === PC_DRUID_MARK + "WoW")),
+  revised("Fighter", ["Warrior"], FIGHTER_MARK), // WoW p65
+  revised("Monk", ["Monk"], entry => holdsMonk(entry), monkPrinting), // Also covers the PHB Monk.
+  // WoW pp11–13. Death Knight takes a fixed oath at creation.
+  revised("Paladin", ["Paladin", "Death Knight"], ({ origin }) =>
+    !!origin.applied?.some(mark => mark === PALADIN_MARK + "paladin" || mark === PALADIN_MARK + "deathKnight")),
+  ranger,
+  revised("Rogue", ["Rogue"], PC_EFFECT_MARK + "rogue="), // WoW p55
+  revised("Sorcerer", ["Evoker"], PC_EFFECT_MARK + "sorcerer="),
+  revised("Warlock", ["Warlock"], PC_EFFECT_MARK + "warlock="),
+  revised("Wizard", ["Mage"], entry => isWizard(entry)), // WoW p38
+];
+
+/** The class picker and save both need a resolved printing or its saved mark. */
+export const classPrintings: readonly ClassPrinting[] = [
+  { names: ["Artificer"], printing: artificerPrinting, holds: holdsArtificer },
+  ...revisedPrintings,
+];
+
+/** Import keys are lower-case. Call only with a resolved class identity, never a subclass. */
+export function warcraftBase(name: string) {
+  const key = name.trim().toLowerCase();
+  return revisedPrintings.find(row => row.copies.some(copy => copy.toLowerCase() === key))?.base;
+}
+
+/** Only the reviewed, case-sensitive catalog names can offer equipment. */
+export function startingClassName(name: string, source?: string) {
+  if (source === "EFA" && name === "Artificer" || source === "XPHB" && name === "Bard") return name;
+  return revisedPrintings.find(row => row.matches(name, source))?.base;
+}
+
+export const classMarkPrefixes = revisedPrintings.flatMap(row => row.prefix ?? []);
+
+export function classMarks(option: PcCatalogOptionDetail): string[] {
+  if (option.kind !== "class") return [];
+  const prefix = revisedPrintings.find(row => row.prefix && row.printing(option))?.prefix;
+  return prefix ? [prefix + option.source] : [];
+}
+
 export const rangerMarks = (option: PcCatalogOptionDetail): string[] =>
-  demonHunterSubclass(option) ? [DEMON_HUNTER_SUBCLASS] : rangerPrinting(option) ? [RANGER_MARK + (demonHunterPrinting(option) ? "Demon Hunter" : option.name)] : [];
+  demonHunterSubclass(option) ? [DEMON_HUNTER_SUBCLASS] : ranger.printing(option) ? [RANGER_MARK + (demonHunterPrinting(option) ? "Demon Hunter" : option.name)] : [];
 
 export const holdsDemonHunter = (entry: PcClass, linked?: PcCatalogOptionIdentity | null) =>
   entry.origin.applied?.includes(RANGER_MARK + "Demon Hunter")
@@ -83,43 +103,3 @@ export function pcClassPoolReady(entry: PcClass | undefined, key: string | undef
   return !!subclass?.applied?.includes(DEMON_HUNTER_SUBCLASS) || subclass?.book === "WoW"
     || (subclass?.book === undefined && subclass?.catalogId !== undefined);
 }
-
-/** An acquired mark survives losing catalog access. A name or book alone never identifies a printing. */
-export const classPrintings: readonly ClassPrinting[] = [
-  { names: ["Artificer"], printing: artificerPrinting, holds: holdsArtificer },
-  {
-    names: ["Paladin", "Death Knight"], printing: paladinPrinting,
-    holds: ({ origin }, linked) => !!origin.applied?.some(mark => mark === PALADIN_MARK + "paladin" || mark === PALADIN_MARK + "deathKnight")
-      || (!!linked && linked.id === origin.catalogId && paladinPrinting(linked)),
-  },
-  {
-    names: ["Fighter", "Warrior"], printing: fighterPrinting,
-    holds: ({ origin }, linked) => !!origin.applied?.some(mark => mark.startsWith(FIGHTER_MARK))
-      || (!!linked && linked.id === origin.catalogId && fighterPrinting(linked)),
-  },
-  {
-    names: ["Rogue"], printing: roguePrinting,
-    holds: ({ origin }, linked) => !!origin.applied?.some(mark => mark.startsWith(ROGUE_MARK))
-      || (!!linked && linked.id === origin.catalogId && roguePrinting(linked)),
-  },
-  {
-    names: ["Barbarian", "Shaman"], printing: barbarianPrinting,
-    holds: ({ origin }, linked) => !!origin.applied?.some(mark => mark.startsWith(BARBARIAN_MARK))
-      || (!!linked && linked.id === origin.catalogId && barbarianPrinting(linked)),
-  },
-  {
-    names: rangerNames, printing: rangerPrinting,
-    holds: ({ origin }, linked) => rangerNames.some(name => origin.applied?.includes(RANGER_MARK + name))
-      || (!!linked && linked.id === origin.catalogId && rangerPrinting(linked)),
-  },
-  { names: ["Monk"], printing: monkPrinting, holds: holdsMonk },
-  {
-    names: ["Wizard", "Mage"], printing: wizardPrinting,
-    holds: (entry, linked) => isWizard(entry) || (!!linked && linked.id === entry.origin.catalogId && wizardPrinting(linked)),
-  },
-  {
-    names: ["Druid"], printing: druidPrinting,
-    holds: ({ origin }, linked) => !!origin.applied?.some(mark => mark === PC_DRUID_MARK + "XPHB" || mark === PC_DRUID_MARK + "WoW")
-      || (!!linked && linked.id === origin.catalogId && druidPrinting(linked)),
-  },
-];

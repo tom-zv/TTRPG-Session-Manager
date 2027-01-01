@@ -1,5 +1,6 @@
 import type { PcClass, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
-import { classPrintings } from "./pcClassPrintings.js";
+import { classPrintings, warcraftBase } from "./pcClassPrintings.js";
+import { WARCRAFT_MARK } from "./pcWarcraft/identity.js";
 
 // Eligibility to attune is separate from which of the wearer's spells get the bonus.
 const wielders = {
@@ -26,14 +27,22 @@ for (const rank of [1, 2, 3]) {
 
 export const pcCastingItem = (key: unknown) => typeof key === "string" ? castingItems.get(key) : undefined;
 
+/** Saves from before the class-specific mark can still have the server's Warcraft grant. */
+export function itemClass(entry: PcClass) {
+  const marked = classPrintings.find(rule => rule.holds(entry));
+  if (marked) return marked.names[0];
+  const { applied, name, book } = entry.origin;
+  if (book === "WoW" && applied?.includes(WARCRAFT_MARK + "azerothClass")) return warcraftBase(name);
+}
+
 function qualifies(entry: PcClass, item: PcCastingItem) {
   const { name, book, catalogId } = entry.origin;
   if (!entry.level) return false;
-  // The server's Ranger mark survives redaction. A homebrew Hunter can share both name and book.
-  if (item === "sickle" && classPrintings.some(rule => rule.names.includes("Ranger") && rule.holds(entry))) return true;
-  if (catalogId === undefined || !wielders[item].includes(name)) return false;
-  if (name === "Artificer") return book === "EFA" || book === "TCE";
-  return book === "XPHB" || book === "PHB" || (book === "WoW" && ["Druid", "Paladin", "Warlock"].includes(name));
+  if (name === "Artificer") return catalogId !== undefined && (book === "EFA" || book === "TCE") && wielders[item].includes(name);
+  const base = itemClass(entry);
+  if (base) return wielders[item].includes(base);
+  // Earlier core links predate marks. A Warcraft namesake can share both its name and book.
+  return catalogId !== undefined && wielders[item].includes(name) && (book === "XPHB" || book === "PHB");
 }
 
 export function castingItemActive(row: PcInventoryRow, classes: readonly PcClass[]) {

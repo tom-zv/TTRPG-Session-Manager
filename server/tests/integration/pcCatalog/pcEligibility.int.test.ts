@@ -222,6 +222,17 @@ test("explicit options keep printed order and use the award prefix, including a 
   await post({ classes, choice: { ...nested, from: { owner: "class:f" } } }).expect(404);
 });
 
+test("a Warcraft Warlock sees revised invocations at the required level, even after a GM rename", async () => {
+  const { preview } = await setup();
+  const catalogId = await option("Renamed", { kind: "class", source: "WoW", key: "class:warlock|wow" });
+  const invocation = await option("Thirsting Blade", { kind: "optionalFeature", families: ["EI"], rules: [{
+    requires: [], clauses: [{ kind: "level", minimum: 5, class: { name: "Warlock", source: "XPHB" } }],
+  }] });
+  const offered = async (level: number) => ids(await preview({ ids: [invocation], classes: [{ id: "w", level, catalogId }] }));
+  expect(await offered(4)).toEqual([]);
+  expect(await offered(5)).toEqual([invocation]);
+});
+
 test("a renamed subclass uses its canonical short name, class parent and printing, leaving unavailable evidence unknown", async () => {
   const { preview } = await setup();
   const fighter = await option("Renamed fighter", { kind: "class", key: "class:fighter|phb" });

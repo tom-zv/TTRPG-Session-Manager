@@ -28,6 +28,17 @@ test("Ascendant Step respects the printing while Cloak of Flies works across pri
   expect(decide(current(linked(5), { ...linked(5, "Warlock", "PHB"), id: fighter }), cloak)).toBe("unknown");
 });
 
+test("a Warcraft Warlock meets revised invocation levels but not a PHB printing requirement", () => {
+  const wow = (level: number) => current(linked(level, "warlock", "wow"));
+  const needs = (source: string) => [{ requires: [], clauses: [{ kind: "level", minimum: 2, class: { name: "Warlock", source } }] }];
+  expect(decide(wow(2), needs("XPHB"))).toBe("met");
+  expect(decide(wow(4), ascendant)).toBe("unmet");
+  expect(decide(wow(5), ascendant)).toBe("met");
+  expect(decide(wow(5), needs("PHB"))).toBe("unmet");
+  expect(decide(wow(5), needs("WoW"))).toBe("met");
+  expect(decide(current(linked(5)), needs("WoW"))).toBe("unmet");
+});
+
 test("Hill Rune needs Fighter 7 and a linked Rune Knight, including its canonical short name", () => {
   const hill = [{ requires: [1], clauses: [{
     kind: "level", minimum: 7, class: { name: "Fighter" }, subclass: { name: "Rune Knight", source: "TCE" },

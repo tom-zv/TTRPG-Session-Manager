@@ -1,5 +1,6 @@
 import type { PcCatalogChoice, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import type { PcClassId, PcLevelRecord, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import { warcraftBase } from "./pcClassPrintings.js";
 
 type Subject = { name: string; source?: string };
 type Identity = { name: string; source: string; shortName?: string };
@@ -106,9 +107,9 @@ function matches(identity: Identity, required: Subject): boolean {
 }
 
 function matchesClass(identity: Identity, required: Subject): boolean {
-  // WoW p65 uses Fighter levels for Warrior. A requirement naming a printing still needs that printing.
-  return matches(identity, required) || (!required.source && required.name.trim().toLowerCase() === "fighter"
-    && matches(identity, { name: "Warrior", source: "WoW" }));
+  if (matches(identity, required)) return true;
+  const base = identity.source.toLowerCase() === "wow" && warcraftBase(identity.name);
+  return !!base && matches({ name: base, source: "XPHB" }, required);
 }
 
 const minimumResult = ({ min, max }: Range, minimum: number): PcPrerequisiteResult =>

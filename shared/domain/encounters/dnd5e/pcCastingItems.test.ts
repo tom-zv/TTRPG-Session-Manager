@@ -102,6 +102,26 @@ test("the Moon Sickle keeps earlier Rangers and Druids but rejects namesakes and
   expect(result([hunter], [{ ...row, name: "+2 Moon Sickle", itemId: undefined, item: undefined, rules: undefined }]).itemModifiers).toEqual([]);
 });
 
+test.each([
+  ["Priest", "cleric", "effect.cleric=WoW", "devout"],
+  ["Death Knight", "paladin", "effect.paladin=deathKnight", "devout"],
+  ["Evoker", "sorcerer", "effect.sorcerer=WoW", "vial"],
+  ["Mage", "wizard", "effect.wizard=mage", "grimoire"],
+  ["Warlock", "warlock", "effect.warlock=WoW", "rod"],
+] as const)("a marked %s gets the %s bonus with the same spell scope, a namesake gets none", (name, rulesClass, mark, item) => {
+  const owner = { ...caster(name, 33), rulesClass };
+  owner.origin.book = "WoW";
+  const other = caster("Druid", 34);
+  const bonuses = () => result([owner, other], [focus(item)]).spells.filter(spell => spell.name === "Ice")
+    .map(({ attack, dc }) => [attack, dc]);
+  expect(bonuses()).toEqual([[6, 14], [6, 14]]);
+  owner.origin.applied = ["effect.warcraft=azerothClass"];
+  const expected = [[8, 16], item === "devout" ? [8, 16] : [6, 14]];
+  expect(bonuses()).toEqual(expected);
+  owner.origin = { name, applied: [mark] };
+  expect(bonuses()).toEqual(expected);
+});
+
 test("a worn and attuned Amulet affects all spells and stacks once with an applicable class bonus", () => {
   const classes = [caster("Paladin", 33), caster("Druid", 34)];
   const amulet = focus("devout");

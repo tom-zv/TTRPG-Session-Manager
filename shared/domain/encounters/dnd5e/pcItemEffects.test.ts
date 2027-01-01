@@ -316,6 +316,12 @@ describe("spells", () => {
     expect(bonus("neutral good")).toBe(2);
     for (const alignment of [undefined, "", "Neutral", "Lawful Evil"]) expect(bonus(alignment)).toBe(0);
     expect(bonus("Lawful Good", [wizard])).toBe(0);
+    for (const [name, mark] of [["Priest", "effect.cleric=WoW"], ["Death Knight", "effect.paladin=deathKnight"]]) {
+      const copy = { ...cleric, origin: { name, applied: [mark] } };
+      expect(bonus("Lawful Good", [wizard, copy])).toBe(2);
+      expect(bonus("Lawful Evil", [wizard, copy])).toBe(0);
+      expect(bonus("Lawful Good", [wizard, { ...copy, origin: { name, book: "WoW" } }])).toBe(0);
+    }
   });
 
   test("the ability of a species' save DC alone is no spellcasting ability for an item", () => {

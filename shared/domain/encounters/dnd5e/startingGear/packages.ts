@@ -1,6 +1,7 @@
 import { isTextSuggestion, type PcCatalogEquipmentSuggestion, type PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcStartingPackage } from "shared/DTO/pcSheets/startingGear.js";
 import type { PcBuildOrigin, PcCoin, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { startingClassName } from "../pcClassPrintings.js";
 import { ARTISAN_TOOLS, GAMING_SETS, MUSICAL_INSTRUMENTS } from "../pcTools.js";
 
 export type StartingPart = "firstClass" | "background";
@@ -34,11 +35,7 @@ export const emptyBundle = (): StartingBundle => ({ questions: [], items: [], co
 export const startingParts = ["firstClass", "background"] as const;
 
 export const hasStartingPackage = (name: string, source?: string) =>
-  source === "EFA" && name === "Artificer" || source === "XPHB" && ["Barbarian", "Druid", "Fighter", "Monk", "Paladin", "Ranger", "Rogue", "Wizard"].includes(name)
-  // Both WoW routes use the Player's Handbook Paladin, including its starting package.
-  // WoW p65: the Warrior is the Player's Handbook Fighter. WoW p58: the Shaman follows the Barbarian.
-  // Hunter and Demon Hunter use the Ranger kit unchanged, even though Demon Hunter uses an Arcane Focus.
-  || source === "WoW" && ["Paladin", "Death Knight", "Warrior", "Rogue", "Shaman", "Hunter", "Demon Hunter"].includes(name);
+  startingClassName(name, source) !== undefined;
 
 export function startingOrigin(sheet: PcSheet, part: StartingPart) {
   const { build } = sheet;
@@ -131,9 +128,13 @@ function addItem(owner: StartingOwner, entry: PcCatalogEquipmentSuggestion, inde
     return take(label(entry));
   }
   // The printed core trait tables specify the kind of focus and the weapon. Keep the weapon's rules.
-  if (option.source === "XPHB" && owner.part === "firstClass") {
-    if (option.name === "Druid" && key === "druidic focus") return take("Druidic Focus (Quarterstaff)", 1, "Quarterstaff");
-    if (option.name === "Wizard" && key === "quarterstaff") return take("Arcane Focus (Quarterstaff)", 1, "Quarterstaff");
+  if (owner.part === "firstClass") {
+    const base = startingClassName(option.name, option.source);
+    if (base === "Druid" && key === "druidic focus") return take("Druidic Focus (Quarterstaff)", 1, "Quarterstaff");
+    if (base === "Wizard" && key === "quarterstaff") return take("Arcane Focus (Quarterstaff)", 1, "Quarterstaff");
+    if (base === "Sorcerer" && key === "crystal") return take("Arcane Focus (Crystal)", 1, "Crystal");
+    if (base === "Warlock" && key === "orb") return take("Arcane Focus (Orb)", 1, "Orb");
+    if (base === "Warlock" && key === "book") return take("Book (Occult Lore)", 1, "Book");
   }
   // Give ammunition on rows the player can spend one projectile at a time.
   if (option.edition === "2024" && (key === "arrows (20)" || key === "bolts (20)")) {

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { PcStartingChoices, PcStartingPackage } from "shared/DTO/pcSheets/startingGear.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -6,7 +7,7 @@ import { import5eToolsItems } from "src/imports/5etools/5eToolsItemImportService
 import { buildItemImportPlan } from "src/imports/5etools/convert/item-converter.js";
 import { createPlayer } from "../../support/factories.js";
 import { asToken } from "../../support/http.js";
-import { pinnedWorld } from "../../support/pinnedPcCatalog.js";
+import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 
 // Trimmed XPHB records. The gear tests exercise the same conversion used by a larger import.
 const source = "XPHB";
@@ -41,6 +42,26 @@ async function world() {
 }
 
 describe("Player starting gear", () => {
+  test.skipIf(!existsSync(pinnedData))("taking Sorcerer after undoing Evoker cannot pay out a second starting kit", async () => {
+    const app = await pinnedWorld({ classFile: pinnedClasses(["sorcerer", "XPHB"], ["evoker", "WoW"]), throughLevel: 1 });
+    const evoker = await app.option("class", "Evoker");
+    const sorcerer = await app.option("class", "Sorcerer");
+    await app.save(app.levelTo(await app.read(), evoker, 1), app.owner.token).expect(200);
+    const first = await app.read();
+    await app.command({ kind: "startingGear", choices: { firstClass: choose(evoker) }, expected: first.revisions }).expect(200);
+    const gained = await app.read();
+    expect(gained.play.coins.gp).toBe(28);
+    expect(gained.inventory.items.map(item => item.name)).toContain("Arcane Focus (Crystal)");
+    await app.undo(1, [evoker]);
+    await app.save(app.levelTo(await app.read(), sorcerer, 1), app.owner.token).expect(200);
+    const again = await app.read();
+    expect(again.play.startingGear).toEqual({ firstClass: "equipment" });
+    await app.command({ kind: "startingGear", choices: { firstClass: choose(sorcerer, "gold") }, expected: again.revisions }).expect(409);
+    const after = await app.read();
+    expect(after.inventory).toEqual(gained.inventory);
+    expect(after.play.coins).toEqual(gained.play.coins);
+  });
+
   test("both equipment packages and a trinket append to existing inventory, then survive undo and a changed background", async () => {
     const { first, origin, other, replaceInventory, take, command, read, claim, undo, change } = await world();
     await replaceInventory([{ name: "Keepsake", quantity: 1 }]);
