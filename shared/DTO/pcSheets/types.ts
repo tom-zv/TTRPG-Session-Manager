@@ -39,10 +39,7 @@ export type PcEncounterInstanceId = DnD5eEntityState["instanceId"];
 
 export type PcAbility = keyof DnD5eEntityDetails["abilityScores"];
 export type PcSize = typeof PLAYER_CHARACTER_SIZES[number];
-export type PcSkill =
-  | "acrobatics" | "animal handling" | "arcana" | "athletics" | "deception" | "history"
-  | "insight" | "intimidation" | "investigation" | "medicine" | "nature" | "perception"
-  | "performance" | "persuasion" | "religion" | "sleight of hand" | "stealth" | "survival";
+export type PcSkill = typeof import("shared/domain/dnd5e/statChange.js").ROLL_SKILLS[number];
 export type PcRank = "none" | "half" | "proficient" | "expertise";
 export type PcTiming = "action" | "bonus action" | "reaction" | "other";
 

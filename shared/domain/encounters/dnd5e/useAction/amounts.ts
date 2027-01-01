@@ -3,7 +3,7 @@ import { settledHit } from "../../../dnd5e/hitNumbers.js";
 import { settledAmount } from "../../../dnd5e/reasons.js";
 import { printedAmount } from "../pcFeatureValues.js";
 import { withAmounts } from "../../../dnd5e/settledEffect.js";
-import { isArmorChange, isHitChange, type StatChange } from "../../../dnd5e/statChange.js";
+import { isArmorChange, isHitChange, isRollChange, type StatChange } from "../../../dnd5e/statChange.js";
 import type { AddedNumber, Amount, Growing, LastingEffect, UseRules, UseStep } from "../../../dnd5e/useRules.js";
 
 /** What the numbers of a cast grow with. */
@@ -55,7 +55,8 @@ const askedBy = (row: StatChange) => "amount" in row && typeof row.amount === "o
 /** With the numbers of its holder filled in, so that it stays as it was made. What nobody knows is still asked for. */
 export const heldEffect = (effect: LastingEffect, { dice: card, number }: HolderNumbers): LastingEffect => withAmounts(effect, row => {
   if (isArmorChange(row)) return row.kind === "add" && typeof row.amount === "object" ? settledAmount(row.amount, number) : undefined;
-  return isHitChange(row) ? settledHit(row.amount, number, { classLevel: number("classLevel"), printed: printedAmount({ dice: card }) }) : undefined;
+  if (isRollChange(row) && (row.rank || row.only?.proficient)) return;
+  return isHitChange(row) || isRollChange(row) ? settledHit(row.amount, number, { classLevel: number("classLevel"), printed: printedAmount({ dice: card }) }) : undefined;
 });
 
 /** With what was typed for it. Left empty it stays a line for the table to judge. */

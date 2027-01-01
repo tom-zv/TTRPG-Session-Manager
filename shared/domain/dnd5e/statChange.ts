@@ -27,6 +27,7 @@ export type ArmorAdd = {
   when?: string;
   /** Several of a group count once, the strongest. */
   group?: "cover";
+  reach?: number;
 };
 /** A way to work out Armor Class. Only the best one counts. `dexCap`: the most its abilities add. */
 export type ArmorBase = { kind: "base"; to: "ac"; base: number; abilities: HolderAmount["of"][]; dexCap?: number; needs?: WornNeed };
@@ -68,6 +69,31 @@ export type HitChange = {
   of?: "caster";
 };
 
+export const ROLL_SKILLS = ["acrobatics", "animal handling", "arcana", "athletics", "deception", "history", "insight", "intimidation", "investigation", "medicine", "nature", "perception", "performance", "persuasion", "religion", "sleight of hand", "stealth", "survival"] as const;
+const ROLL_STATS = ["save", "check", "initiative", "dc"] as const;
+export type RollChange = {
+  kind: "add"; to: typeof ROLL_STATS[number]; amount: HitAmount;
+  only?: {
+    abilities?: typeof ABILITIES[number][];
+    skills?: typeof ROLL_SKILLS[number][];
+    /** Key of the owner's skill choice. */
+    picked?: string;
+    purpose?: "death" | "concentration" | "passive" | "spell" | "monk" | "druid";
+    /** Use the recipient's proficiency on a skill that has it once. */
+    proficient?: true;
+  };
+  /** A grant competes with training. A plain amount based on proficiency adds to it. */
+  rank?: "full" | "halfUp" | "halfDown";
+  perAttuned?: true;
+  positive?: true;
+  /** Feet from the bearer. */
+  reach?: number;
+  group?: "cover";
+  when?: string;
+  /** Printings of the same rule share a key. */
+  rule?: string;
+};
+
 /** What a magic weapon adds to the attacks made with it. */
 export const weaponBonus = (attack: number, damage = attack): HitChange[] => ([["attack", attack], ["damage", damage]] as const).flatMap(([to, amount]) =>
   amount ? [{ kind: "add" as const, to, amount, only: { with: ["this" as const] } }] : []);
@@ -75,10 +101,11 @@ export const spellAttackBonus = (amount: number): HitChange => ({ kind: "add", t
 export const isSpellAttackBonus = ({ to, only }: HitChange): boolean => to === "attack" && only?.with?.length === 1 && only.with[0] === "spell";
 
 /** What something changes about the creature that has it, for as long as it counts there. */
-export type StatChange = DefenseChange | ArmorChange | HitChange;
+export type StatChange = DefenseChange | ArmorChange | HitChange | RollChange;
 
 export const isDefenseChange = (row: { kind: string }): row is DefenseChange => row.kind === "defense";
 export const isArmorChange = (row: { kind: string; to?: unknown }): row is ArmorChange => row.to === "ac";
+export const isRollChange = (row: { kind: string; to?: unknown }): row is RollChange => ROLL_STATS.some(to => row.to === to);
 export const isHitChange = (row: { kind: string; to?: unknown }): row is HitChange => row.to === "attack" || row.to === "damage";
 
 export const DAMAGE_TYPE_NAMES: readonly string[] = BUILT_IN_VOCABULARY.damageType;
@@ -107,7 +134,7 @@ function validAmount(value: unknown, numbers = NUMBERS): boolean {
 export function validArmorChange(row: unknown): row is ArmorChange {
   if (!isRow(row) || row.to !== "ac" || !oneOf(WORN_NEEDS, row.needs)) return false;
   switch (row.kind) {
-    case "add": return only(row, "kind", "to", "amount", "needs", "when", "group") && validAmount(row.amount)
+    case "add": return only(row, "kind", "to", "amount", "needs", "when", "group", "reach") && (row.reach === undefined || whole(row.reach, 1, 1000)) && validAmount(row.amount)
       && (row.when === undefined || isText(row.when)) && oneOf(["cover"], row.group);
     case "base": return only(row, "kind", "to", "base", "abilities", "dexCap", "needs") && whole(row.base, 0, STAT_CHANGE_LIMITS.base)
       && Array.isArray(row.abilities) && new Set(row.abilities).size === row.abilities.length
@@ -147,6 +174,27 @@ export function validHitChange(row: unknown): row is HitChange {
       && (!("types" in limits) || someOf(DAMAGE_TYPE_NAMES, limits.types)));
 }
 
+export function validRollChange(row: unknown): row is RollChange {
+  if (!isRow(row) || row.kind !== "add" || !ROLL_STATS.some(to => row.to === to)
+    || !only(row, "kind", "to", "amount", "only", "rank", "perAttuned", "positive", "reach", "group", "when", "rule")) return false;
+  const { to, amount, only: limits, rank, reach, group, when, rule } = row;
+  if (!validHitAmount(amount) || to === "dc" && !validAmount(amount)) return false;
+  if (rank !== undefined && (!oneOf(["full", "halfUp", "halfDown"], rank) || !isRow(amount) || amount.of !== "proficiency" || !only(amount, "of")
+    || to !== "check" && to !== "initiative" || when !== undefined || reach !== undefined)) return false;
+  if (reach !== undefined && !whole(reach, 1, 1000) || group !== undefined && (to !== "save" || group !== "cover")
+    || when !== undefined && !isText(when) || rule !== undefined && !isText(rule)
+    || row.perAttuned !== undefined && (row.perAttuned !== true || typeof amount !== "number")
+    || row.positive !== undefined && (row.positive !== true || !isRow(amount) || !("of" in amount))) return false;
+  if (limits === undefined) return true;
+  if (!isRow(limits) || !Object.keys(limits).length || !only(limits, "abilities", "skills", "picked", "purpose", "proficient")) return false;
+  const { abilities, skills, picked, purpose, proficient } = limits;
+  return (abilities === undefined || someOf(ABILITIES, abilities))
+    && (skills === undefined || to === "check" && someOf(ROLL_SKILLS, skills))
+    && (picked === undefined || to === "check" && skills === undefined && isText(picked))
+    && (proficient === undefined || to === "check" && skills !== undefined && proficient === true && isRow(amount) && amount.of === "proficiency")
+    && oneOf(to === "save" ? ["concentration", "death"] : to === "check" ? ["passive"] : to === "dc" ? ["spell", "monk", "druid"] : [], purpose);
+}
+
 function validDefense(row: unknown): row is DefenseChange {
   if (!isRow(row) || row.kind !== "defense" || !only(row, "kind", "mode", "value")) return false;
   const { mode, value } = row;
@@ -159,7 +207,7 @@ export function validStatChanges(input: unknown): input is StatChange[] {
   if (!Array.isArray(input)) return false;
   const seen = new Set<string>();
   return Array.from(input as unknown[]).every(row => {
-    if (!validDefense(row) && !validArmorChange(row) && !validHitChange(row)) return false;
+    if (!validDefense(row) && !validArmorChange(row) && !validHitChange(row) && !validRollChange(row)) return false;
     const key = isDefenseChange(row) ? `${row.mode}:${row.value}` : JSON.stringify(Object.entries(row).sort(([a], [b]) => a < b ? -1 : 1));
     return !seen.has(key) && !!seen.add(key);
   });
@@ -234,13 +282,21 @@ export function armorChangeText(row: ArmorChange, name = "AC"): string {
     const abilities = row.abilities.map(ability => ` + ${ABILITY_SHORT[ability]}`).join("");
     return `${name} ${row.base}${abilities}${row.dexCap === undefined ? "" : ` (max ${row.dexCap})`}${needs}`;
   }
-  return `${name} ${amountText(row.amount)}${needs}${row.group ? " from cover" : ""}${row.when ? `, ${row.when}` : ""}`;
+  return `${name} ${amountText(row.amount)}${needs}${row.reach ? ` within ${row.reach} ft` : ""}${row.group ? " from cover" : ""}${row.when ? `, ${row.when}` : ""}`;
+}
+
+export function rollChangeText({ to, amount, only: limits, when, reach, rank, perAttuned }: RollChange): string {
+  const stat = { save: "Saves", check: "Checks", initiative: "Initiative", dc: "DC" }[to];
+  const scope = limits?.purpose && { death: "Death", concentration: "Concentration", passive: "Passive", spell: "Spell", monk: "Monk", druid: "Druid spell" }[limits.purpose];
+  const what = [scope, limits?.abilities && or.format(limits.abilities.map(key => ABILITY_SHORT[key])), limits?.skills && or.format(limits.skills.map(capitalize)), limits?.picked && "Chosen skill", stat].filter(Boolean).join(" ");
+  const value = rank ? { full: "+ Proficiency Bonus", halfUp: "+ half Proficiency Bonus (round up)", halfDown: "+ half Proficiency Bonus" }[rank] : hitAmountText(amount);
+  return [what, value, perAttuned && "per attuned item", reach && `within ${reach} ft`, limits?.proficient && "if proficient without expertise"].filter(Boolean).join(" ") + (when ? `, ${when}` : "");
 }
 
 /** One phrase for each kind of change: "AC +2", "Resistance to Cold and Fire damage", "Immunity to Frightened". */
 export function statChangeTexts(changes: readonly StatChange[] = []): string[] {
   const defenses = changes.filter(isDefenseChange);
-  return [...changes.filter(isArmorChange).map(row => armorChangeText(row)), ...changes.filter(isHitChange).map(hitChangeText), ...DEFENSE_MODES.flatMap(mode => {
+  return [...changes.filter(isArmorChange).map(row => armorChangeText(row)), ...changes.filter(isHitChange).map(hitChangeText), ...changes.filter(isRollChange).map(rollChangeText), ...DEFENSE_MODES.flatMap(mode => {
     const values = defenses.filter(row => row.mode === mode).map(row => row.value);
     if (!values.length) return [];
     return `${WORDS[mode]} ${mode === "conditionImmune" ? and.format(values.map(capitalize)) : damageText(values)}`;

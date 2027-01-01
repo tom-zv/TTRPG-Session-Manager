@@ -1,0 +1,90 @@
+import { settledHit, type AttackCard, type HitCall, type HitCount, type HitQuestion, type HitReason } from "./hitNumbers.js";
+import { once } from "./reasons.js";
+import { hitAmountText, isRollChange, type RollChange } from "./statChange.js";
+
+type Limits = NonNullable<RollChange["only"]>;
+export interface RollQuestion {
+  to: RollChange["to"];
+  ability?: NonNullable<Limits["abilities"]>[number];
+  skill?: NonNullable<Limits["skills"]>[number];
+  purpose?: Limits["purpose"];
+  rank?: "none" | "half" | "proficient" | "expertise";
+  typed?: boolean;
+  attuned?: number;
+  ignoreCover?: boolean;
+}
+
+export interface RollReason extends HitReason {
+  rows: readonly RollChange[];
+}
+
+interface Part { group?: string }
+export interface RollCard extends AttackCard {
+  own: number;
+  counts: (HitCount & Part)[];
+  calls: (HitCall & Part)[];
+}
+
+export function applies(row: RollChange, { to, skill, ability, purpose, ignoreCover }: RollQuestion): boolean {
+  const { abilities, skills, purpose: needed } = row.only ?? {};
+  return (row.to === to || to === "initiative" && row.to === "check")
+    && !(ignoreCover && row.group === "cover")
+    && (!abilities || !!ability && abilities.includes(ability))
+    && (!skills || !!skill && skills.includes(skill))
+    && (!needed || purpose === needed || needed === "spell" && purpose === "druid");
+}
+
+/** Choices belong to this roll alone. Compare the amounts after selecting, including the bearer's own aura or cover. */
+export function withCalls(card: RollCard, ticked: readonly string[]): RollCard {
+  const lost = [...card.lost];
+  const choices = card.calls.flatMap(({ when: _when, amount, ...call }) => amount !== undefined && ticked.includes(call.key) ? [{ ...call, amount }] : []);
+  const counts = once([...card.counts, ...choices], part => part.group ?? part, ({ amount }) =>
+    typeof amount === "number" ? amount : amount.count * (amount.sides + 1) / 2, ({ source }, why) => lost.push({ source, why }));
+  return { ...card, counts, lost, total: counts.reduce((total, { amount }) => total + (typeof amount === "number" ? amount : 0), card.own),
+    dice: counts.flatMap(({ amount }) => typeof amount === "number" ? [] : [amount]) };
+}
+
+/** Ranks are settled with training before asking for a number. An override includes the permanent terms. */
+export function rollNumber(own: number, question: RollQuestion, reasons: readonly RollReason[], number: HitQuestion["number"] = () => 0): RollCard {
+  const card: RollCard = { own, total: own, dice: [], counts: [], calls: [], lost: [] };
+  const groups = new Map<string, string>();
+  for (const [i, reason] of reasons.entries()) {
+    const { source, rows, id } = reason;
+    for (const [j, row] of rows.entries()) {
+      if (row.rank || !applies(row, question)) continue;
+      if (question.typed && !reason.running) {
+        card.lost.push({ source, why: "the typed number stands for it" });
+        continue;
+      }
+      if (row.only?.proficient && question.rank && question.rank !== "proficient") continue;
+      let amount = settledHit(row.amount, number, reason);
+      if (row.only?.proficient && !question.rank) amount = undefined;
+      if (typeof amount === "number") {
+        if (row.positive) amount = Math.max(0, amount);
+        if (row.perAttuned) amount *= question.attuned ?? 0;
+      }
+      if (amount === 0 || question.purpose === "passive" && (typeof amount !== "number" || row.when)) continue;
+      const key = `${i}.${j}`, same = row.group ?? row.rule ?? id;
+      if (same && !groups.has(same)) groups.set(same, String(groups.size));
+      const group = same && groups.get(same);
+      const part = { key, source, ...(group && { group }) };
+      if (amount === undefined || row.when) {
+        const unknown = amount === undefined && (row.only?.proficient ? "+ proficiency if proficient without expertise" : hitAmountText(row.amount));
+        card.calls.push({ ...part, ...(amount !== undefined && { amount }), when: [unknown, row.when].filter(Boolean).join(", ") });
+      } else card.counts.push({ ...part, amount });
+    }
+  }
+  return withCalls(card, []);
+}
+
+export function rollReasons(changes: readonly HitReason[]): RollReason[] {
+  return changes.flatMap(reason => {
+    const rows = reason.rows.filter(isRollChange);
+    return rows.length ? [{ ...reason, rows }] : [];
+  });
+}
+
+export const exhaustionRolls = (level = 0): RollReason[] => level > 0 ? [{ source: `Exhaustion ${level}`, running: true,
+  rows: [{ kind: "add", to: "save", amount: -2 * level }, { kind: "add", to: "check", amount: -2 * level }] }] : [];
+
+export const rollText = ({ total, dice }: AttackCard) => [total < 0 ? `−${-total}` : `+${total}`, ...dice.map(hitAmountText)].join(" ");

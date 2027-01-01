@@ -1,5 +1,5 @@
 import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
-import { isArmorChange, isHitChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
+import { isArmorChange, isHitChange, isRollChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
 import { recipientEffect } from "./applications.js";
 import type { EffectApplication, EffectsState } from "./effectsState.js";
 
@@ -29,7 +29,7 @@ function sameAs({ snapshot: { name, variant } }: EffectApplication) {
 }
 
 const isForCaster = (row: StatChange) => isHitChange(row) && row.of === "caster";
-const countsInNumber = (row: StatChange) => isArmorChange(row) || isHitChange(row);
+const countsInNumber = (row: StatChange) => isArmorChange(row) || isHitChange(row) || isRollChange(row);
 
 /** What is on the creature, and what it put on others for itself. */
 export function changesNow(
