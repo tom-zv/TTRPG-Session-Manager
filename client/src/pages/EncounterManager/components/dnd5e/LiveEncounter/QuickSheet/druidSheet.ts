@@ -14,10 +14,12 @@ export function liveDruid(sheet: PcSheet, encounterId: number, entity?: DnD5eEnt
   const exhaustionChanged = entity?.exhaustion !== undefined && entity.exhaustion !== sheet.vitals.exhaustion;
   const wizard = sheet.build.classes.some(isWizard);
   const paladin = !!paladinOf(sheet.build);
-  if (!entity || sheet.entity.templateId !== entity.templateId || authority.kind !== "live" || authority.encounterId !== encounterId || authority.instanceId !== entity.instanceId) return sheet;
+  if (!entity || sheet.entity.templateId !== entity.templateId || authority.kind !== "live" || authority.encounterId !== encounterId) return sheet;
   const movement = (current: PcSheet): PcSheet => entity.liveSpeeds ? {
     ...current, calculated: { ...current.calculated, speeds: entity.liveSpeeds, speedCard: entity.speedCard },
   } : current;
+  // A second copy of a character has speeds of its own. The rest of the sheet belongs to the bound one.
+  if (authority.instanceId !== entity.instanceId) return movement(sheet);
   if (!exhaustionChanged && !wizard && !paladin && !sheet.ranger?.beasts && !sheet.ranger?.drake && !artificerOf(sheet.build) && !pcFormUser(sheet.build,
       !!wornGuardian(sheet.inventory.items, sheet.play.druid) || sheet.play.druid?.shape?.form === "guardian")) return movement(sheet);
   const { currentHp, maxHp, tempHp, exhaustion, conditions } = entity;

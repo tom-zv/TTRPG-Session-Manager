@@ -50,6 +50,20 @@ test("a walk-only bonus reaches relative grants once and leaves fixed flight alo
   expect(speed(walk, [boots, climb, swim, fly, reason("Longstrider", add(10))]).modes).toEqual({ walk: 50, climb: 50, swim: 90, fly: 70 });
 });
 
+test("the fastest way to move is chosen with what only the walk gets", () => {
+  const song = reason("Bladesong", { to: "speed", kind: "add", amount: 10, only: { modes: ["walk"] } });
+  const wings = reason("Owlin", { kind: "gives", to: "speed", mode: "fly", amount: "walk" });
+  const boots = reason("Winged Boots", { kind: "gives", to: "speed", mode: "fly", amount: 30 });
+  for (const reasons of [[song, wings, boots], [boots, wings, song]]) {
+    const { modes, card } = speed(walk, reasons);
+    expect(modes).toEqual({ walk: 40, fly: 40 });
+    expect(card.lost.map(line => line.source)).toEqual(["Winged Boots"]);
+  }
+  const fins = reason("Fins", { kind: "gives", to: "speed", mode: "swim", amount: "walk" });
+  expect(speed({ walk: 30, swim: 35 }, [fins, song]).modes.swim).toBe(40);
+  expect(speed({ walk: 30, swim: 45 }, [fins, song]).modes.swim).toBe(45);
+});
+
 test("a changing distance has a unit on every amount", () => {
   expect(speedChangeText({ kind: "add", to: "speed", amount: { by: "slot", steps: [[3, 20], [4, 25]] } }))
     .toBe("Speed +20 ft (+25 ft from a slot of level 4)");

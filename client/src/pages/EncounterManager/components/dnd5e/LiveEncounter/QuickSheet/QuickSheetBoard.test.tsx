@@ -2014,3 +2014,10 @@ test("an open quick sheet follows the board's other speeds when grappled and fre
   const freed = liveDruid(stopped, AMBUSH, { ...member, liveSpeeds: { walk: 30, fly: 60 } });
   expect(freed.calculated.speeds).toEqual({ walk: 30, fly: 60 });
 });
+
+test("a second copy of a character shows its own speeds and nothing else of its own", () => {
+  const member = { ...neris, ...fight().entityStates[0] };
+  const copy = liveDruid(liveNeris, AMBUSH, { ...member, instanceId: member.instanceId + 50, currentHp: 1, liveSpeeds: { walk: 15, fly: 0 } });
+  expect(copy.calculated.speeds).toEqual({ walk: 15, fly: 0 });
+  expect(copy.vitals).toEqual(liveNeris.vitals);
+});
