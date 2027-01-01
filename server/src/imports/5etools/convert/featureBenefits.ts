@@ -1,6 +1,7 @@
 import type { PcCatalogBranch, PcCatalogDefense, PcCatalogEdition, PcCatalogMetadata, PcCatalogProficiency } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { wounded } from "./featureHits.js";
 import { ARMOR_PLAN, ITEM_PLANS, REPLICATED_ITEM } from "./itemPlans.js";
 
 // ─── Benefits upstream states only in a feature's rules text, by catalog key (15) ─────
@@ -560,10 +561,12 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
     { label: "Myrkul (Chill Touch)", resistance: "necrotic", cantrip: { name: "Chill Touch", source: "XPHB", ability: "int" } },
   ]),
   // The WoW Hunter's subclasses refer to these XPHB records.
-  "subclassFeature:hunter's prey|ranger|xphb|hunter|xphb|3|xphb":
-    ask("hunters-prey", "Choose an option (can change after a Short or Long Rest)", ["Colossus Slayer", "Horde Breaker"]),
+  "subclassFeature:hunter's prey|ranger|xphb|hunter|xphb|3|xphb": {
+    ...ask("hunters-prey", "Choose an option (can change after a Short or Long Rest)", [{ label: "Colossus Slayer", effect: true }, "Horde Breaker"]),
+    changes: [{ row: wounded, branch: { groupId: "hunters-prey", alternativeId: "colossus-slayer" } }],
+  },
   "subclassFeature:defensive tactics|ranger|xphb|hunter|xphb|7|xphb":
-    ask("defensive-tactics", "Choose an option (can change after a Short or Long Rest)", ["Escape the Horde", "Multiattack Defense"]),
+    ask("defensive-tactics", "Choose an option (can change after a Short or Long Rest)", ["Escape the Horde", { label: "Multiattack Defense", effect: true }]),
   "subclassFeature:primal companion|ranger|xphb|beast master|xphb|3|xphb": COMPANION,
   "subclassFeature:primal companion|ranger|phb|beast master|phb|3|tce": COMPANION,
   "feat:elemental adept|xphb": ELEMENTAL_ADEPT,

@@ -109,8 +109,11 @@ async function importedClass(wantedOne: Wanted, uses: readonly Wanted[]) {
   // A counter by Intelligence can be empty without a bonus.
   const { revisions, build, entity } = await app.read();
   await app.save({ expectedRevision: revisions.build, build, entity: { abilityScores: { ...entity.abilityScores, int: 16 } } }).expect(200);
-  const levelUp = async (level: number, answers?: Answers) => {
-    const sheet = await app.level(klass, level, own, answers);
+  // Some uses belong to a single answer on the granted feature itself.
+  const branches: Answers = [...app.options.values()].flatMap(option => (option.metadata.uses ?? []).flatMap(({ branch, name }) =>
+    branch ? [[option, [picks(`branch.${branch.groupId}`, [branch.alternativeId, name])]] as Answers[number]] : []));
+  const levelUp = async (level: number, answers: Answers) => {
+    const sheet = await app.level(klass, level, own, [...answers, ...branches]);
     return wantedOne.origin ? takeOrigins(app, uses) : sheet;
   };
   return { ...app, levelUp, templateId };

@@ -108,7 +108,8 @@ export const ranger: ClassUses = {
     steps: [gives(self, effect)], effect: { duration: manual, ...change(ac(4, { when: "against the later attacks of the creature that hit" })), ...remind("Ends with this turn.") },
   }],
   "subclassFeature:defensive tactics|ranger|xphb|hunter|xphb|7|xphb": [{
-    key: "multiattack-defense", name: "Multiattack Defense", note: "If this is the tactic you chose. The creature that hit you.",
+    key: "multiattack-defense", name: "Multiattack Defense", note: "The creature that hit you.",
+    branch: { groupId: "defensive-tactics", alternativeId: "multiattack-defense" },
     steps: [gives(one, effect)], effect: { duration: manual, ...remind("Disadvantage on its other attack rolls against the Ranger. Ends with this turn.") },
   }],
   "subclassFeature:superior hunter's prey|ranger|xphb|hunter|xphb|11|xphb": [{

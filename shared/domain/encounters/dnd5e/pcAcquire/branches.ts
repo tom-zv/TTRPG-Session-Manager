@@ -104,7 +104,7 @@ function branchMembers(option: PcCatalogOptionDetail, groupId: string, alternati
   const fixed = [
     ...metadata.proficiencies ?? [], ...metadata.abilityIncreases ?? [], ...metadata.defenses ?? [], ...metadata.spellGroups ?? [],
     ...metadata.walkingSpeeds ?? [], ...metadata.senseEffects ?? [], ...metadata.changes ?? [], ...metadata.resources ?? [],
-    ...metadata.saveSwaps ?? [],
+    ...metadata.saveSwaps ?? [], ...metadata.uses ?? [],
     ...[...Object.values(metadata.speedBranches ?? {}), ...Object.values(metadata.unarmedBranches ?? {}), ...metadata.speedBonus?.branches ?? []].map(branch => ({ branch })),
   ].filter(of).length;
   return { choices: option.choices.filter(of), fixed };

@@ -227,6 +227,23 @@ describe("an amount that follows its holder", () => {
   });
 });
 
+test("a defense chosen on a feature is refused when the saved answer changes under an open use", () => {
+  const sheet = pcCastingFixture("shadow");
+  const featureId = "tactic" as PcFeatureId;
+  const option = { id: 7, revision: 1 };
+  const use = { key: "guard", name: "Guard", steps: [], branch: { groupId: "tactic", alternativeId: "guard" } };
+  sheet.featureCatalog = { 7: { kind: "subclassFeature", origin: "imported", revision: 1, uses: [use] } };
+  const request = intent(sheet, { kind: "none" }, { source: { kind: "feature", featureId, use: use.key, option } });
+  const check = (answer?: string) => {
+    sheet.build.features = [{ id: featureId, name: "Tactics", category: "subclass", source: { name: "Tactics", catalogId: 7 }, paragraphs: [],
+      choices: answer ? [{ key: "branch.tactic", selections: [{ key: answer, label: "Renamed" }] }] : [] }];
+    return [offeredUses(sheet).length, bindUse(sheet, request, { options: [{ ...option, uses: [use] }] }).ok];
+  };
+  expect(check("guard")).toEqual([1, true]);
+  expect(check("escape")).toEqual([0, false]);
+  expect(check()).toEqual([0, false]);
+});
+
 test("an exchanged discipline that stays on the sheet for Undo is neither offered nor made", () => {
   const picks = { "optionalfeatureProgression-1-3": 1, "optionalfeatureProgression-1-6": 2, "monk-ed-6-3": 3 };
   const taken = (exchanged: boolean) => {

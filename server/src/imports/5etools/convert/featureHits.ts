@@ -19,7 +19,7 @@ const feyOrFrost = (type: string) => [extra(growing("classLevel", [3, "1d4"], [1
 const cantrip = (of: "wis" | "cha", when: string) => [extra({ of }, undefined, { with: SPELL, when })];
 const mortality = (when: string) => [extra(growing("classLevel", [1, "1d4"], [11, "1d6"]), "necrotic", { with: ANY_DAMAGE, when })];
 const surprise = (when: string) => [extra("2d6", undefined, { when })];
-const wounded = [extra("1d8", undefined, { with: WEAPON, when: "once a turn, against a creature that is missing Hit Points" })];
+export const wounded = extra("1d8", undefined, { with: WEAPON, when: "once a turn, against a creature that is missing Hit Points" });
 const CLERIC_CANTRIP = cantrip("wis", "with a Cleric cantrip"), sneak = [extra(printed, undefined, { with: HANDS, when: "once a turn, with Sneak Attack" })];
 const divineFury = (kinds: readonly (typeof HANDS)[number][]) => [extra("1d6", HOLY, { with: kinds, when: `${RAGING}, on the first hit of your turn` }),
   extra({ of: "classLevel", times: 0.5 }, HOLY, { with: kinds, when: `${RAGING}, on the first hit of your turn` })];
@@ -52,8 +52,7 @@ export const FEATURE_HITS: Readonly<Record<string, HitChange[]>> = {
   "subclassFeature:dreadful strikes|ranger|phb|fey wanderer|tce|3|tce": feyOrFrost("psychic"),
   "subclassFeature:dreadful strikes|ranger|xphb|fey wanderer|xphb|3|xphb": feyOrFrost("psychic"),
   "subclassFeature:frigid explorer|ranger|xphb|winter walker|frhof|3|frhof": feyOrFrost("cold"),
-  "subclassFeature:hunter's prey|ranger|xphb|hunter|xphb|3|xphb": wounded,
-  "subclassFeature:colossus slayer|ranger|phb|hunter|phb|3|phb": wounded,
+  "subclassFeature:colossus slayer|ranger|phb|hunter|phb|3|phb": [wounded],
   "subclassFeature:dread ambusher|ranger|phb|gloom stalker|xge|3|xge": [extra("1d8", undefined, { with: WEAPON, when: "with the additional attack of your first turn" })],
   "subclassFeature:ancient might|ranger|xphb|hollow warden|rhw|15|rhw": [extra({ of: "wis" }, undefined, { when: "against a Frightened creature" })],
   "classFeature:foe slayer|ranger|phb|20|phb": [

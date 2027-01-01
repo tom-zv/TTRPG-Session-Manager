@@ -1,3 +1,4 @@
+import type { PcCatalogBranch } from "../../DTO/pcCatalog/types.js";
 import type { PcTiming } from "../../DTO/pcSheets/types.js";
 import { at, list, object, oneOf, optional, when, whole, type Check } from "../shapeChecks.js";
 import type { WriteValidation } from "../writeValidation.js";
@@ -11,6 +12,8 @@ export interface FeatureUse extends UseRules {
   /** Names the use within its option. */
   key: string;
   name: string;
+  /** Only available while this answer is selected on the feature. */
+  branch?: PcCatalogBranch;
   timing?: Exclude<PcTiming, "other">;
   /** Absent: it costs nothing. An extra never does: the use it goes with pays. */
   cost?: UseCost;
@@ -89,6 +92,7 @@ const extraAlone: Check = (value, path) => {
 
 const use = object({
   key: useKey, name: useText(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
+  branch: optional(object({ groupId: useKey, alternativeId: useKey })),
   cost: optional(cost), limit: optional(oneOf("turn")), limitName: optional(useText(FEATURE_USE_LIMITS.name)), replaces: optional(useKey), with: optional(useKey),
   concentration: optional(oneOf(true)), endsConcentration: optional(oneOf(true)), ...fields,
 }, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...pricedContent(value, path),

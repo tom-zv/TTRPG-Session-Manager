@@ -29,5 +29,9 @@ export const isPcBranchedMark = (mark: string): boolean => pcPlainMark(mark) !==
 export function pcMarkSelected(mark: string, answers: readonly PcFeatureChoice[]): boolean {
   if (!isPcBranchedMark(mark)) return true;
   const [groupId, alternativeId] = mark.slice(mark.lastIndexOf(BRANCH_END) + 1).split(":").map(decodeURIComponent);
+  return pcBranchSelected({ groupId, alternativeId }, answers);
+}
+
+export function pcBranchSelected({ groupId, alternativeId }: PcCatalogBranch, answers: readonly PcFeatureChoice[]): boolean {
   return answers.find(({ key }) => key === `branch.${groupId}`)?.selections[0]?.key === alternativeId;
 }

@@ -19,7 +19,11 @@ import { createPlayer } from "../../support/factories.js";
 import { asToken } from "../../support/http.js";
 import { ID } from "../../support/pcAcquireSetup.js";
 import { wizardEncounter } from "../../support/wizardEncounter.js";
-import { pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
+import { classWorld } from "../../support/pcClassPreview.js";
+import { pcGrantedEffects } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcFeatureHits } from "shared/domain/encounters/dnd5e/pcHits.js";
+import { offeredUses } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { picks, pinnedClasses, pinnedData, pinnedWorld } from "../../support/pinnedPcCatalog.js";
 
 const CLIENT = "../../../../client/src/pages/Compendium/components/pcSheet";
 vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/ChoiceChooser.js", () => ({ ChoiceChooser: () => null }));
@@ -112,6 +116,32 @@ async function world(owner: string, book = "TCE", defaultSources = false) {
   };
   return { ...app, printing, hideSpell, editSpell, options, klass, subclass, feature, draft, advance, refuse, run, reject };
 }
+
+describe.skipIf(!existsSync(pinnedData))("revised Hunter choices", () => {
+  test.each([["Ranger", "XPHB", "XPHB"], ["Hunter", "WoW", "WoW"], ["Hunter", "WoW", "XPHB"]])(
+    "%s (%s) with Hunter (%s) keeps only the chosen die and defense when either answer changes", async (name, book, printing) => {
+      const app = await classWorld(() => pinnedClasses(["ranger", "XPHB", "Hunter|XPHB"], ["hunter", "WoW", "Hunter|WoW"]));
+      const klass = await app.named("class", name, book), hunter = await app.named("subclass", "Hunter", printing);
+      const prey = await app.named("subclassFeature", "Hunter's Prey", "XPHB"), defense = await app.named("subclassFeature", "Defensive Tactics", "XPHB");
+      const slayer = picks("branch.hunters-prey", ["colossus-slayer", "Colossus Slayer"]);
+      const breaker = picks("branch.hunters-prey", ["horde-breaker", "Horde Breaker"]);
+      const escape = picks("branch.defensive-tactics", ["escape-the-horde", "Escape the Horde"]);
+      const guard = picks("branch.defensive-tactics", ["multiattack-defense", "Multiattack Defense"]);
+      const first = await app.level(klass, 7, hunter, [[prey, [breaker]], [defense, [escape]]]);
+      const benefits = ({ build, calculated, featureCatalog }: PcSheet) => [
+        pcFeatureHits(pcGrantedEffects(build), build, calculated).some(row => row.source === prey.name),
+        offeredUses({ build, featureCatalog }).some(row => row.use.key === "multiattack-defense"),
+      ];
+      const swap = (option: typeof prey, answer: typeof slayer) => app.take([{
+        option, featureId: app.featureOf(first, option.name).id, editChoices: true,
+      }], [[option, [answer]]]);
+      expect(benefits(first)).toEqual([false, false]);
+      expect(benefits(await swap(prey, slayer))).toEqual([true, false]);
+      expect(benefits(await swap(defense, guard))).toEqual([true, true]);
+      expect(benefits(await swap(prey, breaker))).toEqual([false, true]);
+      expect(benefits(await swap(defense, escape))).toEqual([false, false]);
+    });
+});
 
 describe.skipIf(!existsSync(pinnedData))("Fey Wanderer on the player's saved class", () => {
   test.each([

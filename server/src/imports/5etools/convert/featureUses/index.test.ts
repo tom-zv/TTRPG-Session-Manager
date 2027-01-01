@@ -57,7 +57,7 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
     const problems = using.flatMap(key => {
       const { kind, name, level, families, content } = byKey.get(key)!;
       const { uses = [], resources = [] } = content.metadata;
-      const valid = validatePcCatalogOption({ kind, name, description: "Rules.", level, metadata: { uses } } as never);
+      const valid = validatePcCatalogOption({ kind, name, description: "Rules.", level, metadata: { uses, ...(uses.some(use => use.branch) && { groups: content.metadata.groups }) } } as never);
       if (kind === "feat" || kind === "species" || kind === "lineage") {
         // Whoever has a lineage holds its species' counters too.
         const counted = [...resources, ...kind === "lineage" ? byKey.get(speciesOf(key))!.content.metadata.resources ?? [] : []];

@@ -236,6 +236,7 @@ function answerGives({ content: { metadata, choices } }: PcCatalogImportRow, gro
     ...(metadata.proficiencies ?? []).filter(of).map(entry => `${entry.kind}:${entry.value}`),
     ...(metadata.saveSwaps ?? []).filter(of).map(({ from, to }) => `save ${to} instead of ${from}`),
     ...(metadata.speedBonus?.branches ?? []).filter(branch => of({ branch })).map(() => `+${metadata.speedBonus!.amount} ft. ${metadata.speedBonus!.modes.join()}`),
+    ...(metadata.uses ?? []).filter(of).map(use => use.name),
     ...(metadata.changes ?? []).filter(of).flatMap(({ row }) => statChangeTexts([row])),
     ...Object.entries(metadata.unarmedBranches ?? {}).flatMap(([rule, branch]) => of({ branch }) ? [`attack ${rule}`] : []),
     ...(metadata.resources ?? []).filter(of).map(({ key, capacity, recovery }) =>
@@ -327,8 +328,10 @@ const ASKED: Readonly<Record<string, Record<string, Record<string, string[]>>>> 
   "subclassFeature:dread allegiance|rogue|xphb|scion of the three|frhof|3|frhof": { [`Choose one of the Dead Three ${LONG_REST}`]: {
     "Bane (Minor Illusion)": ["resistances:psychic"], "Bhaal (Blade Ward)": ["resistances:poison"], "Myrkul (Chill Touch)": ["resistances:necrotic"],
   } },
-  "subclassFeature:hunter's prey|ranger|xphb|hunter|xphb|3|xphb": { [`Choose an option ${REST}`]: nothing("Colossus Slayer", "Horde Breaker") },
-  "subclassFeature:defensive tactics|ranger|xphb|hunter|xphb|7|xphb": { [`Choose an option ${REST}`]: nothing("Escape the Horde", "Multiattack Defense") },
+  "subclassFeature:hunter's prey|ranger|xphb|hunter|xphb|3|xphb": { [`Choose an option ${REST}`]: {
+    "Colossus Slayer": ["Damage +1d8 with a melee weapon or a ranged weapon, once a turn, against a creature that is missing Hit Points"], "Horde Breaker": [],
+  } },
+  "subclassFeature:defensive tactics|ranger|xphb|hunter|xphb|7|xphb": { [`Choose an option ${REST}`]: { "Escape the Horde": [], "Multiattack Defense": ["Multiattack Defense"] } },
   "subclassFeature:primal companion|ranger|xphb|beast master|xphb|3|xphb": COMPANION,
   "subclassFeature:primal companion|ranger|phb|beast master|phb|3|tce": COMPANION,
   "feat:elemental adept|xphb": { "Choose a damage type": nothing(...ELEMENTS) },

@@ -414,7 +414,7 @@ function checkGroups(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
     choices, spellGroups: spells, startingProficiencies: metadata.startingProficiencies,
     multiclassProficiencies: metadata.multiclassProficiencies, proficiencies: metadata.proficiencies,
     abilityIncreases: metadata.abilityIncreases, defenses: metadata.defenses, senseEffects: metadata.senseEffects,
-    walkingSpeeds: metadata.walkingSpeeds, resources: metadata.resources, saveSwaps: metadata.saveSwaps,
+    walkingSpeeds: metadata.walkingSpeeds, resources: metadata.resources, uses: metadata.uses, saveSwaps: metadata.saveSwaps,
     "spellcasting.abilityBranches": metadata.spellcasting?.abilityBranches,
   };
   for (const [key, entries] of Object.entries(lists)) {
