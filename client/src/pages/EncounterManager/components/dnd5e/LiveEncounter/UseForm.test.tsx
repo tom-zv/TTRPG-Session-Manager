@@ -1177,3 +1177,22 @@ test("a spell that a class counter pays for names that counter, in the form and 
   table.proposals = [fireball({}, { source: intent.source, payment: intent.payment })];
   expect((await review(open("gm").user)).getByText("Channel Divinity · 2 left")).toBeVisible();
 });
+
+test("ticking Quickened on a phone sends its payer, Bonus Action and turn mark with the cast", async () => {
+  table.sheet = trained([
+    { key: "quick", name: "Quickened Spell", onCast: { group: "metamagic", takes: "bonus action" }, limit: "turn", cost: { pool: "breath", amount: 2 }, steps: [] },
+    { key: "subtle", name: "Subtle Spell", onCast: { group: "metamagic" }, cost: { pool: "breath", amount: 1 }, steps: [] },
+  ]);
+  const { user } = open("phone");
+  const form = await useSpell(user, "Cure Wounds");
+  await user.click(form.getByRole("checkbox", { name: /Quickened Spell/ }));
+  expect(form.getByRole("combobox", { name: "Takes" })).toHaveValue("bonus");
+  expect(form.getByRole("checkbox", { name: /Subtle Spell/ })).toBeDisabled();
+  expect(form.getByText("Level 1 slot · 2 Breath · Bonus Action")).toBeVisible();
+  await choose(user, form, "Neris");
+  await type(user, form.getByRole("textbox", { name: "Healing" }), "11");
+  await user.click(form.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].intent).toMatchObject({ source: { kind: "spell", with: [{ use: "quick", poolId: "breath", option: { id: 90, revision: 3 } }] },
+    payment: { kind: "cast", casting: { poolId: "slot:1" } }, spends: { kind: "bonus" }, limit: { count: 0 } });
+});

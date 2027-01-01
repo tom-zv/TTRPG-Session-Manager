@@ -1,3 +1,4 @@
+import { CastTicks, optionCost } from "src/pages/Compendium/components/pcSheet/play/CastTicks.js";
 import { rulesOf } from "shared/domain/dnd5e/effects/spec.js";
 import { Fragment, useContext, type KeyboardEvent } from "react";
 import { FiCheck, FiSend } from "react-icons/fi";
@@ -32,7 +33,7 @@ function Payment({ form }: { form: Form }) {
   const several = command?.kind === "spendPool" && command.amount > 1 ? `${command.amount} of ` : "";
   const told = option ? label(option) : payment.kind === "item" ? form.itemPrice?.text : pool ? `${several}${pool.label} · ${pool.current} left` : reviewing && scale.castLevel ? `Level ${scale.castLevel}` : sheet ? "No way to pay on the sheet" : "No way to pay on the stat block";
   // Something has to be spent before it can have been spent for this.
-  const spent = option?.capacity !== undefined ? option.current! < option.capacity : payment.kind === "item" ? !!form.itemPrice?.spent : !!pool && pool.current < pool.capacity;
+  const spent = form.castOptions?.choices.some(row => row.payers.some(payer => payer.spent)) || (option?.capacity !== undefined ? option.current! < option.capacity : payment.kind === "item" ? !!form.itemPrice?.spent : !!pool && pool.current < pool.capacity);
   const { pay, paymentIssue } = form;
   const choosing = !reviewing && options.length > 1;
   return <>
@@ -159,6 +160,10 @@ export function UseForm(props: FormProps & { back?: () => void }) {
       {(problem ?? blocked) && <p role={problem ? "alert" : "status"} className={problem ? s.warn : undefined} {...problem && { "data-refused": true, tabIndex: -1 }}>{problem ?? blocked}</p>}
       {spent && <p role="status" className={s.warn}>{spent}</p>}
       {form.unmet.map(text => <p key={text} className={s.hint}>{text}</p>)}
+      {form.bound?.options && <p aria-live="polite">{form.castOptions?.marked ? "Already marked" : [
+        form.castOptions?.payment.kind === "slot" && `Level ${form.paidLevel} slot`, optionCost(form.bound.options),
+        form.takes && (form.takes === "bonus" ? "Bonus Action" : spendLabel(form.takes)),
+      ].filter(Boolean).join(" · ")}</p>}
       <div className={s.actions}>
         {proposal ? <Button variant="ghost" onClick={() => reviewing ? form.edit({ returning: true }) : form.withdraw()}>{reviewing ? "Send back" : "Withdraw"}</Button>
           : props.back && !inDrawer && <Button variant="ghost" onClick={props.back}>Back</Button>}
@@ -169,6 +174,10 @@ export function UseForm(props: FormProps & { back?: () => void }) {
       {!isGm && proposal?.note && <p role="status" className={s.alert}>GM returned · {proposal.note}</p>}
       {form.late && <p role="status" className={s.alert}>{form.late}</p>}
       <div className={s.cost}><Payment form={form} /><Takes form={form} />{form.price && <output className={s.price}>{form.price}</output>}</div>
+      {form.castOptions && <CastTicks {...form.castOptions} readOnly={reviewing} change={options => form.edit({
+        options, spends: undefined, ...(form.stored.pins && { pins: { ...form.stored.pins, castLevel: undefined } }),
+      })} />}
+      {form.quickWarning && <p role="status" className={s.warn}>{form.quickWarning}</p>}
       <Given form={form} />
       <Typed form={form} />
       {form.scale.remark && <p className={s.hint}>Stat block: {form.scale.remark}</p>}

@@ -1,6 +1,9 @@
+import { CastTicks, optionCost } from "./CastTicks.js";
+import { castOptionsOf, selectedOptions } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
+import { quickenedWarning, QUICKENED } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { rollNotes } from "shared/domain/dnd5e/rollNumbers.js";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { PcCastingPayment, PcPlantGrowth, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import type { PcCastOption, PcCastingPayment, PcPlantGrowth, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { WizardCasting } from "shared/DTO/pcSheets/wizard.js";
 import { activeWizardForm, canCastTransmuted } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
 import { WizardCastOptions, WizardSpellNotes } from "../wizard/CastOptions.js";
@@ -12,7 +15,7 @@ import { pcSpellRecall } from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { paladinCastDialog } from "./paladin/PaladinCast.js";
 import { druidSpellBlock } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
-import { castNeedsConcentration, castTermsText, chosenCasting, listedCastingTime, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
+import { castTermsOf, optionTerms, castNeedsConcentration, castTermsText, chosenCasting, listedCastingTime, type PcCastRules } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { castTiming, concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { druidCallKind, druidCalls } from "shared/domain/encounters/dnd5e/pcDruid/calls.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
@@ -134,6 +137,8 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
   const blocked = useReactionBlock(!!reaction);
   const sendReaction = useSendReaction(command);
   const [sent, setSent] = useState(false);
+  const [picks, chooseOptions] = useState<PcCastOption[]>([]);
+  const [method, chooseMethod] = useState<string>();
   const [plantGrowth, chooseGrowth] = useState<PcPlantGrowth>("overgrowth");
   const [feyMinute, chooseFeyMinute] = useState(false);
   const [druidChoice, setDruidChoice] = useState(0);
@@ -190,22 +195,34 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
   const reinforcements = !desk && spell.rangerGrant === "reinforcements";
   const chosen: CastChoices = { ...(growth && { plantGrowth }), ...(reinforcements && feyMinute && { feyMinute }),
     ...(quarry?.off && { noQuarry: true as const }) };
-  const rules = chosenCasting(spell, chosen, { catalog });
-  const options = pcCastChoices(sheet, sourceId, spellId, rules, { ...chosen, ...(winter?.preview && { winter: winter.preview }) });
+  const base = chosenCasting(spell, chosen, { catalog });
+  const available = pcCastChoices(sheet, sourceId, spellId, base, { ...chosen, ...(winter?.preview && { winter: winter.preview }) });
+  const paymentChoice = available.find(row => paymentKey(row.payment) === method) ?? available[0];
+  const ticks = castOptionsOf(sheet, spell, paymentChoice?.castLevel ?? spell.level);
+  const options = ticks.length && paymentChoice ? [paymentChoice] : available;
+  const { selected } = selectedOptions(ticks, picks);
+  const rules = paymentChoice ? optionTerms(spell, paymentChoice, selected, base) : base;
+  const terms = paymentChoice && castTermsOf(spell, paymentChoice.payment, rules);
+  const quickWarning = quickenedWarning(reactions?.spellTurn, spell.level, !!selected?.some(row => row.limit === QUICKENED));
+  const preview = picks.length && paymentChoice ? previewPcSheetCommand(sheet, {
+    kind: "cast", sourceId, spellId, payment: paymentChoice.payment, options: picks, ...chosen, expected: sheet.revisions,
+    ...(winter?.preview && { winter: winter.preview }),
+  }, rules) : undefined;
+  const refusal = preview && !preview.ok && (preview.issue.kind === "conflict" ? preview.issue.message : "Check the cast options.");
   const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
   const forms = call ? druidCalls[call].choices : undefined;
   const details = spell.details;
   // A mark and a quarry each have their own words for what ends.
   const reminder = !markBoard?.marked && !quarry ? warning : undefined;
   const castingFacts = details ?? catalog?.(spell);
-  const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, listedCastingTime(spell, castingFacts?.castingTime), details?.range].filter(Boolean).join(" · ");
+  const facts = [spell.level === 0 ? "Cantrip" : `Level ${spell.level}`, listedCastingTime({ ...spell, castTerms: terms }, castingFacts?.castingTime), details?.range].filter(Boolean).join(" · ");
   const casting = [
     source?.origin.name,
     spell.dc !== undefined ? `Save DC ${spell.dc}` : undefined,
     spell.attack !== undefined ? `Attack ${attackText(spell.attack, spell.attackCard)}` : undefined,
   ].filter(Boolean).join(" · ");
 
-  const unready = timing || (cauldron && !cauldron.potionId) || (quarry && !quarry.ready) || (winter && !winter.ready);
+  const unready = !!refusal || timing || (cauldron && !cauldron.potionId) || (quarry && !quarry.ready) || (winter && !winter.ready);
 
   const finish = () => {
     if (!mounted.current) return;
@@ -230,12 +247,13 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
     return [poolOf(choice), grant].flatMap(pool => pool && !pool.unlimited ? { label: pool.label, from: pool.current, to: pool.current - amount } : []);
   };
 
-  const cast = async (choice: PcCastChoice, wizard?: WizardCasting) => {
+  const cast = async (choice: PcCastChoice, wizard?: WizardCasting, override = false) => {
     if (blocked || unready) return;
-    if (desk) return desk.spent ? setExcepted(choice.payment) : react(choice, false);
+    if (desk?.spent && !override) return setExcepted(choice.payment);
+    if (desk && !picks.length) return react(choice, override);
     const { payment } = choice;
     const request: Extract<PcSheetCommand, { kind: "cast" }> =
-      { kind: "cast", sourceId, spellId, payment, ...chosen, ...(winter?.casting && { winter: winter.casting }), ...(wizard && { wizard }),
+      { kind: "cast", sourceId, spellId, payment, ...chosen, ...(picks.length && { options: picks }), ...(winter?.casting && { winter: winter.casting }), ...(wizard && { wizard }),
         ...artificer && { artificer: artificer.input },
         ...cauldron && { potionId: cauldron.potionId }, ...(forms && { druidChoice }),
         expected: cauldron ? sheet.revisions : { build: sheet.revisions.build, play: sheet.revisions.play } };
@@ -255,7 +273,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
 
   // A payment can change the time: a ritual takes nothing of the turn.
   const used = desk ? [] : [...new Set(options.flatMap(({ payment }) => {
-    const spends = castTiming(sheet, { kind: "cast", sourceId, spellId, payment, ...chosen, expected: sheet.revisions }, { catalog })?.spends;
+    const spends = castTiming(sheet, { kind: "cast", sourceId, spellId, payment, ...chosen, ...(picks.length && { options: picks }), expected: sheet.revisions }, { catalog })?.spends;
     return spends && reactions?.use ? reactions.used(spends) ?? [] : [];
   }))];
 
@@ -275,7 +293,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
         <header className={styles.header}>
           <div className={styles.title}>
             <strong><SpellActionName spell={spell} preferSide>{spell.name}</SpellActionName></strong>
-            {castingFacts?.concentration && !reinforcements && !spell.castTerms?.brief && <MicroBadge tone="info">Concentration</MicroBadge>}
+            {castingFacts?.concentration && !reinforcements && !terms?.brief && <MicroBadge tone="info">Concentration</MicroBadge>}
           </div>
           <p>{facts}</p>
           <p>{casting}</p>
@@ -286,9 +304,9 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
             <p>Spell Recall · Keep a level 1–4 slot if the d4 matches the slot level. Other costs still apply.</p>}
           {owner && <p>Charges {owner}.</p>}
           {reinforcements && <p>Fey Reinforcements · Verbal and somatic only. No material component.</p>}
-          {spell.castTerms && <p>{castTermsText(spell.castTerms)}</p>}
+          {terms && <p aria-live="polite">{castTermsText(terms)}</p>}
           {spell.rangerGrant === "wanderer" && <p>Misty Wanderer · Verbal only.</p>}
-          {details?.materialCost && !reinforcements && !spell.castTerms?.noMaterials && !artificer?.noMaterial && <p>Material cost: {details.materialCost}</p>}
+          {details?.materialCost && !reinforcements && !terms?.noMaterials && !artificer?.noMaterial && <p>Material cost: {details.materialCost}</p>}
         </header>
         {reinforcements && <label className={styles.mode}>
           Duration
@@ -315,12 +333,22 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
             {forms.map((name, index) => <option key={name} value={index}>{name}</option>)}
           </select>
         </label>}
+        {paymentChoice && (ticks.length > 0 || picks.length > 0) && <>
+          {available.length > 1 && <label className={styles.mode}>Pay with
+            <select value={paymentKey(paymentChoice.payment)} onChange={event => { chooseMethod(event.target.value); setExcepted(undefined); }}>
+              {available.map(row => <option key={paymentKey(row.payment)} value={paymentKey(row.payment)}>{[choiceLabel(row), row.remaining].filter(Boolean).join(" · ")}</option>)}
+            </select>
+          </label>}
+          <CastTicks spell={spell} payment={paymentChoice.payment} choices={ticks} picks={picks} change={chooseOptions} />
+          {refusal && <p role="alert" className={styles.costAlert}>{refusal}</p>}
+        </>}
+        {quickWarning && <p role="status" className={styles.costAlert}>{quickWarning}</p>}
         {timing && <p role="status" className={styles.empty}>Checking this spell’s casting time…</p>}
         {!blocked && !moved && reactions?.use && reactions.slotUsed && options.some(option => option.turnSlot) && <p role="status" className={styles.costAlert}>{reactions.slotUsed}</p>}
         {blocked || quarry?.elsewhere ? <p role="status" className={styles.empty}>{blocked || quarry?.elsewhere}</p>
           : desk && moved ? <ReviewAgain spent={desk.spent} name={desk.name} onReview={() => { setExcepted(soleChoice()); review(); }} />
           : desk && asked ? <ReactionException used={desk.used("reaction")} name={desk.name} costs={priceOf(asked)} spell locked={command.locked || desk.locked}
-            onCancel={finish} onConfirm={() => void react(asked, true)} />
+            onCancel={finish} onConfirm={() => void cast(asked, undefined, true)} />
           : options.length > 0 ? (
           <>
           {desk && <p className={desk.spent ? styles.costAlert : styles.willSpend}>{desk.spent ? `${desk.used("reaction")}. Choose a payment to review an exception.` : `Also spends ${desk.name}’s reaction.`}</p>}
@@ -338,7 +366,7 @@ export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: Ca
                 onKeyDown={ignoreHeldEnter}
                 onClick={() => void cast(option)}
               >
-                <span>{[choiceLabel(option), castNeedsConcentration(spell, option, rules) && reminder,
+                <span>{[ticks.length > 0 && "Cast", choiceLabel(option), selected && optionCost(selected), castNeedsConcentration(spell, option, rules) && reminder,
                   markBoard?.marked && !quarry && castNeedsConcentration(spell, option, rules) && "Ends " + markBoard.ends].filter(Boolean).join(" · ")}</span>{" "}
                 {option.remaining && <span className={styles.remaining}>{option.remaining}</span>}
               </button>

@@ -1,3 +1,4 @@
+import type { PcCastOption } from "shared/DTO/pcSheets/types.js";
 import type { ActionProposal, UseAnswers } from "shared/DTO/actionProposals.js";
 import type { UseResult, UseRules, UseStep } from "shared/domain/dnd5e/useRules.js";
 import { creatureSource, type HeldUse, type UseCreature, type UseRecords } from "shared/domain/encounters/dnd5e/useAction/bind.js";
@@ -17,7 +18,7 @@ import { newUseId } from "./useIds.js";
 export type FeaturePick = Omit<Extract<UseSource, { kind: "feature" }>, "option" | "with" | "spell"> & { spell?: number };
 
 /** What is used. The spell or option behind it is read when the form opens. */
-export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell"> | FeaturePick
+export type UsePick = Omit<Extract<UseSource, { kind: "spell" }>, "spell" | "with"> | FeaturePick
   | Omit<Extract<UseSource, { kind: "item" }>, "item"> | ItemCast | Omit<Extract<UseSource, { kind: "creatureSpell" }>, "spell" | "castLevel">
   | Omit<Extract<UseSource, { kind: "creatureAction" }>, "state"> | Extract<UseSource, { kind: "laterStep" }>;
 
@@ -89,6 +90,7 @@ export interface ActionDraft {
   typed?: Record<string, string>;
   /** The extras ticked, in the order of their steps, each as it was read. */
   with?: UseExtra[];
+  options?: PcCastOption[];
   /** One of them is gone or changed, and what was filled in for it went too. Said until the next edit. */
   lost?: true;
   /** What it takes of the turn, null for nothing. Absent while that follows what is printed. */
@@ -436,6 +438,7 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
   const use: ActionDraft = {
     ...newDraft(), useId, proposal, actor: { ...intent.actor, controllerRevision },
     pick: pickOf(source),
+    ...(source.kind === "spell" && source.with && { options: source.with }),
     ...(source.kind === "feature" && source.with && { with: source.with }),
     ...(numbers && { typed: Object.fromEntries(Object.entries(numbers).map(([ask, number]) => [ask, String(number)])) }),
     payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { record: recordOf(source), castLevel: proposal.castLevel, replaces: intent.replaces ?? null },

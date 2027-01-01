@@ -1,3 +1,4 @@
+import type { spellTurn } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { SpendSeen, TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { createContext, useContext, type ReactNode } from "react";
 import type { PcBuildSave, PcConflictReason, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcFeatureId } from "shared/DTO/pcSheets/types.js";
@@ -33,6 +34,7 @@ export type PcReactionDesk = {
   used(kind: TurnKind): string | undefined;
   /** That a cast already spent a slot in the turn being played, for a character whose rules allow one. */
   slotUsed?: string;
+  spellTurn?: ReturnType<typeof spellTurn>;
   /** The turn it is counted from and what was spent since, which the server compares. */
   seen: SpendSeen;
   /** The character's own turn while it lasts, a new value for each one. */

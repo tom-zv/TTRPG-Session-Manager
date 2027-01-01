@@ -1,3 +1,4 @@
+import { castOptionsOf } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
 import { useEffect, useRef, useState } from "react";
 import type { ProposalCommand } from "shared/DTO/actionProposals.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -7,7 +8,7 @@ import { unmetText } from "shared/domain/dnd5e/useRulesText.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { heldConcentration, recipientEffect, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
-import { inThisTurn, metKind, isSpent, spendChoice, spendSeen, spendStatus, spentOn, spentText, TURN_SLOT } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { quickenedWarning, spellTurn, QUICKENED, inThisTurn, metKind, isSpent, spendChoice, spendSeen, spendStatus, spentOn, spentText, TURN_SLOT } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
@@ -179,8 +180,11 @@ export function useForm(props: FormProps) {
   /** The focus that an Artificer's cast is made with: prefilled as on the sheet, and sent with the payment. */
   const focus = sheet && spell && picked.kind === "cast" && !picked.marked ? castingFocus(sheet, spell, picked.artificer?.focus) : undefined;
   const payment: UsePayment = focus && !reviewing ? { ...picked as Extract<UsePayment, { kind: "cast" }>, artificer: { focus: focus.focus } } : picked;
-  const read = sourceOf(pick, props.records, payment.kind === "cast" ? options.find(row => sameJson(row.casting, payment.casting))?.castLevel : undefined, actor);
-  const source: UseSource = reviewing ? proposal.intent.source : read.kind === "feature" && stored.with?.length ? { ...read, with: stored.with } : read;
+  const paidLevel = payment.kind === "cast" ? options.find(row => sameJson(row.casting, payment.casting))?.castLevel : undefined;
+  const read = sourceOf(pick, props.records, paidLevel, actor);
+  const source: UseSource = reviewing ? proposal.intent.source
+    : read.kind === "spell" && stored.options?.length ? { ...read, with: stored.options }
+    : read.kind === "feature" && stored.with?.length ? { ...read, with: stored.with } : read;
   const { given, unread } = givenOf(stored.given), typed = typedOf(stored.typed);
   const unanswered: UseIntent = { runId: run ?? "", actor: copyOf(actor), source, payment, ...(given && { given }), ...(typed && { typed }), rows: [], totals: [], added: [], effect: null };
   const bind = (paid: UsePayment, answered = unanswered) => later ? bindLaterStep(app, unanswered) : read.kind === "creatureAction" || read.kind === "creatureSpell" ? bindCreatureUse(actor, { ...answered, payment: paid }, props.records)
@@ -201,6 +205,11 @@ export function useForm(props: FormProps) {
   const isSpell = bound?.owner?.kind === "spell" || pick.kind === "spell" || pick.kind === "itemSpell";
   const { limit } = scale, turnMember = board.roster && inThisTurn(board.roster, actor);
 
+  const castOptions = sheet && spell && payment.kind === "cast" ? {
+    choices: castOptionsOf(sheet, spell, paidLevel ?? spell.level), picks: stored.options ?? [], spell, payment: payment.casting, marked: payment.marked,
+  } : undefined;
+  const quickWarning = turnMember && isSpell && !later && bound?.command
+    ? quickenedWarning(spellTurn(board, turnMember), bound.level, limit === QUICKENED) : undefined;
   const steps = stepsOf(rules, source);
   const fits = (place: number, id: number) => !app || !rules.steps[place] || reachesNow(app, rules.steps[place], id);
   const leaves = steps.filter(step => step < ownSteps(rules)).flatMap(step => rules.steps[step].results.filter(result => result.kind === "effect"));
@@ -435,7 +444,7 @@ export function useForm(props: FormProps) {
   };
   return {
     ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, focus, takes, late, itemPrice: sheet && (pick.kind === "item" || pick.kind === "itemSpell") ? itemPrice(sheet, pick) : undefined, spent: [empty, takes && !further ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
-    extras, priced: !!scale.cost, price: price?.amount ? priceText(price) : undefined,
+    extras, castOptions, quickWarning, paidLevel, priced: !!scale.cost, price: price?.amount ? priceText(price) : undefined,
     /** One more comes last, so everything filled in keeps its place. It is free, so the payment stays too. */
     chooseExtra: ({ featureId, use: key, option }: UseExtra, next: Pick<UseExtra, "variant"> | undefined) => {
       const id = { featureId, use: key, option }, chosen = stored.with ?? [], at = chosen.findIndex(row => sameExtra(row, id));

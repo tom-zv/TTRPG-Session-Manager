@@ -1439,3 +1439,22 @@ describe("Converting spell slots and points", () => {
     expect(screen.queryByRole("button", { name: /Convert/ })).not.toBeInTheDocument();
   });
 });
+
+test("Cast prices a held option at the chosen slot level and sends it with that slot", async () => {
+  const user = userEvent.setup();
+  const pool = "points" as PcManualPoolId;
+  const build = structuredClone(nerisVoss.build);
+  build.features.push({ id: "twin" as PcFeatureId, name: "Twin", category: "class", source: { name: "Twin", catalogId: 88 }, choices: [], paragraphs: [] });
+  build.pools.push({ id: pool, label: "Sorcery Points", resourceKey: "sorcery-points", capacity: 2, source: { name: "Sorcery" }, recovery: [] });
+  const sheet = reprojectSheet(nerisVoss, { build });
+  sheet.featureCatalog = { 88: { kind: "optionalFeature", origin: "imported", revision: 2, uses: [
+    { key: "twin", name: "Twinned Spell", onCast: { group: "metamagic" }, cost: { pool: "sorcery-points", per: { level: 1 } }, steps: [] },
+  ] } };
+  const { recorder } = renderSheet(<PlayTab layout="compact" variant="quick" />, { sheet });
+  await user.click(screen.getByRole("button", { name: "Cast Burning Hands" }));
+  const popup = within(screen.getByRole("dialog", { name: "Cast Burning Hands" }));
+  await user.selectOptions(popup.getByRole("combobox", { name: "Pay with" }), "slot:slot:2");
+  await user.click(popup.getByRole("checkbox", { name: /Twinned Spell.*2 · 2 left/ }));
+  await user.click(popup.getByRole("button", { name: /Level 2 slot.*2 Sorcery Points/ }));
+  await waitFor(() => expect(recorder.runs).toMatchObject([{ kind: "cast", payment: { poolId: "slot:2" }, options: [{ use: "twin", poolId: pool }] }]));
+});

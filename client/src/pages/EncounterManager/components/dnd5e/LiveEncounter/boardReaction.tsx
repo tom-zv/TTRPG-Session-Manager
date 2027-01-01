@@ -7,7 +7,7 @@ import type { PcArtificerCommand } from "shared/DTO/pcSheets/artificer.js";
 import type { PcDruidCommand } from "shared/DTO/pcSheets/druid.js";
 import { heldConcentration, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
-import { flipSpend, inThisTurn, spendChoice, spendStatus, spentText, TURN_SLOT, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { spellTurn, flipSpend, inThisTurn, spendChoice, spendStatus, spentText, TURN_SLOT, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { canBeQuarry, holdsMark, movableMark, type MovableMark } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
@@ -71,6 +71,7 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
     name: entity.displayName ?? entity.name,
     spent: reaction.spent,
     used: kind => spentText(encounter, entity, kind),
+    spellTurn: controller.board && spellTurn(encounter, inThisTurn(controller.board, entity)),
     slotUsed: controller.board && spentText(encounter, inThisTurn(controller.board, entity), TURN_SLOT),
     seen: { start: reaction.start, count: reaction.count },
     turn: controller.activeIds.includes(id) ? String(controller.board?.turnGeneration) : undefined,

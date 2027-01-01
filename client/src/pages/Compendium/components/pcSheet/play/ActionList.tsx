@@ -1,3 +1,4 @@
+import { castTermsOf } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { createContext, Fragment, useContext, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import type { PcAttack, PcFeature, PcFeatureId, PcPoolId, PcSheet, PcSpellId, PcSpellSourceId, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { canBePactWeapon, isPcAttackAtHand } from "shared/domain/encounters/dnd5e/pcAttackCount.js";
@@ -275,7 +276,7 @@ function SpellRow({ spell, rowKey, reaction, onCast }: { spell: PcSpellView; row
     // The GM reader and the player board write the study's short forms: "L1 · 30 ft.".
     spell.level > 0 ? short ? `L${spell.level}` : `Level ${spell.level}` : "Cantrip",
     short ? spell.details?.range?.replace(/(\d)[ -](?:feet|foot)\b/i, "$1 ft.") : spell.details?.range,
-    spell.details?.concentration && !spell.castTerms?.brief ? "Concentration" : undefined,
+    spell.details?.concentration && !castTermsOf(spell)?.brief ? "Concentration" : undefined,
     !spell.level && sheet.calculated.untrainedArmor ? "Untrained armor prevents casting" : undefined,
   ].filter(Boolean).join(" · ");
   const pool = sheet.calculated.pools.find(entry => entry.id === castPoolId(spell));

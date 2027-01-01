@@ -52,8 +52,9 @@ type Payment = Pick<PcCastOutcome, "payment" | "castLevel"> | { payment: { kind:
 type Spell = PcCastingRef & Partial<Pick<PcSpell, "level" | "details" | "magic" | "binding" | "castTerms">>;
 
 /** The terms of one cast: those of its grant, where the grant itself pays, with what was chosen for this cast over them. */
-export function castTermsOf({ castTerms }: Pick<PcSpell, "castTerms">, { kind }: { kind: Payment["payment"]["kind"] }, { takes, brief }: Pick<PcCastTerms, "takes" | "brief"> = {}): PcCastTerms | undefined {
-  const own = kind === "atWill" || kind === "freeUse" || kind === "resource" ? castTerms : undefined;
+export function castTermsOf({ castTerms }: Pick<PcSpell, "castTerms">, payment?: { kind: Payment["payment"]["kind"] }, { takes, brief }: Pick<PcCastTerms, "takes" | "brief"> = {}): PcCastTerms | undefined {
+  const kind = payment?.kind;
+  const own = !kind || kind === "atWill" || kind === "freeUse" || kind === "resource" ? castTerms : undefined;
   return takes || brief ? { ...own, ...(takes && { takes }), ...(brief && { brief }) } : own;
 }
 
@@ -65,8 +66,10 @@ export const castTermsText = ({ takes, brief, noMaterials, note }: PcCastTerms =
 ].filter(Boolean).join(" ");
 
 /** The casting time a spell is listed under. One whose grant says its own is cast by that grant alone. */
-export const listedCastingTime = ({ castTerms, details }: Pick<PcSpell, "castTerms" | "details">, catalog?: string) =>
-  castTerms?.takes ? `1 ${castTerms.takes}` : details?.castingTime || catalog;
+export function listedCastingTime(spell: Pick<PcSpell, "castTerms" | "details">, catalog?: string) {
+  const takes = castTermsOf(spell)?.takes;
+  return takes ? `1 ${takes}` : spell.details?.castingTime || catalog;
+}
 
 /** "1 bonus action" → bonus action. Anything slower than an action ("10 minutes") is `other`. */
 export function spellTiming(castingTime: string | undefined): PcTiming {
