@@ -65,7 +65,7 @@ export async function backUpOnStart(directory = serverConfig.automaticBackupDir)
       console.log('Automatic backup: broken off because the server ends. The next start takes it.');
       return;
     }
-    lastFailure = { failedAt: new Date().toISOString(), message: error instanceof Error ? error.message : String(error) };
+    lastFailure = { failedAt: new Date().toISOString(), message: failureMessage(error) };
     console.error('AUTOMATIC BACKUP FAILED. No complete set was saved. The server keeps running.', error);
   }
 }
@@ -96,6 +96,16 @@ async function takeTurn(directory: string): Promise<string | undefined> {
     }
     // Checked under the lock: the server that held it may just have finished a set.
     if (await hasFreshSet(directory)) return undefined;
+    if (await hasFreshSet(path.join(directory, 'sql-only'))) {
+      try {
+        await savePictures(directory, signal);
+      } catch (cause) {
+        if (signal.aborted) throw cause;
+        throw new Error("Automatic backup: pictures still incomplete. Today's database-only dump is kept. "
+          + "Trying the pictures again at the next check. " + failureMessage(cause), { cause });
+      }
+      // Pictures are available again. Take a new snapshot and check its own references before publishing.
+    }
     return await takeBackup(directory, signal);
   } finally {
     stopWaiting();
@@ -105,7 +115,17 @@ async function takeTurn(directory: string): Promise<string | undefined> {
   }
 }
 
+function failureMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function savePictures(directory: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  await backUpOriginals(await assets(corePool), path.join(directory, 'gallery-originals'), signal);
+}
+
 async function takeBackup(directory: string, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted();
   await mkdir(directory, { recursive: true });
   await removePartialSets(directory);
   const { complete, partial } = backupSetPaths(directory, new Date());
@@ -117,17 +137,16 @@ async function takeBackup(directory: string, signal: AbortSignal): Promise<strin
     // New immutable files are published before their database rows. Reading after the dump
     // covers every original referenced by it, including during concurrent imports.
     try {
-      await backUpOriginals(await assets(corePool), path.join(directory, 'gallery-originals'), signal);
+      await savePictures(directory, signal);
     } catch (cause) {
       if (signal.aborted) throw cause;
-      // Retain the database even when an original is missing. These dumps neither
-      // displace complete sets nor postpone the next attempt to save a complete one.
+      // Keep daily database history separately. While this dump is fresh we retry pictures alone.
       const fallback = path.join(directory, 'sql-only');
       const file = path.join(fallback, path.basename(complete));
       await mkdir(fallback, { recursive: true });
       await rename(partial, file);
       await pruneBackupSets(fallback, SETS_KEPT);
-      throw new Error(`Gallery backup incomplete. Saved the database alone at ${file}`, { cause });
+      throw new Error(`Gallery backup incomplete. ${failureMessage(cause)}. Saved the database alone at ${file}`, { cause });
     }
     await rename(partial, complete);
   } finally {

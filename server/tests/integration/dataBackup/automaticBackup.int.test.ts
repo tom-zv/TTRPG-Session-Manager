@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { PcSheet } from 'shared/DTO/pcSheets/types.js';
+import { digest } from 'src/api/gallery/imageStore.js';
 import { dbConfig } from 'src/config/server-config.js';
 import { backUpIfDue, backUpOnStart } from 'src/services/dataBackup/automaticBackup.js';
 import { backupSetPaths, backupStatus, listBackupSets } from 'src/services/dataBackup/backupSets.js';
@@ -19,7 +20,7 @@ const HOUR = 60 * 60 * 1000;
 let directory: string;
 beforeEach(async () => {
   directory = await fs.mkdtemp(path.join(tmpdir(), 'ttrpg-backups-'));
-  vi.stubEnv('TTRPG_GALLERY_DIR', directory + '-media');
+  vi.stubEnv('TTRPG_GALLERY_DIR', path.join(directory, 'media'));
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
 afterEach(() => fs.rm(directory, { recursive: true, force: true }));
@@ -81,23 +82,37 @@ test('loading a set brings back a campaign, a character sheet and a playlist', a
   expect(await readPlaylist()).toEqual(playlist);
 });
 
-test('a missing cover preserves the SQL separately and the next start retries the full backup', async () => {
+test('a missing cover keeps one SQL dump across restarts until a full backup can follow the repair', async () => {
   const previous = await existingSet(30);
   const gm = await createGm();
   const http = createHttpAgent();
   const playlists = '/api/audio/collections/playlist';
   const created = await asToken(http.post(playlists), gm.token).send({ name: 'Docks' }).expect(201);
   const url = `${playlists}/${created.body.id}`;
-  const imageUrl = `/audio/covers/${'a'.repeat(64)}.webp`;
+  const original = Buffer.from('restored cover');
+  const hash = digest(original);
+  const imageUrl = `/audio/covers/${hash}.webp`;
   await asToken(http.put(url), gm.token).send({ imageUrl }).expect(200);
   await expect(backUpIfDue(directory)).rejects.toThrow(/Gallery backup incomplete/);
   expect(await setFiles()).toEqual([previous]);
   const [saved] = await listBackupSets(path.join(directory, 'sql-only'));
   expect(await fs.readFile(saved.file, 'utf8')).toContain(imageUrl);
   expect(await backupStatus(directory)).toContain(saved.file);
-  await asToken(http.put(url), gm.token).send({ imageUrl: '' }).expect(200);
+  // Another check in the same second could overwrite the same name. It must not even run mysqldump.
+  const searchPath = process.env.PATH;
+  vi.stubEnv('PATH', directory);
+  await expect(backUpIfDue(directory)).rejects.toThrow(/pictures still incomplete/);
+  expect(await listBackupSets(path.join(directory, 'sql-only'))).toEqual([saved]);
+  expect(await setFiles()).toEqual([previous]);
+
+  vi.stubEnv('PATH', searchPath);
+  const cover = path.join(directory, 'media', `cover-${hash}`);
+  await fs.mkdir(cover, { recursive: true });
+  await fs.writeFile(path.join(cover, 'original'), original);
   const complete = await backUpIfDue(directory);
   expect(await setFiles()).toEqual([complete, previous]);
+  expect(await fs.readFile(path.join(directory, 'gallery-originals', `cover-${hash}`, 'original'))).toEqual(original);
+  expect(await listBackupSets(path.join(directory, 'sql-only'))).toEqual([saved]);
   expect(await backupStatus(directory)).not.toContain(saved.file);
 });
 

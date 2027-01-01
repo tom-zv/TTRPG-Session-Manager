@@ -95,6 +95,24 @@ test('a server that stays up takes one set for each day that comes due', async (
   await expectHealthy(files);
 }, 30_000);
 
+test('a missing cover for 48 hours leaves daily database history and no complete set', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // An imported cover whose original is gone is checked even without a collection referencing it.
+  await fs.mkdir(path.join(directory, 'media', `cover-${'a'.repeat(64)}`), { recursive: true });
+  vi.setSystemTime(new Date('2026-12-10T00:00:00.000Z'));
+  await startServer();
+  await pass(48);
+  expect(await setFiles()).toEqual([]);
+  const dumps = await listBackupSets(path.join(sets, 'sql-only'));
+  // waitFor advances the clock too, so the 48th check can already be just past two days.
+  expect([2, 3]).toContain(dumps.length);
+  expect(dumps.at(-1)?.takenAt.toISOString()).toBe('2026-12-10T00:00:00.000Z');
+  for (let i = 1; i < dumps.length; i++) {
+    expect(dumps[i - 1].takenAt.getTime() - dumps[i].takenAt.getTime()).toBeGreaterThanOrEqual(24 * HOUR);
+  }
+  await expectHealthy(dumps.map(set => set.file));
+}, 30_000);
+
 test('a failed attempt keeps the older set and is made again at the next check', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   await startServer();
