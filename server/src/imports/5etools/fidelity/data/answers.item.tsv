@@ -449,7 +449,7 @@
 0416	S	v:category	wondrous item
 0417	S	v:rarity	uncommon
 0418	S	d:attunement	requires attunement
-0419	S	ef:kind=speed,mode=walk,value=30~walk speed 30	yes
+0419	S	ef:kind=gives,to=speed,mode=walk,amount=30~walk speed 30	yes
 0420	B	pin	as printed	with the record	not-kept-on-purpose
 0421	B	pin	as printed	with the record	not-kept-on-purpose
 0422	S	t:34.91743fa4~while you wear	yes
@@ -531,7 +531,7 @@
 0492	S	v:category	wondrous item
 0493	S	v:rarity	rare
 0494	S	d:attunement	requires attunement
-0495	S	ef:kind=speed,mode=burrow,value=20~burrow speed 20	yes
+0495	S	ef:kind=gives,to=speed,mode=burrow,amount=20~burrow speed 20	yes
 0496	M				flag or grant kept only in description prose
 0497	S	t:58.e28ae021~these heavy gauntlets	yes
 0498	S	t:38.5e90ef85~you can use	yes
@@ -545,7 +545,7 @@
 0505	S	v:category	wondrous item
 0506	S	v:rarity	uncommon
 0507	S	d:attunement	requires attunement
-0508	S	ef:kind=speed,mode=swim,value=60~swim speed 60	yes
+0508	S	ef:kind=gives,to=speed,mode=swim,amount=60~swim speed 60	yes
 0509	B	pin	as printed	with the record	not-kept-on-purpose
 0510	B	pin	as printed	with the record	not-kept-on-purpose
 0511	B	pin	as printed	with the record	not-kept-on-purpose
@@ -2072,8 +2072,8 @@
 1974	M				summary of the property; no stored field holds it
 1975	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
 1976	S	t:26.9df4f255~the wavelike etchings	yes
-1977	S	ef:kind=speed,mode=fly,value=30~fly speed 30	yes
-1978	S	ef:kind=speed,mode=swim,value=30~swim speed 30	yes
+1977	S	ef:kind=gives,to=speed,mode=fly,amount=30~fly speed 30	yes
+1978	S	ef:kind=gives,to=speed,mode=swim,amount=30~swim speed 30	yes
 1979	M				eligibility rules are stored in another form, not as these words
 1980	M				no selector
 1981	S	t:6.cd4d2a84+6.a62cd2cc~this weapon is	yes

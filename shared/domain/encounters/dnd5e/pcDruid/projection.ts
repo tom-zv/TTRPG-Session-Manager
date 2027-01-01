@@ -65,6 +65,7 @@ function retainedTraits(build: PcBuild, sheet: PcCalculatedSheet, senses: string
       const range = grant.mode === "add" ? old + grant.distance : Math.max(old, grant.distance);
       if (current < 0 || range > old) senses[current < 0 ? senses.length : current] = `${grant.sense} ${range} ft.`;
     } else {
+      sheet.speedCard?.counts.push({ source: "Retained trait", text: grant.mode + " " + grant.distance + " ft" });
       sheet.speeds[grant.mode] = Math.max(sheet.speeds[grant.mode] ?? 0, grant.distance);
     }
   }
@@ -144,6 +145,7 @@ function circleEffects(sheet: PcCalculatedSheet, druid: PcDruid) {
   }
   if (circle === "sea" && level >= 6) {
     const { speeds } = sheet;
+    sheet.speedCard?.counts.push({ source: "Circle of the Sea", text: "Swim equal to walking speed" });
     speeds.swim = Math.max(speeds.swim ?? 0, speeds.walk ?? 0);
   }
   if (circle === "spores" && level >= 14) {

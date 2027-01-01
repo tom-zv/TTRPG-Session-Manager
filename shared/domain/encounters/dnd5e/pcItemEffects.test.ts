@@ -253,7 +253,7 @@ describe("what makes an effect apply", () => {
 
 test("item speeds replace only lower ones, and item defenses are listed with their item after the character's own", () => {
   const { speeds, defenses } = calculate([
-    worn("Boots", [{ kind: "speed", mode: "walk", value: 20 }, { kind: "speed", mode: "fly", value: 60 }]),
+    worn("Boots", [{ kind: "gives", to: "speed", mode: "walk", amount: 20 }, { kind: "gives", to: "speed", mode: "fly", amount: 60 }]),
     worn("Ring of fire", [{ kind: "defense", mode: "resist", value: "fire" }, { kind: "defense", mode: "conditionImmune", value: "charmed" }]),
   ]);
   expect(speeds).toEqual({ walk: 30, fly: 60 });

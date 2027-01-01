@@ -44,3 +44,15 @@ test("dice with a type and a condition read as they are written, and an edit kee
   const bow = { kind: "add", to: "damage", amount: { of: "cha" }, types: ["cold", "fire"], only: { with: ["rangedWeapon"] } } satisfies ItemEffect;
   expect(formToEffects(effectToForm(bow))).toEqual([bow]);
 });
+
+test("movement edits preserve the grant, drop hover off flight and discard a previous kind's limits", () => {
+  const flight = { kind: "gives", to: "speed", mode: "fly", amount: 30, hover: true } satisfies ItemEffect;
+  const form = effectToForm(flight);
+  expect(formToEffects(form)).toEqual([flight]);
+  expect(formToEffects({ ...form, mode: "swim" })).toEqual([{ kind: "gives", to: "speed", mode: "swim", amount: 30 }]);
+  const changed = withKind(effectToForm(save), "speed");
+  expect(formToEffects({ ...changed, value: "40" })).toEqual([{ kind: "gives", to: "speed", mode: "fly", amount: 40 }]);
+  const limited = { kind: "add", to: "speed", amount: 10, only: { modes: ["walk"] } } satisfies ItemEffect;
+  expect(formToEffects(effectToForm(limited))).toEqual([limited]);
+  expect(formToEffects({ ...withKind(effectToForm(limited), "initiative"), bonus: "1" })).toEqual([{ kind: "add", to: "initiative", amount: 1 }]);
+});

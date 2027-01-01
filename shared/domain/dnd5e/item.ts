@@ -1,7 +1,7 @@
 import type { SpellRef } from "./spell.js";
 import { validateItemUses, type ItemUse } from "./itemUse.js";
 import {
-  DEFENSE_MODES, STAT_CHANGE_LIMITS, validArmorChange, validHitChange, validHitPointChange, validRollChange, type HitPointChange, type RollChange, WORN_NEEDS, type ArmorBase, type ArmorChange, type ChangeAmount, type DefenseChange, type HitChange,
+  DEFENSE_MODES, STAT_CHANGE_LIMITS, validSpeedChange, type SpeedChange, validArmorChange, validHitChange, validHitPointChange, validRollChange, type HitPointChange, type RollChange, WORN_NEEDS, type ArmorBase, type ArmorChange, type ChangeAmount, type DefenseChange, type HitChange,
 } from "./statChange.js";
 import type { RenameResult } from "./references.js";
 import type { WriteIssue, WriteValidation } from "../writeValidation.js";
@@ -117,8 +117,7 @@ type ItemEffectRule =
   /** `max`: a bonus raises the score no higher than this. */
   | { kind: "abilityScore"; ability: PcAbility; mode: "set" | "bonus"; value: number; max?: number }
   | DefenseChange
-  /** The item grants this speed in feet; a higher own speed stays. */
-  | { kind: "speed"; mode: string; value: number }
+  | SpeedChange
   /**
    * `level`: the item casts the spell at this level instead of its own. `saveDc` and `attackBonus`: the
    * item's own numbers for the spell, instead of the character's. `noConcentration`: the item keeps the spell going by itself. `timing`: the item's own casting time.
@@ -139,7 +138,7 @@ export interface ItemWielder { classes: string[]; alignment: ItemWielderAlignmen
 export type ItemEffect = ItemEffectRule & { requires?: ItemEffectRequirement; wielder?: ItemWielder };
 export type ItemEffectKind = ItemEffect["kind"];
 export const ITEM_EFFECT_KINDS = [
-  "add", "base", "atLeast", "abilityScore", "defense", "speed", "spell",
+  "add", "base", "atLeast", "abilityScore", "defense", "gives", "times", "atMost", "spell",
 ] as const satisfies readonly ItemEffectKind[];
 
 /** When an item's charges come back, and how many. Without `amount` all of them do. */
@@ -458,7 +457,6 @@ export const ITEM_LIMITS = {
   effects: 100,
   bonus: 30,
   saveDc: 40,
-  speed: 1000,
   spellUses: 99,
   spellNote: 300,
   armorClass: 99,
@@ -653,6 +651,14 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
       return undefined;
     };
     const kind = choice(entry, "kind", "Effect", ITEM_EFFECT_KINDS, prefix);
+    if (entry.to === "speed" || kind === "gives" || kind === "times" || kind === "atMost") {
+      const row = { ...entry };
+      delete row.requires;
+      delete row.wielder;
+      if (validSpeedChange(row) && !(row.kind === "add" && typeof row.amount !== "number") && !((row.kind === "atMost" || row.kind === "times") && row.while)) return row;
+      issue(prefix + "amount", "Choose a movement and a valid speed in feet.");
+      return undefined;
+    }
     switch (kind) {
       case undefined:
         return undefined;
@@ -708,11 +714,6 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
         const condition = mode === "conditionImmune";
         const value = term(condition ? vocabulary.condition ?? BUILT_IN_VOCABULARY.condition : vocabulary.damageType, entry.value);
         if (value === undefined) issue(`${prefix}value`, condition ? "Choose a condition." : "Choose a damage type.");
-        return mode && value !== undefined ? { kind, mode, value } : undefined;
-      }
-      case "speed": {
-        const mode = text(entry, "mode", "Movement", ITEM_LIMITS.shortText, true, prefix)?.toLowerCase();
-        const value = required(entry, "value", "Speed", 0, ITEM_LIMITS.speed, prefix);
         return mode && value !== undefined ? { kind, mode, value } : undefined;
       }
       case "spell": {

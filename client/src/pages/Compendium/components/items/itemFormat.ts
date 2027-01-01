@@ -12,7 +12,7 @@ import {
   type ItemVisibility,
 } from "shared/domain/dnd5e/item.js";
 
-import { amountText, armorChangeText, hitAmountText, hitLimitText, hitPointChangeText, isHitPointChange, isRollChange, rollChangeText, isHitChange, isSpellAttackBonus, WORN_TEXT, type HitChange } from "shared/domain/dnd5e/statChange.js";
+import { isSpeedChange, speedChangeText, amountText, armorChangeText, hitAmountText, hitLimitText, hitPointChangeText, isHitPointChange, isRollChange, rollChangeText, isHitChange, isSpellAttackBonus, WORN_TEXT, type HitChange } from "shared/domain/dnd5e/statChange.js";
 import { currentTerms } from "../../api/query/libraryVocabulary.js";
 import { capitalize } from "src/utils/text.js";
 
@@ -88,7 +88,6 @@ const ABILITY_NAMES: Record<string, string> = {
   str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma",
 };
 
-const SPEED_NAMES: Record<string, string> = { walk: "Walking", fly: "Flying", swim: "Swimming", climb: "Climbing", burrow: "Burrowing" };
 
 const REST_NAMES: Record<Extract<ItemSpellCost, { kind: "perRest" }>["rest"], string> = {
   short: "per short or long rest",
@@ -144,6 +143,7 @@ export function joinRolls<Line extends { text: string }>(lines: readonly Line[])
 }
 
 function describeRule(effect: ItemEffect): string {
+  if (isSpeedChange(effect)) return speedChangeText(effect);
   switch (effect.kind) {
     case "add": return isRollChange(effect) ? rollChangeText(effect) : isHitPointChange(effect) ? hitPointChangeText(effect) : isHitChange(effect) ? describeHit(effect) : `${amountText(effect.amount)} to Armor Class${effect.needs ? ` ${WORN_TEXT[effect.needs]}` : ""}${effect.when ? `, ${effect.when}` : ""}`;
     case "base":
@@ -161,7 +161,6 @@ function describeRule(effect: ItemEffect): string {
         case "conditionImmune": return `Immunity to the ${effect.value} condition`;
       }
       break;
-    case "speed": return `${SPEED_NAMES[effect.mode] ?? capitalize(effect.mode)} speed ${effect.value} ft.`;
     case "spell": {
       const level = effect.level ? ` (${ordinal(effect.level)} level)` : "";
       return [`${effect.name}${level}`, ...fixedSpellRolls(effect), ...(effect.timing ? [`cast as ${/^[ar]/.test(effect.timing) ? "an" : "a"} ${effect.timing}`] : []), ...(effect.noConcentration ? ["no Concentration"] : []), formatSpellCost(effect.cost)].join(", ") + (effect.note ? `. ${effect.note}` : "");

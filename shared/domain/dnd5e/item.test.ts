@@ -226,7 +226,7 @@ describe('item effects', () => {
       { kind: "add", to: "save", amount: -2 },
       { kind: 'abilityScore', ability: 'str', mode: 'bonus', value: 2, max: 20, requires: 'carried' },
       { kind: 'defense', mode: 'resist', value: 'fire' },
-      { kind: 'speed', mode: 'fly', value: 60 },
+      { kind: "gives", to: "speed", mode: 'fly', amount: 60 },
       { kind: 'spell', spellId: 4, name: 'Fireball', source: 'XPHB', level: 5, cost: { kind: 'charges', amount: 3 } },
       { kind: 'spell', name: 'Light', cost: { kind: 'perRest', uses: 1, rest: 'dawn' } },
       { kind: 'spell', name: 'Skull Call', level: 6, saveDc: 17, attackBonus: 9, cost: { kind: 'atWill' } },

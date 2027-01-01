@@ -22,7 +22,7 @@ import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { pcPickAncestors } from "./pcAcquire/origins.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
-  itemAbilityScore, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
+  itemAbilityScore, itemDefenses, itemSpeedReasons, itemSpellPools, itemSpellSources,
   pcItemWielder, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, addedWeaponAttacks, suggestedAttacks, withInfusedWeapon, withMarkedWeapons,
 } from "./pcItemEffects.js";
 import { pcItemPickAttacks, pcItemPicks } from "./pcItemPicks.js";
@@ -63,6 +63,8 @@ import { monkAttacks, monkSpell } from "./pcMonk/projection.js";
 import { monkEquipment, monkGearPools } from "./pcMonk/gear.js";
 import { mysticList, prepareMysticSpells } from "./pcMonk/mysticSpells.js";
 import { withOneBeastSpell } from "./pcBeastSpell.js";
+import { speed, type SpeedLine, type SpeedReason } from "shared/domain/dnd5e/speed.js";
+import { activeSpecialization, primalCompanion } from "./pcRangerBeast.js";
 import { isHitChange } from "shared/domain/dnd5e/statChange.js";
 import { isPcUnarmedRule, pcBuiltInHits, pcUnarmedAttacks, type PcUnarmedRule } from "./pcUnarmedRules.js";
 import { hasPcPactRule, isPcWeaponRule, pcStyleHits, type PcWeaponRule } from "./pcWeaponRules.js";
@@ -374,10 +376,11 @@ export interface PcSheetSituation {
   conditions?: PaladinConditions;
   board?: PcBoardChanges;
   body?: PcArmorBody;
+  deferSpeed?: boolean;
 }
 
 export function calculatePcSheet(
-  entity: LegacyEntity, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[] = [], { conditions, board, body }: PcSheetSituation = {},
+  entity: LegacyEntity, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[] = [], { conditions, board, body, deferSpeed }: PcSheetSituation = {},
 ): PcCalculatedSheet {
   const picks = pcItemPicks(build, items);
   const wielder = pcItemWielder(build, entity.alignment);
@@ -392,7 +395,7 @@ export function calculatePcSheet(
   const effects = pcGrantedEffects(build);
   if (conditions) applyPaladinAuras(build, conditions, effects);
   const inactiveSuit = inactiveArmor(build, play, items, effects);
-  for (const { pick } of picks) if (pick.speed) (effects.speedBonus ??= []).push({ amount: pick.speed, modes: ["walk"] });
+  for (const { row, pick } of picks) if (pick.speed) (effects.speedBonus ??= []).push({ source: row.name, amount: pick.speed, modes: ["walk"] });
   const bonus = pcHitPointBonus(build, build.classes, effects) + pcItemHitPoints(build, entity.abilityScores.con, scores.con)
     + pcItemMaximum(build, itemModifiers).reduce((sum, { amount }) => sum + amount, 0);
   const jack = pcJackOfAllTrades(build, effects);
@@ -507,7 +510,7 @@ export function calculatePcSheet(
     itemSpells: itemSpellSources(itemSpells, {
       attack: pcSpellAttack(itemCast, {}, [...pcItemHits(itemModifiers, items), ...featureHits], hitContext)!.total, dc: pcDc(numbers, { spell: true, ability: itemAbility }).total, modifier: itemCast - proficiency,
     }),
-    speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, wornRows, itemModifiers, ownShield > 0, inactiveSuit),
+    ...pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, wornRows, itemModifiers, ownShield > 0, inactiveSuit, deferSpeed),
     defenses: paladinDefenses(itemDefenses(itemModifiers, entity), build, play, conditions),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
     pools: withWardPools(build, play, availableBrewPools(build, play, poolViews), modifiers.int),
@@ -555,8 +558,8 @@ const RESTRICTIONS: readonly string[] = ["noHeavyArmor", "noMediumOrHeavyArmor"]
 
 export interface PcGrantedEffects extends PcVitalEffects {
   jack: Set<"skills" | "skillsAndInitiative">;
-  walking: PcWalkingSpeed[];
-  speedBonus?: PcSpeedBonus[];
+  walking: (PcWalkingSpeed & { source?: string })[];
+  speedBonus?: (PcSpeedBonus & { source?: string })[];
   saveSwaps?: { from: PcAbility; to: PcAbility }[];
   fixedSpeeds?: PcFixedSpeed[];
   weaponRules?: Set<PcWeaponRule>;
@@ -591,7 +594,7 @@ export const pcFixedSpeedMarks = (build: PcBuild): PcFixedSpeed[] =>
 export function pcGrantedEffects(build: PcBuild): PcGrantedEffects {
   const owners = pcEffectOwners(build);
   const effects: PcGrantedEffects = { jack: new Set(), walking: [], ...pcVitalEffects(build, owners) };
-  const walking = new Map<string, PcWalkingSpeed>();
+  const walking = new Map<string, PcWalkingSpeed & { source?: string }>();
   const sped = new Set<ReturnType<typeof pcEffectIdentity>>();
   for (const { origin, classId, choices, mark } of owners.flatMap(({ origin, classId, choices }) => (origin.applied ?? []).map(mark => ({ origin, classId, choices, mark: pcPlainMark(mark) })))) {
     if (!mark.startsWith(PC_EFFECT_MARK)) continue;
@@ -612,7 +615,7 @@ export function pcGrantedEffects(build: PcBuild): PcGrantedEffects {
     else if (effect === "speedBonus") {
       const bonus = speedBonus(value);
       if (!bonus || sped.has(pcEffectIdentity(origin))) continue;
-      (effects.speedBonus ??= []).push(bonus);
+      (effects.speedBonus ??= []).push({ ...bonus, source: origin.name });
       sped.add(pcEffectIdentity(origin));
     } else if (effect === "saveSwap") {
       const [from, to] = value.split(":").map(part => ABILITY_KEYS.find(key => key === part));
@@ -633,7 +636,7 @@ export function pcGrantedEffects(build: PcBuild): PcGrantedEffects {
       // The same speed from two owners counts once; an unrestricted one wins over a restricted one.
       const held = walking.get(mode);
       if (!held || (held.restriction && (!restriction || restriction === "noHeavyArmor"))) {
-        walking.set(mode, { mode, ...(restriction ? { restriction } : {}) } as PcWalkingSpeed);
+        walking.set(mode, { source: origin.name, mode, ...(restriction ? { restriction } : {}) } as PcWalkingSpeed);
       }
     }
   }
@@ -691,7 +694,7 @@ function slowedByArmor(build: PcBuild, strength: number, items: readonly PcInven
   if (species ? (/\bdwarf\b/i.test(species.name) && STEADY_DWARF_BOOKS.includes(species.book)) || isSteadyDuergar(species.name, species.book)
     : TYPED_DWARF_LINEAGE.test(build.lineage?.trim() ?? "")) return false;
   if (!inactiveSuit && wearsArcaneArmor(build)) return false;
-  return !modifiers.some(({ item, effect }) => effect.kind === "speed" && item === STEADY_BOOTS);
+  return !modifiers.some(({ item, effect }) => effect.kind === "gives" && effect.mode === "walk" && item === STEADY_BOOTS);
 }
 
 /**
@@ -703,10 +706,11 @@ function slowedByArmor(build: PcBuild, strength: number, items: readonly PcInven
  * character wears armor its restriction bars; an item's own grant of that mode still counts where it is faster. A fixed
  * speed every owner of that distance bars in the worn armor is hidden; one the player typed with another distance stays.
  */
-export function pcSpeeds(
+function pcSpeeds(
   build: PcBuild, own: DnD5eEntityDetails["speeds"], effects: Pick<PcGrantedEffects, "walking" | "speedBonus" | "fixedSpeeds">, strength: number, items: readonly PcInventoryRow[],
-  modifiers: readonly PcItemModifier[], ownShield: boolean, inactiveSuit = false,
-): DnD5eEntityDetails["speeds"] {
+  modifiers: readonly PcItemModifier[], ownShield: boolean, inactiveSuit = false, deferSpeed = false,
+) {
+  const counts: SpeedLine[] = [];
   const base = { ...own };
   const worn = pcWornArmor(items);
   const barred = (restriction: PcWalkingSpeed["restriction"]) => restriction !== undefined
@@ -715,24 +719,42 @@ export function pcSpeeds(
     const owners = (effects.fixedSpeeds ?? []).filter(entry => entry.mode === mode && entry.distance === base[mode]);
     if (owners.length > 0 && owners.every(entry => barred(entry.restriction))) delete base[mode];
   }
+  for (const [mode, feet] of Object.entries(base)) counts.push({ source: "Base", text: mode + " " + feet + " ft" });
   const bonus = Math.max(0, ...build.classes.map(entry => atLevel(entry.rules?.unarmoredMovementByLevel ?? [], entry.level)));
-  if (bonus > 0 && base.walk !== undefined && worn.armor.size === 0 && !worn.shield && !ownShield) base.walk += bonus;
-  const added = (mode: PcSpeedBonus["modes"][number]) => (effects.speedBonus ?? [])
-    .reduce((sum, entry) => sum + (entry.modes.includes(mode)
-      && !(entry.when === "noHeavyArmor" && worn.armor.has("heavy")) && !(entry.when === "armor" && worn.armor.size === 0) ? entry.amount : 0), 0);
+  if (bonus > 0 && base.walk !== undefined && worn.armor.size === 0 && !worn.shield && !ownShield) {
+    base.walk += bonus;
+    counts.push({ source: "Unarmored Movement", text: "Walk +" + bonus + " ft" });
+  }
+  const added = (mode: PcSpeedBonus["modes"][number], lines = counts) => (effects.speedBonus ?? []).reduce((sum, entry) => {
+    if (!entry.modes.includes(mode) || entry.when === "noHeavyArmor" && worn.armor.has("heavy") || entry.when === "armor" && !worn.armor.size) return sum;
+    lines.push({ source: entry.source ?? "Feature", text: mode + " +" + entry.amount + " ft" });
+    return sum + entry.amount;
+  }, 0);
   if (base.walk !== undefined && (own.walk ?? 0) > 0) base.walk += added("walk");
-  if (base.walk !== undefined && slowedByArmor(build, strength, items, modifiers, inactiveSuit)) base.walk = Math.max(0, base.walk - 10);
-  const speeds = itemSpeeds(modifiers, base);
+  if (base.walk !== undefined && slowedByArmor(build, strength, items, modifiers, inactiveSuit)) {
+    base.walk = Math.max(0, base.walk - 10);
+    counts.push({ source: "Heavy armor", text: "Walk −10 ft (Strength)" });
+  }
+  const { modes: speeds, card } = speed(base, itemSpeedReasons(modifiers, true), counts);
   for (const mode of ["climb", "swim"] as const) {
     const speed = speeds[mode] ?? 0;
-    if (speed > 0) speeds[mode] = speed + added(mode);
+    if (speed > 0) speeds[mode] = speed + added(mode, card.counts);
   }
   const walk = speeds.walk ?? 0;
-  for (const { mode, restriction } of effects.walking) {
+  for (const { mode, restriction, source } of effects.walking) {
     if (base[mode] !== undefined || walk <= 0 || barred(restriction)) continue;
+    card.counts.push({ source: source ?? "Feature", text: mode + " equal to walking speed" });
     speeds[mode] = Math.max(speeds[mode] ?? 0, walk);
   }
-  return speeds;
+  const ownSpeed = { speeds, speedCard: card };
+  return deferSpeed ? ownSpeed : finishSpeed(ownSpeed, modifiers, []);
+}
+
+/** Finish once, after the chosen body has supplied its retained traits. */
+function finishSpeed(sheet: Pick<PcCalculatedSheet, "speeds" | "speedCard">, modifiers: readonly PcItemModifier[], reasons: SpeedReason[]) {
+  const { modes, card } = speed(sheet.speeds, [...itemSpeedReasons(modifiers, false), ...reasons], sheet.speedCard?.counts);
+  card.lost.push(...sheet.speedCard?.lost ?? []);
+  return { speeds: modes, speedCard: card };
 }
 
 /** Server-owned on an accepted owner's `applied`: the attunement limit its option grants (`attunement.4`). */
@@ -796,9 +818,15 @@ function currentBody(
 ) {
   const conditions = paladinConditions(shown);
   const board = pcBoardChanges(build, shown.context.authority);
-  const calculate: typeof calculatePcSheet = (entity, held, state, gear, more) => calculatePcSheet(entity, held, state, gear, { conditions, board, ...more });
+  const calculate: typeof calculatePcSheet = (entity, held, state, gear, more) => calculatePcSheet(entity, held, state, gear, { conditions, board, deferSpeed: true, ...more });
   const wizard = activeWizardForm(build, play) && wizardFormSheet(calculate, entity, build, play, items);
   const { calculated, worn } = calculateDruidSheet(entity, build, play, items, calculate, shown.context.authority, wizard);
+  const companion = primalCompanion({ build, play, ranger: shown.ranger });
+  const reasons: SpeedReason[] = [];
+  if (companion && activeSpecialization(companion.grant, companion.beast) === "cunning") {
+    reasons.push({ source: "Cunning", rows: [{ kind: "add", to: "speed", amount: 10 }] });
+  }
+  Object.assign(calculated, finishSpeed(calculated, calculated.itemModifiers, reasons));
   applyLiveRolls(calculated, board, shown.vitals.exhaustion);
   pcRangerPayments(shown.ranger, calculated.spells);
   return { calculated, worn };

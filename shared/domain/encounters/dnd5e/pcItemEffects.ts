@@ -1,5 +1,5 @@
 import { sameJson } from "shared/domain/sameJson.js";
-import { isArmorChange, isHitChange, isHitPointChange, isRollChange } from "shared/domain/dnd5e/statChange.js";
+import { type SpeedChange, isSpeedChange, isArmorChange, isHitChange, isHitPointChange, isRollChange } from "shared/domain/dnd5e/statChange.js";
 import type { ItemEffect, ItemEffectRequirement, ItemSpellCost, ItemWielder } from "shared/domain/dnd5e/item.js";
 import type {
   PcAbility, PcAttack, PcAttackId, PcBuild, PcCalculatedSheet, PcInventoryRow, PcItemModifier, PcItemPoolId, PcItemSpell,
@@ -88,7 +88,7 @@ export function projectItemEffects(
       if (castingItem && !castingItemActive(row, build?.classes ?? [])) continue;
       if (effect.kind === "spell") projection.spells.push({ row, effect });
       else projection.modifiers.push({ rowId: row.rowId, item: row.name, effect,
-        ...((isRollChange(effect) || isHitPointChange(effect)) && row.itemId && { itemId: row.itemId }), ...(castingItem && { castingItem }) });
+        ...((isRollChange(effect) || isHitPointChange(effect) || isSpeedChange(effect)) && row.itemId && { itemId: row.itemId }), ...(castingItem && { castingItem }) });
     }
   }
   projection.modifiers.push(...pcItemPickModifiers(picks));
@@ -163,10 +163,10 @@ export function pcWornArmor(rows: readonly PcInventoryRow[]): { armor: Set<"ligh
   return { armor, shield };
 }
 
-export function itemSpeeds(modifiers: readonly PcItemModifier[], own: DnD5eEntityDetails["speeds"]): DnD5eEntityDetails["speeds"] {
-  const speeds = { ...own };
-  for (const { effect } of ofKind(modifiers, "speed")) speeds[effect.mode] = Math.max(speeds[effect.mode] ?? 0, effect.value);
-  return speeds;
+/** Fixed grants are minima in the sheet calculation. Keep all other changes together by copy. */
+export function itemSpeedReasons(modifiers: readonly PcItemModifier[], fixed: boolean) {
+  return itemCopies(modifiers, (effect): effect is SpeedChange => isSpeedChange(effect)
+    && fixed === (effect.kind === "gives" && typeof effect.amount === "number" && !effect.when));
 }
 
 type DefenseEntity = Partial<Pick<DnD5eEntityDetails, "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities">>;

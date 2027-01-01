@@ -15,7 +15,7 @@ import {
   type ItemSpellCost,
   type StoredItemDetails,
 } from "shared/domain/dnd5e/item.js";
-import { DEFENSE_MODES, spellAttackBonus, weaponBonus, type ArmorBase } from "shared/domain/dnd5e/statChange.js";
+import { MOVEMENTS, DEFENSE_MODES, spellAttackBonus, weaponBonus, type ArmorBase } from "shared/domain/dnd5e/statChange.js";
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
@@ -903,7 +903,8 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
   if (wornSpeeds.has(key) && isRecord(record.modifySpeed) && isRecord(record.modifySpeed.static)) {
     for (const [mode, speed] of Object.entries(record.modifySpeed.static)) {
       const value = asNumber(speed);
-      if (value !== undefined) effects.push({ kind: "speed", mode, value });
+      const movement = MOVEMENTS.find(name => name === mode);
+      if (movement && value !== undefined) effects.push({ kind: "gives", to: "speed", mode: movement, amount: value });
     }
   }
 

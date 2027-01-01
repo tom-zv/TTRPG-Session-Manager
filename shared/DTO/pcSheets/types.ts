@@ -761,6 +761,7 @@ export interface PcCalculatedSheet {
   itemSpells: PcItemSpellSource[];
   /** The stat block's speeds and defenses with those of items. The stat block itself never holds item effects on them. */
   speeds: DnD5eEntityDetails["speeds"];
+  speedCard?: import("../../domain/dnd5e/speed.js").SpeedCard;
   defenses: Record<"resist" | "immune" | "vulnerable" | "conditionImmune", {
     value: string;
     /** A qualifier the damage resolver must ask about. */

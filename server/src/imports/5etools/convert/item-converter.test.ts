@@ -1,6 +1,7 @@
+import { speed } from "shared/domain/dnd5e/speed.js";
 import { spellAttackBonus, weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { readFileSync } from "node:fs";
-import { itemSpellSources, itemSpeeds, projectItemEffects } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
+import { itemSpellSources, itemSpeedReasons, projectItemEffects } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { reviewedPassives, reviewedSpells, wornSpeeds } from "./item-effect-exceptions.js";
 import { describe, expect, test } from "vitest";
 import { buildItemImportPlan, type ItemImportPlan, type ItemImportRecord } from "./item-converter.js";
@@ -455,8 +456,8 @@ describe("printed limits on standing item effects", () => {
     ] })), "named:ring of swimming|xdmg");
     for (const equipped of [false, true]) {
       const { modifiers } = projectItemEffects([{ rowId: "ring", name: ring.name, quantity: 1, equipped, rules: { effects: ring.details.effects } }]);
-      expect(itemSpeeds(modifiers, { walk: 30, swim: 20 }).swim).toBe(equipped ? 40 : 20);
-      expect(itemSpeeds(modifiers, { walk: 30, swim: 50 }).swim).toBe(50);
+      expect(speed({ walk: 30, swim: 20 }, itemSpeedReasons(modifiers, true)).modes.swim).toBe(equipped ? 40 : 20);
+      expect(speed({ walk: 30, swim: 50 }, itemSpeedReasons(modifiers, true)).modes.swim).toBe(50);
     }
   });
 
@@ -474,7 +475,7 @@ describe("printed limits on standing item effects", () => {
       const item = find(speeds, key);
       const { modifiers } = projectItemEffects([{ rowId: "row", name: item.name, quantity: 1, equipped: false, copy: { attuned: attuned || undefined },
         rules: { effects: item.details.effects, requiresAttunement: true } }]);
-      return itemSpeeds(modifiers, { walk: 25 });
+      return speed({ walk: 25 }, itemSpeedReasons(modifiers, true)).modes;
     };
     expect(worn("named:boots of striding and springing|xdmg", true)).toEqual({ walk: 30 });
     expect(worn("named:boots of striding and springing|xdmg", false)).toEqual({ walk: 25 });

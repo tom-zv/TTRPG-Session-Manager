@@ -259,7 +259,7 @@ describe("Play on a wide sheet", () => {
     unmount();
     const sheet = reprojectSheet(nerisVoss, {
       build: owlin,
-      inventory: [{ rowId: "r-boots", name: "Boots of Striding", quantity: 1, equipped: true, rules: { effects: [{ kind: "speed", mode: "walk", value: 50 }] } }],
+      inventory: [{ rowId: "r-boots", name: "Boots of Striding", quantity: 1, equipped: true, rules: { effects: [{ kind: "gives", to: "speed", mode: "walk", amount: 50 }] } }],
     });
     expect([sheet.entity.speeds, sheet.calculated.speeds]).toEqual([{ walk: 30 }, { walk: 50, fly: 50 }]);
     renderSheet(<PcSheetFrame tab="play" onTabChange={() => {}} layout="wide" />, { sheet });

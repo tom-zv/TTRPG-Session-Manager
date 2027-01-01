@@ -4,7 +4,8 @@ import { NUMBER_NAMES, STAT_CHANGE_LIMITS, WORN_NEEDS, WORN_TEXT } from "shared/
 import { termOptions } from "../../../api/query/libraryVocabulary.js";
 import { EditTarget } from "../../sheetEditor/EditTarget.js";
 import { useEditorState } from "../../sheetEditor/SheetEditContext.js";
-import { Field, PopoverForm, SuggestionList } from "../../sheetEditor/PopoverForm.js";
+import { speedChangeText } from "shared/domain/dnd5e/statChange.js";
+import { Field, PopoverForm } from "../../sheetEditor/PopoverForm.js";
 import { SpellSearch } from "../../sheetEditor/SpellSearch.js";
 import { RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
 import liveStyles from "../../sheetEditor/live/LiveFields.module.css";
@@ -170,15 +171,13 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
       );
     }
     case "speed":
+      if (form.keptSpeed && (form.keptSpeed.kind !== "gives" || typeof form.keptSpeed.amount !== "number")) return <p>{speedChangeText(form.keptSpeed)}</p>;
       return (
         <>
           <Field label="Movement">
-            {id => (
-              <>
-                <input id={id} list={`${id}-list`} value={form.mode} aria-invalid={"mode" in errors || undefined} onChange={event => set({ mode: event.target.value })} />
-                <SuggestionList id={`${id}-list`} options={SPEED_MODES.map(value => ({ value, label: value }))} />
-              </>
-            )}
+            {id => <select id={id} value={form.mode} onChange={event => set({ mode: event.target.value })}>
+              {SPEED_MODES.map(mode => <option key={mode}>{mode}</option>)}
+            </select>}
           </Field>
           {number("value", "Speed (ft.)")}
         </>

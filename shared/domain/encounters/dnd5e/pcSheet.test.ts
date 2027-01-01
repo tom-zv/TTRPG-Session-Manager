@@ -695,14 +695,14 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
     test("follows the walking speed an item raises, keeps an item's own faster mode and a manual value, and returns on removal (08-R3)", () => {
       const boots = (effects: ItemEffect[], equipped = true): PcInventoryRow =>
         ({ rowId: "boots", name: "Boots", quantity: 1, equipped, rules: { category: "wondrous item", effects } });
-      const striding = boots([{ kind: "speed", mode: "walk", value: 50 }]);
+      const striding = boots([{ kind: "gives", to: "speed", mode: "walk", amount: 50 }]);
       const of = build([], { species: restricted });
       expect(calculate(of, [striding]).speeds).toEqual({ walk: 50, fly: 50 });
-      expect(calculate(of, [boots([{ kind: "speed", mode: "walk", value: 50 }], false)]).speeds).toEqual({ walk: 30, fly: 30 });
+      expect(calculate(of, [boots([{ kind: "gives", to: "speed", mode: "walk", amount: 50 }], false)]).speeds).toEqual({ walk: 30, fly: 30 });
       expect(calculate(of, []).speeds).toEqual({ walk: 30, fly: 30 });
       // An item's own flying speed is independent: the faster of the two counts.
-      expect(calculate(of, [boots([{ kind: "speed", mode: "walk", value: 50 }, { kind: "speed", mode: "fly", value: 60 }])]).speeds).toEqual({ walk: 50, fly: 60 });
-      expect(calculate(of, [boots([{ kind: "speed", mode: "fly", value: 20 }])]).speeds).toEqual({ walk: 30, fly: 30 });
+      expect(calculate(of, [boots([{ kind: "gives", to: "speed", mode: "walk", amount: 50 }, { kind: "gives", to: "speed", mode: "fly", amount: 60 }])]).speeds).toEqual({ walk: 50, fly: 60 });
+      expect(calculate(of, [boots([{ kind: "gives", to: "speed", mode: "fly", amount: 20 }])]).speeds).toEqual({ walk: 30, fly: 30 });
       // The player's corrected flying speed still wins; the stat block is never changed.
       expect(calculate(of, [striding], { ...entity, speeds: { walk: 30, fly: 25 } }).speeds).toEqual({ walk: 50, fly: 25 });
       expect(entity.speeds).toEqual({ walk: 30 });
@@ -779,7 +779,7 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
       const plate = worn("heavy armor");
       expect(speeds(aarakocra, { walk: 25, fly: 40 }, [plate])).toEqual({ walk: 25, fly: 40 });
       expect(speeds([], own, [plate])).toEqual(own);
-      const wings: PcInventoryRow = { rowId: "wings", name: "Wings", quantity: 1, equipped: true, rules: { category: "wondrous item", effects: [{ kind: "speed", mode: "fly", value: 60 }] } };
+      const wings: PcInventoryRow = { rowId: "wings", name: "Wings", quantity: 1, equipped: true, rules: { category: "wondrous item", effects: [{ kind: "gives", to: "speed", mode: "fly", amount: 60 }] } };
       expect(speeds(aarakocra, own, [plate, wings])).toEqual({ walk: 25, fly: 60 });
       expect(speeds(aarakocra, own, [plate], [owner("second", ["effect.fixedSpeed=fly:50"])])).toEqual(own);
       expect(speeds(aarakocra, own, [plate], [owner("second", ["effect.walking=fly"])])).toEqual({ walk: 25, fly: 25 });
@@ -836,7 +836,7 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
       expect(speeds(build([scout]))).toEqual({ walk: 40 });
       expect(speeds(build([scout]), [], { walk: 30, climb: 20, fly: 30 })).toEqual({ walk: 40, climb: 30, fly: 30 });
       expect(speeds(build([scout, grant(25, "effect.walking=climb")]))).toEqual({ walk: 40, climb: 40 });
-      const ring: PcInventoryRow = { rowId: "ring", name: "Ring", quantity: 1, equipped: true, rules: { category: "ring", effects: [{ kind: "speed", mode: "swim", value: 40 }] } };
+      const ring: PcInventoryRow = { rowId: "ring", name: "Ring", quantity: 1, equipped: true, rules: { category: "ring", effects: [{ kind: "gives", to: "speed", mode: "swim", amount: 40 }] } };
       expect(speeds(build([scout]), [ring])).toEqual({ walk: 40, swim: 50 });
     });
 
@@ -865,7 +865,7 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
           ({ rowId: name, name, quantity: 1, equipped, rules: { category: "wondrous item", effects } });
         const belt = gear("Belt", [{ kind: "abilityScore", ability: "str", mode: "set", value: 21 }]);
         expect(at(10, build([]), [heavy(15), belt])).toEqual({ walk: 30 });
-        const boots = (equipped: boolean) => gear("Boots of Striding and Springing", [{ kind: "speed", mode: "walk", value: 30 }], equipped);
+        const boots = (equipped: boolean) => gear("Boots of Striding and Springing", [{ kind: "gives", to: "speed", mode: "walk", amount: 30 }], equipped);
         expect(at(10, build([speedy]), [heavy(15), boots(true)])).toEqual({ walk: 40 });
         expect(at(10, build([speedy]), [heavy(15), boots(false)])).toEqual({ walk: 30 });
       });

@@ -6,7 +6,7 @@ import {
   type ItemSpellTiming,
   type ItemEffectRequirement,
 } from "shared/domain/dnd5e/item.js";
-import { DEFENSE_MODES, isArmorChange, isRollChange, type RollChange, isHitChange, isHitPointChange, isSpellAttackBonus, spellAttackBonus, type HitChange, type ArmorAdd, type ArmorBase, type ArmorChange, type HolderAmount } from "shared/domain/dnd5e/statChange.js";
+import { MOVEMENTS, isSpeedChange, type SpeedChange, DEFENSE_MODES, isArmorChange, isRollChange, type RollChange, isHitChange, isHitPointChange, isSpellAttackBonus, spellAttackBonus, type HitChange, type ArmorAdd, type ArmorBase, type ArmorChange, type HolderAmount } from "shared/domain/dnd5e/statChange.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { itemVocabulary } from "../../../../api/query/libraryVocabulary.js";
 import { EFFECT_REQUIREMENT_TEXT } from "../../itemFormat.js";
@@ -16,10 +16,11 @@ import { draftToInput, type ItemDraft } from "./itemDraft.js";
 // kind keeps what was typed. `formToEffect` builds the effect the shared validator checks.
 
 /** The form asks for the stat first, then for what happens to it. */
-export type EffectFormKind = Exclude<ItemEffectKind, ArmorChange["kind"]> | "armorClass" | "attack" | "spellAttack" | "saves" | "abilityChecks" | "initiative" | "spellDc" | "hitPoints";
+export type EffectFormKind = Exclude<ItemEffectKind, ArmorChange["kind"] | SpeedChange["kind"]> | "speed" | "armorClass" | "attack" | "spellAttack" | "saves" | "abilityChecks" | "initiative" | "spellDc" | "hitPoints";
 
 export type EffectForm = {
   kind: EffectFormKind;
+  keptSpeed?: SpeedChange;
   /** Armor Class: add, base or atLeast; ability score: set or bonus; defense: resist and the others; speed: the movement. */
   mode: string;
   value: string;
@@ -97,7 +98,7 @@ export const EFFECT_MODES: Partial<Record<EffectFormKind, readonly { value: stri
   defense: DEFENSE_MODES.map(mode => ({ value: mode, label: DEFENSE_MODE_LABELS[mode] })),
 };
 
-export const SPEED_MODES = ["walk", "fly", "swim", "climb", "burrow"];
+export const SPEED_MODES = MOVEMENTS;
 
 export const blankEffectForm = (kind: EffectFormKind = "armorClass"): EffectForm => ({
   kind,
@@ -131,6 +132,7 @@ export const blankEffectForm = (kind: EffectFormKind = "armorClass"): EffectForm
 /** A changed kind takes that kind's default mode; every typed value stays. */
 export const withKind = (form: EffectForm, kind: EffectFormKind): EffectForm => ({
   ...form,
+  keptSpeed: undefined,
   kind,
   mode: EFFECT_MODES[kind]?.some(option => option.value === form.mode)
     ? form.mode
@@ -149,6 +151,13 @@ const hitAmount = (value: string): unknown => {
 
 export function effectToForm(effect: ItemEffect): EffectForm {
   const limits = { requires: effect.requires ?? "", wielder: effect.wielder } as const;
+  if (isSpeedChange(effect)) {
+    const keptSpeed = { ...effect };
+    delete keptSpeed.requires;
+    delete keptSpeed.wielder;
+    return { ...blankEffectForm("speed"), ...limits, keptSpeed, mode: effect.kind === "gives" ? effect.mode : "",
+      value: "amount" in effect && typeof effect.amount === "number" ? text(effect.amount) : "" };
+  }
   if (isRollChange(effect)) {
     const kind = { save: "saves", check: "abilityChecks", initiative: "initiative", dc: "spellDc" } as const;
     const keptRoll = { ...effect };
@@ -184,8 +193,6 @@ export function effectToForm(effect: ItemEffect): EffectForm {
       return { ...form, ability: effect.ability, mode: effect.mode, value: text(effect.value), max: text(effect.max) };
     case "defense":
       return { ...form, mode: effect.mode, value: effect.value };
-    case "speed":
-      return { ...form, mode: effect.mode, value: text(effect.value) };
     case "spell":
       return {
         ...form,
@@ -267,7 +274,9 @@ export function formToEffects(form: EffectForm): ItemEffect[] {
       case "defense":
         return { kind: form.kind, mode: form.mode, value: form.value.trim() };
       case "speed":
-        return { kind: form.kind, mode: form.mode.trim(), value: number(form.value) };
+        if (form.keptSpeed && (form.keptSpeed.kind !== "gives" || typeof form.keptSpeed.amount !== "number")) return { ...form.keptSpeed };
+        return { ...form.keptSpeed, kind: "gives", to: "speed", mode: form.mode, amount: number(form.value),
+          hover: form.mode === "fly" ? form.keptSpeed?.hover : undefined };
       case "spell": {
         const cost = form.cost === "charges"
           ? { kind: "charges", amount: number(form.costAmount) }

@@ -92,7 +92,7 @@ export function Specialization({ grant, beast, level, wis, locked, run }: {
   const { name, spell, range, concentration } = SPECIALIZATIONS[pet.specialization];
   const spent = !!sheet.play.beastSpellSpent;
   return <Entry title={`${name} · Pet Specialization`} meta="Within 60 ft.">
-    {pet.specialization === "cunning" && <p>Your Speed and all of the beast’s speeds are 10 ft. higher. The beast’s are counted above. Add yours at the table.</p>}
+    {pet.specialization === "cunning" && <p>Your Speed and all of the beast’s speeds are 10 ft. higher.</p>}
     {pet.specialization === "ferocity" && <p>When the beast is Bloodied and its Strike hits, you and the beast each regain HP equal to your Wisdom modifier ({formatModifier(wis)}).</p>}
     {pet.specialization === "tenacity" && <p>Both HP maximums are {level} higher. The beast’s is counted above. Yours is {ownMaximum(sheet, level)}: keep it at the table.</p>}
     <p>{spell} · The beast can cast it as its action without components, on itself and on you if you are {range === "touch" ? "within its touch." : `within ${range}`} Once per Long Rest, whichever beast you have.
