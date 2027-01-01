@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import { paysFor } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
@@ -45,9 +45,23 @@ function unshown(key: string, { uses = [], featureDice, featureValues = [] }: Pc
 }
 
 describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses of features", () => {
+  let rows: PcCatalogImportRow[], byKey: Map<string, PcCatalogImportRow>;
+  beforeAll(() => {
+    rows = pinnedRows();
+    byKey = new Map(rows.map(row => [row.key, row]));
+  });
+
+  test.each([
+    ["double jump", 3, /one Soul Fragment.*Jump.*Bonus Action.*Feather Fall.*Reaction.*no spell slot/i],
+    ["warglaive mastery", 11, /Bonus Action.*one Soul Fragment.*Throw Glaive.*instead of.*slot.*one ricochet/i],
+    ["disrupt", 11, /Reaction.*two Soul Fragments.*spell slot.*Counterspell/i],
+  ] as const)("the %s card explains its manual alternative", (name, level, cost) => {
+    const card = byKey.get(`subclassFeature:${name}|demon hunter|wow|demon hunter|wow|${level}|wow`)!.content;
+    expect(card.sections[0].text).toMatch(cost);
+    expect(card.metadata.uses).toBeUndefined();
+  });
+
   test("each is on a real record, valid, paid by a counter of the feature or its class, and rests on numbers its card shows", () => {
-    const rows = pinnedRows();
-    const byKey = new Map(rows.map(row => [row.key, row]));
     const using = rows.filter(row => row.content.metadata.uses).map(row => row.key);
     const speciesOf = (key: string) => `species:${key.split("|").slice(1, 3).join("|")}`;
     // A lineage without its own entry has the uses of its species.

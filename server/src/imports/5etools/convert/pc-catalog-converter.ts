@@ -2704,6 +2704,18 @@ const pairLookup = (index: ReadonlyMap<string, InputRow>, kept?: ReadonlyMap<str
   return input && { name: input.identity.name, source: input.identity.source, raw: input.normalized };
 };
 
+/** Table instructions for payments and timing that the sheet leaves to the player. */
+const TABLE_NOTES: Readonly<Record<string, { title: string; text: string }>> = {
+  "subclassFeature:double jump|demon hunter|wow|demon hunter|wow|3|wow": { title: "Double Jump at the table",
+    text: "Spend one Soul Fragment manually. Cast Jump as a Bonus Action or Feather Fall as a Reaction to a fall. These casts use no spell slot." },
+  "subclassFeature:warglaive mastery|demon hunter|wow|demon hunter|wow|11|wow": { title: "Warglaive Mastery at the table",
+    text: "As a Bonus Action, spend one Soul Fragment manually for Throw Glaive instead of a spell slot. Use one ricochet as a table ruling. The ordinary Cast button still spends a slot." },
+  "subclassFeature:disrupt|demon hunter|wow|demon hunter|wow|11|wow": { title: "Disrupt at the table",
+    text: "Use your Reaction when a creature triggers Counterspell. Spend two Soul Fragments and a spell slot of level 3 or higher for Counterspell. Track both payments manually." },
+  "subclassFeature:ancient might|ranger|xphb|hollow warden|rhw|15|rhw": { title: "Persistent Wrath at the table",
+    text: "While transformed, settle the hit before applying zero HP. If the hit would drop you to zero without killing you, you can set your Hit Points to twice your class level and spend one use. Keep your form and concentration." },
+};
+
 function normalizeRow(
   input: InputRow, index: Map<string, InputRow>, variants: InputRow[], plan: PcCatalogImportPlan, pools: TrainingPools,
   optionLists?: Map<string, FeatureList[]>, awards: CatalogAwards = NO_AWARDS,
@@ -2889,11 +2901,8 @@ function normalizeRow(
       : []),
   ];
   row.content.sections = normalizeSections(entries, context);
-  // A heal after zero would already have ended the transformation.
-  if (row.key === "subclassFeature:ancient might|ranger|xphb|hollow warden|rhw|15|rhw") {
-    row.content.sections.unshift({ title: "Persistent Wrath at the table",
-      text: "While transformed, settle the hit before applying zero HP. If the hit would drop you to zero without killing you, you can set your Hit Points to twice your class level and spend one use. Keep your form and concentration." });
-  }
+  const note = TABLE_NOTES[row.key];
+  if (note) row.content.sections.unshift({ ...note });
   creatureTypeSection(raw, context);
   // The books print those feats under the text that says "the option below", so each gets a linked line there.
   // It is guarded by the feat, so a hidden or left out one is not named.
