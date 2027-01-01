@@ -9,7 +9,7 @@ import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
-import { useTrade, type TradeDraft } from "./useTrade.js";
+import { useTrade } from "./useTrade.js";
 import { usesLeft } from "./counterText.js";
 import { describeCounter } from "./ResourceCounter.js";
 import styles from "./CastPopover.module.css";
@@ -56,8 +56,7 @@ function ConvertPopover({ id, anchor, pool, onClose }: { id: string; anchor: HTM
 
   const conversion = pcSlotConversion(sheet.build, pool.id);
   const rows = conversionRows(sheet, pool.id);
-  const draft = useRef<TradeDraft>(undefined);
-  const trades = { points: useTrade(command, rows.points[0]?.command, draft), slot: useTrade(command, rows.slot[0]?.command, draft) };
+  const trades = { points: useTrade(command, rows.points[0]?.command), slot: useTrade(command, rows.slot[0]?.command) };
   const convert = async ({ command: request }: Row) => {
     const summary = (next: PcSheet) => [pool.id, request.slotPoolId].flatMap(poolId => {
       const now = next.calculated.pools.find(entry => entry.id === poolId);
@@ -112,18 +111,20 @@ function ConvertPopover({ id, anchor, pool, onClose }: { id: string; anchor: HTM
 
 /** Beside a points counter: turns spell slots into points and back, for a character whose feature does so. */
 export function ConvertSlots({ pool }: { pool: PcPoolView }) {
-  const { sheet, context, inGrave } = usePcSheetAdapter();
+  const { sheet, context, inGrave, trade } = usePcSheetAdapter();
   const popoverId = useId();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  // The player closes it. A pause only takes it away for a while.
+  const close = () => { trade?.forget(pool.id); setAnchor(null); };
   if (inGrave || !canRun(context, "convertSlot") || !pcSlotConversion(sheet.build, pool.id)) return null;
   return (
     <>
       <Button size="sm" variant="ghost" className={styles.convert} aria-label={`Convert ${pool.label} and spell slots`}
         aria-haspopup="dialog" aria-expanded={anchor !== null} aria-controls={anchor ? popoverId : undefined}
-        onClick={event => { const { currentTarget } = event; setAnchor(open => open ? null : currentTarget); }}>
+        onClick={event => { if (anchor) close(); else setAnchor(event.currentTarget); }}>
         Convert spell slots
       </Button>
-      {anchor && <ConvertPopover id={popoverId} anchor={anchor} pool={pool} onClose={() => setAnchor(null)} />}
+      {anchor && <ConvertPopover id={popoverId} anchor={anchor} pool={pool} onClose={close} />}
     </>
   );
 }

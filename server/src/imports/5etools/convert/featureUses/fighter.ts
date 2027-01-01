@@ -129,7 +129,7 @@ export const fighter: ClassUses = {
     spend("know-your-enemy", "Know Your Enemy", "know-your-enemy", "bonus action", "Learn the Immunities, Resistances and Vulnerabilities of a creature you see within 30 feet."),
   ],
   "subclassFeature:telekinetic movement|fighter|phb|psi warrior|tce|3|tce": [
-    spend("telekinetic-movement", "Telekinetic Movement", "telekinetic-movement", "action", "Shift a willing creature or a loose object, at most Large and within 30 feet, by up to 30 feet. With no use left, pay a Psionic Energy die at the counter on the sheet. In a fight that takes the action too."),
+    spend("telekinetic-movement", "Telekinetic Movement", "telekinetic-movement", "action", "Shift another willing creature, or a loose object up to Large, that you see within 30 feet. It goes up to 30 feet to an empty space you see. A Tiny object can also go to or from your hand. With no use left, pay a Psionic Energy die at the counter on the sheet. In a fight that takes the action too."),
   ],
   "subclassFeature:psi-powered leap|fighter|phb|psi warrior|tce|7|tce": [
     spend("psi-powered-leap", "Psi-Powered Leap", "psi-powered-leap", "bonus action", "Fly at twice your walking speed this turn. With no use left, pay a Psionic Energy die at the counter on the sheet. In a fight that takes the Bonus Action too."),

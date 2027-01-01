@@ -591,7 +591,7 @@ export function useLiveEncounterController({
     lastSendUnconfirmed, lastSendUnsent, paused: !!hold, syncs, recheck: rejoin, readFailed, showActivity,
   });
   const targets = targetingEnabled ? combatTargets : undefined;
-  const uses = useNamedUses({ scope: boardScope, actions, syncs, held: !!hold, readFailed, lastSendUnconfirmed, rejoin });
+  const uses = useNamedUses({ scope: boardScope, actions, syncs, held: !!hold, readFailed, lastSendUnconfirmed, lastSendUnsent, rejoin });
   const targeting = !!targets?.draft;
   const focusHeadingAfterSwitch = useRef(false);
   // Close on loss (removed, hidden, control or eligibility lost, ended, history) and drop a value this

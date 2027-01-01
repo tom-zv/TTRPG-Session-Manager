@@ -272,7 +272,8 @@ export function useGenericLiveEncounter<
       if (draftKey && contents) {
         if ("unconfirmed" in ack) {
           unanswered.current.set(draftKey, { encounterId, events: structuredClone(events), contents, requestId });
-        } else if (ack.success || (typeof draft === "object" && draft.rejected(ack.error))) {
+        } else if (ack.success || (typeof draft === "object" && !("unsent" in ack) && draft.rejected(ack.error))) {
+          // What never left says nothing about the request before it.
           unanswered.current.delete(draftKey);
         }
       }

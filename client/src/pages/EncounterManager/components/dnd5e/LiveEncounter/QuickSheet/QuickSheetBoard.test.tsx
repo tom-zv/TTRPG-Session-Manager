@@ -275,9 +275,10 @@ describe("Trades on the board", () => {
     return reprojectSheet(served, { revisions: { ...served.revisions, play: served.revisions.play + 1 },
       play: { ...served.play, spent: { ...served.play.spent, [id]: 3 }, createdSlots: { "slot:1": 1 } } });
   };
+  const takes = () => within(screen.getByRole("group", { name: "Points to spell slot" })).getByRole("combobox");
   const slotButton = () => screen.getByRole("button", { name: /Extra level 1 slot/ });
   /** One slot whose answer is lost, and a popover that is still open over the sheet read again after it. */
-  const lose = async () => {
+  const lose = async (pick?: string) => {
     liveFont();
     served = reprojectSheet(served, { build: { ...served.build, pools: served.build.pools.map(pool => pool.id === "sorcery" ? { ...pool, scaling: { ...pool.scaling!, kind: "fixed", amount: 9 } } : pool) } });
     const user = userEvent.setup(), reply: { now: unknown } = { now: undefined };
@@ -285,6 +286,7 @@ describe("Trades on the board", () => {
     await openPlayerBoard();
     await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
     const dialog = await open(user);
+    if (pick) await user.selectOptions(takes(), pick);
     await user.click(slotButton());
     expect(await screen.findByText(/No answer came for the trade/)).toBeVisible();
     served = committed();
@@ -315,9 +317,8 @@ describe("Trades on the board", () => {
 
   test.each<[string, (user: ReturnType<typeof userEvent.setup>, reply: { now: unknown }) => Promise<number>]>([
     ["another choice of what it takes", async user => {
-      const takes = within(screen.getByRole("group", { name: "Points to spell slot" })).getByRole("combobox");
-      await user.selectOptions(takes, "Nothing");
-      await user.selectOptions(takes, "Bonus action");
+      await user.selectOptions(takes(), "Nothing");
+      await user.selectOptions(takes(), "Bonus action");
       return 2;
     }],
     ["a closed popover", async user => { await user.keyboard("{Escape}"); await closed(); await open(user); return 2; }],
@@ -336,6 +337,121 @@ describe("Trades on the board", () => {
     const sent = await nth(count);
     expect(sent.requestId).not.toBe(trades()[0].requestId);
     expect(sent.command).toMatchObject({ expected: { play: served.revisions.play } });
+  });
+
+  /** Neris with a spent use that three of her twelve dice pay for again, and the sheet once they have. */
+  const rend = "rend" as PcManualPoolId, dice = "dice" as PcManualPoolId;
+  const liveRend = (spentDice = 1) => {
+    const mark = (rule: string) => [`effect.fighterUse=${rule}Tce`];
+    const [wizard] = nerisVoss.build.classes, classId = wizard.id;
+    const power = { name: "Psionic Power", applied: mark("soulknifeDice") }, mind = { name: "Rend Mind", applied: mark("soulknifeUse") };
+    const held = (id: string, source: typeof power, poolId: PcManualPoolId) =>
+      ({ id: id as PcFeatureId, name: source.name, source, classId, category: "subclass" as const, poolIds: [poolId], choices: [], paragraphs: [] });
+    const counter = (id: PcManualPoolId, source: typeof power, label: string, resourceKey: string, amount: number) =>
+      ({ id, source, label, capacity: 0, resourceKey, scaling: { kind: "fixed" as const, amount, classId }, recovery: [] });
+    const context = liveContext();
+    context.capabilities.commands = [...COMMANDS, "exchangePool"];
+    return reprojectSheet(nerisVoss, { context,
+      build: { ...nerisVoss.build,
+        classes: [{ ...wizard, level: 17, subclass: { name: "Soulknife", applied: mark("soulknife") } }, ...nerisVoss.build.classes.slice(1)],
+        features: [...nerisVoss.build.features, held("power", power, dice), held("mind", mind, rend)],
+        pools: [...nerisVoss.build.pools, counter(dice, power, "Psionic Energy Dice", "psionic-energy-dice", 12), counter(rend, mind, "Rend Mind", "rend-mind", 1)] },
+      play: { ...nerisVoss.play, spent: { ...nerisVoss.play.spent, [dice]: spentDice, [rend]: 1 } },
+      revisions: { ...nerisVoss.revisions, play: nerisVoss.revisions.play + spentDice } });
+  };
+  const repeatButton = () => screen.getAllByRole("button", { name: "Use for 3 Psionic Energy Dice" })[0];
+  /** A use paid for again whose answer is lost, over the sheet read again after it. */
+  const loseRepeat = async () => {
+    served = liveRend();
+    const user = userEvent.setup(), reply: { now: unknown } = { now: undefined };
+    socket().autoAck("encounter:request", () => reply.now);
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    await waitFor(() => expect(repeatButton()).toBeEnabled());
+    await user.click(repeatButton());
+    expect(await screen.findByText(/No answer came for the trade/)).toBeVisible();
+    served = liveRend(4);
+    joinState = { ...joinState, version: 5 };
+    deliver(operation(5, [{ type: "privateWork", values: {} }]));
+    const before = sheetReads.length;
+    await user.click((await screen.findAllByRole("button", { name: /Refresh|Try again|Retry/i }))[0]);
+    await waitFor(() => expect(sheetReads.length).toBeGreaterThan(before));
+    await waitFor(() => expect(repeatButton()).toBeEnabled());
+    reply.now = { success: true };
+    return { user, reply };
+  };
+  const ready = { slot: () => waitFor(() => expect(slotButton()).not.toHaveAttribute("aria-disabled")), use: () => waitFor(() => expect(repeatButton()).toBeEnabled()) };
+  const button = { slot: slotButton, use: repeatButton };
+
+  test.each([
+    ["slot", "the same board", 390], ["slot", "a newer board while Activity still loads", 1440],
+    ["use", "the same board", 1440], ["use", "a newer board while Activity still loads", 390],
+  ] as const)("a %s whose answer was lost is the first request also after a reconnect to %s", async (kind, board, width) => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : {});
+    const { user } = await (kind === "slot" ? lose("Nothing") : loseRepeat());
+    const first = trades()[0];
+    let load = () => {};
+    act(() => socket().serverDisconnect());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Extra level 1 slot|Use for 3 Psionic/ })).toBeNull());
+    if (board !== "the same board") {
+      joinState = { ...joinState, version: 8 };
+      const loaded = new Promise<void>(resolve => { load = resolve; });
+      server.use(http.get("/api/dnd5e/encounters/:id/history", async () => {
+        await loaded;
+        return json({ encounterId: AMBUSH, version: 8, phase: "running", runId: null, entries: [], nextCursor: null });
+      }));
+    }
+    const joins = socket().emitsOf("encounter:join").length;
+    act(() => socket().serverConnect());
+    await waitFor(() => expect(socket().emitsOf("encounter:join").length).toBeGreaterThan(joins));
+    await act(async () => { await new Promise(done => setTimeout(done, 30)); });
+    expect(screen.queryAllByRole("button", { name: /Extra level 1 slot|Use for 3 Psionic/ }).length > 0).toBe(board === "the same board");
+    load();
+    await ready[kind]();
+    await user.click(button[kind]());
+    expect(await nth(2)).toEqual(first);
+    // That was its answer, so the next one is another trade.
+    if (kind === "slot") { await closed(); await open(user); }
+    await ready[kind]();
+    await user.click(button[kind]());
+    expect((await nth(3)).requestId).not.toBe(first.requestId);
+  });
+
+  test.each(["slot", "use"] as const)("a %s wanted again on the next turn of somebody else is another trade", async kind => {
+    const { user } = await (kind === "slot" ? lose() : loseRepeat());
+    deliver(operation(6, [{ type: "nextTurn", values: {} }]));
+    await waitFor(() => expect(screen.queryByText(turnLabel("Current turn", "Goblin"))).toBeNull());
+    await ready[kind]();
+    await user.click(button[kind]());
+    const next = await nth(2);
+    expect(next.requestId).not.toBe(trades()[0].requestId);
+    expect(next.command).toMatchObject({ expected: { play: served.revisions.play } });
+  });
+
+  test("a second try that never left says nothing about the first", async () => {
+    const { user } = await loseRepeat();
+    // Asleep: the page does not know yet that the connection is gone.
+    socket().connected = false;
+    await user.click(repeatButton());
+    expect(await screen.findAllByText(/Not sent\. The connection was down\./)).not.toHaveLength(0);
+    expect(trades()).toHaveLength(1);
+    socket().connected = true;
+    await ready.use();
+    await user.click(repeatButton());
+    expect(await nth(2)).toEqual(trades()[0]);
+  });
+
+  test("a use that came back and was spent again is paid for anew", async () => {
+    const { user } = await loseRepeat();
+    const read = async (spent: 0 | 1) => {
+      served = reprojectSheet(served, { revisions: { ...served.revisions, play: served.revisions.play + 1 }, play: { ...served.play, spent: { ...served.play.spent, [rend]: spent } } });
+      sheetSignal("sheet");
+      await waitFor(() => expect((repeatButton() as HTMLButtonElement).disabled).toBe(spent === 0));
+    };
+    await read(0);
+    await read(1);
+    await user.click(repeatButton());
+    expect((await nth(2)).requestId).not.toBe(trades()[0].requestId);
   });
 
   test("somebody else's private trade and its Undo leave an open review, here and after a rejoin, and a public change ends it", async () => {

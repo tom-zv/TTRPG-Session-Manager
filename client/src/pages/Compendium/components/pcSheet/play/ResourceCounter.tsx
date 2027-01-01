@@ -7,7 +7,7 @@ import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { swallowOrphanedTyping } from "../ui/gmReader.js";
 import { useCommand } from "../useCommand.js";
-import { useTrade, type TradeDraft } from "./useTrade.js";
+import { useTrade } from "./useTrade.js";
 import { counterText, usesLeft } from "./counterText.js";
 import { Tireless } from "./Tireless.js";
 import castStyles from "./CastPopover.module.css";
@@ -259,17 +259,16 @@ export function PoolActions({ poolId }: { poolId: PcPoolId }) {
 }
 
 function ExchangeUse({ poolId, exchange }: { poolId: PcPoolId; exchange: FighterExchange }) {
-  const { sheet, reactions } = usePcSheetAdapter();
+  const { sheet, trade: desk } = usePcSheetAdapter();
   const command = useCommand();
   const pool = sheet.calculated.pools.find(row => row.id === poolId);
   const payer = sheet.calculated.pools.find(row => row.id === exchange.payerId);
   const { build, play } = sheet.revisions;
   const request = { kind: "exchangePool", poolId, payerId: exchange.payerId, expected: { build, play } } as const;
-  const draft = useRef<TradeDraft>(undefined);
-  const trade = useTrade(command, request, draft);
-  // Nothing closes here. Once the use is back or the turn has changed, paying for it is another trade.
-  const isSpent = !!pool?.spent, turn = reactions?.turn;
-  useEffect(() => { draft.current = undefined; }, [isSpent, turn]);
+  const trade = useTrade(command, request);
+  // Nothing closes here. Once the use is back, paying for it is another trade.
+  const isBack = pool?.spent === 0, forget = desk?.forget;
+  useEffect(() => { if (isBack) forget?.(poolId); }, [isBack, forget, poolId]);
   if (!pool || !payer) return null;
   return (
     <div>

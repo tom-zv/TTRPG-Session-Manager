@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { PcPoolId, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcCastOption, PcPoolId, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { PcTradeCommand } from "shared/domain/encounters/dnd5e/pcTrade.js";
 import { spendChoice, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -43,9 +43,9 @@ async function tradeTable() {
     expect(await post(await request(command, takes), client)).toEqual({ success: true });
     return (await t.entries(t.gm))[0].operationId;
   };
-  const sheetCast = async (spellId: SpellName, level: number) => {
+  const sheetCast = async (spellId: SpellName, level: number, options?: PcCastOption[]) => {
     const state = await t.stored();
-    const command = { kind: "cast", sourceId: "cleric", spellId, payment: { kind: "slot", poolId: `slot:${level}` }, expected: await expected() } as unknown as Cast;
+    const command = { kind: "cast", sourceId: "cleric", spellId, payment: { kind: "slot", poolId: `slot:${level}` }, ...(options && { options }), expected: await expected() } as unknown as Cast;
     expect(await post(encounterRequest([{ type: "useCast", values: { targetId: LIN, command, spends: spendChoice(state, await t.member(LIN), "action") } }],
       { encounterId: t.encounterId, baseVersion: state.version }))).toEqual({ success: true });
     return (await t.entries(t.gm))[0].operationId;
@@ -119,6 +119,30 @@ test("a slot into points marks nothing, is a record of its own, and goes back an
     expect(await t.undo(melted)).toBe(true);
     expect(await t.stand(2)).toEqual(stand);
   }
+});
+
+test("points from a slot that paid for an option of a cast are held back by that cast, and go back after it", async () => {
+  const t = await tradeTable();
+  await rebuild(t.lin, build => {
+    build.pools.find(pool => pool.resourceKey === "breath")!.scaling = { kind: "fixed", amount: 4, classId: build.classes[0].id };
+    build.features.push({ id: "breaths" as never, name: "Breaths", classId: build.classes[0].id, category: "class", choices: [], paragraphs: [], source: { name: "Breaths", applied: [
+      pcSlotConversionMark({ resourceKey: "breath", slot: "create", costs: [2, 3].map(points => ({ points })) })] } });
+  });
+  const poolId = (await t.sheet()).build.pools.find(pool => pool.resourceKey === "breath")!.id;
+  const stand = async () => [await t.left("breath"), (await t.stand(1))[1], (await t.stand(2))[1]];
+  await t.trade({ ...await t.make(1), poolId });
+  const melted = await t.trade({ ...await t.melt(2), poolId });
+  expect(await stand()).toEqual([4, "5/5", "2/3"]);
+  const { source } = t.use("subtle").intent;
+  if (source.kind !== "feature") throw new Error("Missing feature");
+  const cast = await t.sheetCast("mend", 1, [{ featureId: source.featureId, use: source.use, option: source.option }]);
+  expect(await stand()).toEqual([3, "4/5", "2/3"]);
+
+  expect(await t.undo(melted)).toMatchObject({ ok: false, reason: "dependency", blocker: { operationId: cast } });
+  expect(await stand()).toEqual([3, "4/5", "2/3"]);
+  expect(await t.undo(cast)).toBe(true);
+  expect(await t.undo(melted)).toBe(true);
+  expect(await stand()).toEqual([2, "5/5", "3/3"]);
 });
 
 test("what a trade did is for the GM and its player, and it refuses nothing to the others", async () => {

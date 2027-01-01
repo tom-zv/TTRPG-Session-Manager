@@ -284,7 +284,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
   const data = sheet.data && liveDruid(sheet.data, boardEncounterId, entity);
-  const { hunt, sendCast, sendTrade } = reaction ?? {};
+  const { hunt, sendCast, sendTrade, trades } = reaction ?? {};
   const { resolve } = useSpellResolver({
     enabled: !!data && !!reaction && (data.calculated.spells.some(row => !row.details?.castingTime) || data.calculated.itemSpells.length > 0),
   });
@@ -397,7 +397,8 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         cast: async (command, quarryId, replaces) =>
           await held("cast") ?? settle(() => sendCast({ command, quarryId, ...(replaces && { replaces }) }, castTiming(liveSheet, command, rules)?.spends)),
       }) } : undefined,
-      trade: bound && sendTrade ? async (command, takes, draft) => await held(command.kind) ?? settle(() => sendTrade(command, takes, draft)) : undefined,
+      trade: bound && sendTrade && trades ? { ...trades,
+        send: async (command, takes) => await held(command.kind) ?? settle(() => sendTrade(command, takes)) } : undefined,
       wizardBoard: bound && !!reaction?.sendWizard && !reaction.barred,
       run: async (command: PcSheetCommand): Promise<PcCommandOutcome> => {
         if (!allowed(command.kind)) {

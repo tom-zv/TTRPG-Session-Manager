@@ -2,7 +2,7 @@ import type { spellTurn } from "shared/domain/encounters/dnd5e/combat/turnSpends
 import type { PcTradeCommand } from "shared/domain/encounters/dnd5e/pcTrade.js";
 import type { SpendSeen, TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { createContext, useContext, type ReactNode } from "react";
-import type { PcBuildSave, PcConflictReason, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcFeatureId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuildSave, PcConflictReason, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { UsePick } from "src/pages/EncounterManager/components/dnd5e/Shared/UseAction/useDraft.js";
@@ -24,6 +24,17 @@ export type PcCommandOutcome =
 
 /** What came of one use. `unanswered`: no reply came, and the board and the sheet have been read again since. Nothing is known about the use. */
 export type PcReactionOutcome = PcCommandOutcome | { kind: "unanswered"; sheet: PcSheet };
+
+/** Trades between counters on this board. The board keeps one whose answer was lost, so it outlives the controls here. */
+export type PcTradeDesk = {
+  /** Trades one counter for another, with what that takes of the turn. The same one again after a lost answer goes out as it
+   * did the first time. */
+  send(command: PcTradeCommand, takes: TurnKind | null): Promise<PcCommandOutcome>;
+  /** The trade with this counter that has no answer yet and would go out again. */
+  unanswered(poolId: PcPoolId): { command: PcTradeCommand; spends: { kind: TurnKind } | null } | undefined;
+  /** The next trade with this counter is another one. */
+  forget(poolId: PcPoolId): void;
+};
 
 /** How a running fight uses this character's named reactions. Only a live board gives one. */
 export type PcReactionDesk = {
@@ -89,9 +100,8 @@ export type PcSheetAdapter = {
   wizardBoard?: boolean;
   /** The bound copy on this board: whom Hunter's Mark can be put on, and what a cast there ends. */
   markBoard?: PcMarkBoard;
-  /** Trades one counter for another on this board, with what that takes of the turn. Absent outside a running fight: a trade is then a plain command.
-   * `draft`: the choice it was pressed for. Pressed again for the same one after a lost answer, it goes out as it did the first time. */
-  trade?(command: PcTradeCommand, takes: TurnKind | null, draft: symbol): Promise<PcCommandOutcome>;
+  /** Absent outside a running fight: a trade is then a plain command. */
+  trade?: PcTradeDesk;
   /** Takes a supported use to the running fight. Absent where the host knows of none, so the sheet offers no such action. */
   useInEncounter?: (pick: UsePick) => void;
   /** Told when an unsent choice (a Cast chooser) is retired because this character can no longer pay. */
