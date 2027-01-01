@@ -63,7 +63,7 @@ const reversible = new Set<DnD5eEncounterEvent["type"]>([
   "damage", "heal", "setCurrentHp", "setHp", "setMaxHp", "setTempHp", "setDeathSaves", "stabilize", "setSpend", "namedReaction", "sheetTrade", "setConditions",
   "moveToGrave", "restoreFromGrave", "setInitiative", "nextTurn", "setHidden", "setArmorClass", "updateEncounterSettings",
   "effectChange", "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc", "rosterChange",
-  "schedule", "remindersPlanned", "remindersDue",
+  "schedule", "remindersPlanned", "remindersDue", "privateWork",
 ]);
 
 /** A reviewed hit that reached nobody. It records a decision and what that decision read, so

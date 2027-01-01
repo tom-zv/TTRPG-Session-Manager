@@ -106,6 +106,11 @@ export const globalHandler = {
       state.schedule = next;
     },
 
+    privateWork(state) {
+      const schedule = scheduleOf(state);
+      state.schedule = { ...schedule, edits: schedule.edits + 1 };
+    },
+
     remindersPlanned(state, event) {
       state.schedule = planReminders(scheduleOf(state), event.values.plans);
     },

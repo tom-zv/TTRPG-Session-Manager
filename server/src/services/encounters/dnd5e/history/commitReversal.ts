@@ -1,4 +1,5 @@
 import type { PoolConnection } from "mysql2/promise";
+import { isPrivateRestore } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -17,6 +18,7 @@ import type { UserDB } from "src/api/users/types.js";
 import type { SqlExecutor } from "src/db.js";
 import { PcEncounterAuthority } from "../pcEncounterAuthority.js";
 import type { ActionParticipant, ActionRecord } from "./actionRecord.js";
+import { isPrivate } from "./privateWork.js";
 import { planReversal, type ReversalPreview } from "./planReversal.js";
 import { druidStands } from "./druidHistory.js";
 import { paymentOwners } from "./sheetPayments.js";
@@ -165,5 +167,7 @@ export async function prepareReversal(
       changes: [], readKeys: [], writeKeys: [],
     }, transaction);
   }
-  return { ok: true as const, restore: plan.restore, pcAuthority, append, operationIds: requested, redo };
+  // The replay of a restored schedule counts itself.
+  const isQuiet = plan.targets.every(isPrivate) && !isPrivateRestore(plan.restore);
+  return { ok: true as const, restore: plan.restore, isQuiet, pcAuthority, append, operationIds: requested, redo };
 }

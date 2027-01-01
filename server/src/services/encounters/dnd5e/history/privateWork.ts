@@ -5,10 +5,9 @@ import type { ActionRecord } from "./actionRecord.js";
 export const isTrade = ({ appliedEvents }: Pick<ActionRecord, "appliedEvents">) => appliedEvents.some(event => event.type === "sheetTrade");
 
 /** Whether an action left everything as it was that the whole table sees: the GM's private schedule, a trade that took
- * nothing of the turn, and taking such an action back. */
-export const isPrivate = ({ appliedEvents }: Pick<ActionRecord, "appliedEvents">) => appliedEvents.length > 0 &&
-  appliedEvents.every(event => event.type === "schedule" || event.type === "sheetTrade"
-    || (event.type === "restoreCombat" && (isPrivateRestore(event.values) || !event.values.advanceTurn && !event.values.steps.flat().length)));
+ * nothing of the turn, and taking such an action back. A reversal that changes nothing on the board can be one of a public action. */
+export const isPrivate = ({ appliedEvents }: Pick<ActionRecord, "appliedEvents">) => appliedEvents.some(event => event.type === "privateWork") || (appliedEvents.length > 0 &&
+  appliedEvents.every(event => event.type === "schedule" || (event.type === "restoreCombat" && isPrivateRestore(event.values))));
 
 /** Whether every version from `seen` up to the board's was private work. A player who is not told about it must not
  * be refused over it either. A version that `since` has no record of may have been anything. */

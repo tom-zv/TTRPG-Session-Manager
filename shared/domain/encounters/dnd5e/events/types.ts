@@ -134,6 +134,9 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'advanceTurn', TurnAdvance>
   /** The GM's private schedule. */
   | GlobalEventBase<'schedule', ScheduleCommand>
+  /** Replay only. Ends an operation that left everything as it was that the whole table sees: a trade that marked nothing, and
+   * taking one back. Everybody gets it, and it says nothing of what was done. */
+  | GlobalEventBase<'privateWork', Record<string, never>>
   // Replay only. What an encounter template planned, in the operation that adds its combatants.
   | GlobalEventBase<'remindersPlanned', { plans: ReminderPlan[] }>
   // Replay only. Follows the turn start that passed them, in the same operation.

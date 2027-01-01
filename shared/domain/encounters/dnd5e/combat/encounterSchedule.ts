@@ -61,7 +61,7 @@ export interface EncounterSchedule {
   due: DueReminder[];
   /** Occurrences the GM cleared from Pending. One whose turn is undone stays here for a redo. */
   done: string[];
-  /** Board versions that changed nothing but this. A player's open work must not notice them. */
+  /** Board versions that changed nothing but this, or that were other private work (`privateWork`). A player's open work must not notice them. */
   edits: number;
 }
 

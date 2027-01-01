@@ -2,6 +2,8 @@ import { expect, test } from "vitest";
 import type { PcPoolId, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { PcTradeCommand } from "shared/domain/encounters/dnd5e/pcTrade.js";
 import { spendChoice, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { playVersion } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { pcSlotConversionMark } from "shared/domain/encounters/dnd5e/pcSlotConversion.js";
 import { readPcSheetRow, storePcPlay } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
@@ -56,7 +58,7 @@ async function tradeTable() {
   const marks = async () => Object.entries((await t.stored()).spends ?? {}).map(([key, { on }]) => `${key.split(":")[2]}${on === undefined ? "" : `: ${on}`}`).sort();
   /** Changes the stored counters as a rest or a hand outside the fight does. */
   const adjust = async (change: (play: { spent: Record<string, number>; createdSlots?: Record<string, number> }) => void) => withTransaction(dnd5ePool, async db => {
-    const row = await readPcSheetRow(db, t.lin, true), play = structuredClone(row.play!);
+    const row = await readPcSheetRow(db, t.lin, true), play = structuredClone(row.play ?? initialPcPlayState());
     change(play as never);
     await storePcPlay(db, t.lin, play, { play: row.playRevision + 1, carry: row.carryRevision });
   });
@@ -141,6 +143,7 @@ test("what a trade did is for the GM and its player, and it refuses nothing to t
   // The others may not trade for her, and a client never sends the record itself.
   expect(await t.post(await t.request(await t.make(1), null), sam)).toMatchObject({ success: false });
   expect(await t.post(encounterRequest([{ type: "sheetTrade", values: { targetId: LIN } }], { encounterId: t.encounterId, baseVersion: (await t.stored()).version }))).toMatchObject({ success: false });
+  expect(await t.post(encounterRequest([{ type: "privateWork", values: {} }], { encounterId: t.encounterId, baseVersion: (await t.stored()).version }))).toMatchObject({ success: false });
 });
 
 test("a trade that marks nothing, and its Undo, leave another player's open review as it was", async () => {
@@ -154,9 +157,15 @@ test("a trade that marks nothing, and its Undo, leave another player's open revi
     if (!correction?.ok) throw new Error("Sam may take it back");
     return correction.preview;
   };
-  const reviewed = await open();
+  const reviewed = await open(), played = playVersion(await t.stored());
   const made = await t.trade(await t.make(1));
   expect(await t.undo(made)).toBe(true);
+  // Each is counted once, for whoever sees it happen and for whoever joins later, and says no more than that.
+  const late = await t.join(t.sam), { version } = await t.stored();
+  await sam.waitForVersion(version);
+  expect([playVersion(await t.stored()), playVersion(sam.state), playVersion(late.state)]).toEqual([played, played, played]);
+  expect(sam.operations.slice(-2).map(row => row.appliedEvents)).toEqual([[{ type: "privateWork", values: {} }],
+    [{ type: "restoreCombat", values: { direction: "before", steps: [[]], advanceTurn: false } }, { type: "privateWork", values: {} }]]);
   expect(await t.correct(sam, reviewed)).toEqual({ success: true });
   // A mark on the turn is there for everybody, so that one does.
   const again = await open();
@@ -204,6 +213,28 @@ test.each(["long rest", "one counter by hand", "lost slot alone"])("after a %s t
   // And the Redo of that leaves it out again.
   expect(await t.undo(hit, true)).toBe(true);
   expect([await t.stand(1), await t.marks(), (await t.member(LIN)).tempHp]).toEqual([now, ["bonus"], 5]);
+});
+
+test("a slot bought where a lost class level left one spent is undone and bought again, and can be cast with", async () => {
+  const t = await tradeTable();
+  // A level 4 slot spent before the class lost the level that gave it.
+  await t.adjust(play => { play.spent["slot:4"] = 1; });
+  const stored = async () => { const { play, spentAt } = await readPcSheetRow(dnd5ePool, t.lin); return [play!.spent["slot:4" as PcPoolId] ?? 0, play!.createdSlots?.["slot:4"] ?? 0, spentAt["slot:4" as PcPoolId] ?? null]; };
+  const kept = await stored();
+  const hit = await (async () => { await t.send({ type: "setTempHp", values: { targetId: LIN, tempHp: 5 } }); return (await t.entries(t.gm))[0].operationId; })();
+  const made = await t.trade(await t.make(4), "bonus");
+  const bought = await stored();
+  expect([bought.slice(0, 2), await t.stand(4)]).toEqual([[0, 1], ["1/5", "1/1"]]);
+  expect(await t.undo(made)).toBe(true);
+  expect([await stored(), await t.stand(4)]).toEqual([kept, ["5/5", "none"]]);
+  expect(await t.undo(made)).toBe(true);
+  expect(await stored()).toEqual(bought);
+  const back = await t.rewind(hit);
+  expect(await t.correct(t.table, back.preview)).toEqual({ success: true });
+  expect(await stored()).toEqual(kept);
+  expect(await t.undo(hit, true)).toBe(true);
+  await t.sheetCast("mend", 4);
+  expect(await t.stand(4)).toEqual(["1/5", "0/1"]);
 });
 
 test("the player says what it takes, and what they saw of that has to hold", async () => {

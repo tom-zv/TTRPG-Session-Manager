@@ -269,7 +269,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       case "updateEncounterSettings": if (gm) labels.add("Settings updated"); break;
       case "setHidden": if (gm) labels.add("Visibility updated"); break;
       // What a turn brought up for the GM must not change its row for anyone.
-      case "markSecondaryPc": case "seedPcVitals": case "remindersPlanned": case "remindersDue": case "sheetTrade": break;
+      case "markSecondaryPc": case "seedPcVitals": case "remindersPlanned": case "remindersDue": case "sheetTrade": case "privateWork": break;
       case "schedule":
         if (!gm) return null;
         labels.add([event.values.type === "done" ? "Reminder done" : "Schedule updated", reminderOf(event.values, action, schedule)].filter(Boolean).join(" · "));

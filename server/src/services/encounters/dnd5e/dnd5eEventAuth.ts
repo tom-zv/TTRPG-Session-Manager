@@ -207,6 +207,8 @@ const DND5E_EVENT_AUTH_RULES = {
   resetEncounter: gmOnly,
   updateEncounterSettings: gmOnly,
   schedule: gmOnly,
+  // Changes nothing and comes with an operation that is checked itself. The validator turns it away as a request.
+  privateWork: () => true,
   remindersPlanned: () => false,
   remindersDue: () => false,
   moveToGrave: gmOnly,

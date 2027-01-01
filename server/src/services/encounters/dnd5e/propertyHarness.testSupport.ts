@@ -136,7 +136,7 @@ export async function prepareReversalDouble(_transaction: SqlExecutor, state: Dn
   };
   const plan = planReversal(context, expected);
   if (!plan.ok) return plan;
-  return { ok: true as const, restore: plan.restore, pcAuthority: authority,
+  return { ok: true as const, restore: plan.restore, isQuiet: false, pcAuthority: authority,
     operationIds: new Set(plan.preview.targets.map(target => target.operationId)), redo: plan.preview.kind === "redo",
     append: async (operation: EncounterOperation) => {
     const { kind, targets } = plan.preview;

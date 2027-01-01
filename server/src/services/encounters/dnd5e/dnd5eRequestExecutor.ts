@@ -872,8 +872,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (requested.type === "history") {
             if (!this.reversal) throw new Error("Missing history preview");
             const event: DnD5eEncounterEvent = { type: "restoreCombat", values: this.reversal.restore };
-            this.applyEvent(event);
-            return [event];
+            const events = [event, ...(this.reversal.isQuiet ? [{ type: "privateWork", values: {} } as const] : [])];
+            for (const each of events) this.applyEvent(each);
+            return events;
         }
         if (requested.type === "addParty") return this.addParty();
         if (requested.type === "useAction") {

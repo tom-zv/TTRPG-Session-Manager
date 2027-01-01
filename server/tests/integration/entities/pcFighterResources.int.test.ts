@@ -100,6 +100,8 @@ test('a trade in a fight is undone, redone and rewound with the board actions, a
   await spend(poolId, 1);
   await exchange(await made.read()).expect(200);
   expect(await history.latest()).toBe(trade);
-  await history.reverse(hit, 'rewind');
-  expect(await spent()).toEqual({ [payerId]: 2 });
+  for (const kind of ['rewind', 'redo', 'undo', 'redo'] as const) {
+    await history.reverse(hit, kind);
+    expect(await spent()).toEqual({ [payerId]: 2 });
+  }
 });

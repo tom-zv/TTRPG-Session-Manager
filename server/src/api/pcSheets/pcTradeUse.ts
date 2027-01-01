@@ -21,7 +21,7 @@ export async function payForTrade(
   const result = await commandOnLockedSheet(db, viewer, member.templateId, command, { row: before });
   const { locked, input, row } = result;
   const { authority } = input.context;
-  const trade = pcTrade(input.build, command);
+  const trade = pcTrade(input, command);
   if (!trade || authority.kind !== "live" || authority.instanceId !== targetId) throw new Error("The character changed. Review the trade and try again.");
 
   const { pools, costs } = reactionPayment(result);
@@ -38,7 +38,9 @@ export async function payForTrade(
       // Whatever is cast with a slot of this level rests on the one that was made, so its pool is part of the trade unspent too.
       if (!pools.some(pool => pool.poolId === poolId)) {
         const stand = { spent: pcPoolSpent(input.play.spent, poolId), at: locked.row.spentAt[poolId] ?? null };
-        pools.push({ poolId, label: `Level ${poolId.slice("slot:".length)} spell slots`, before: stand, after: stand });
+        // A lost class level can leave more spent than there are slots, which the trade puts right as it is stored.
+        const spent = pcPoolSpent(row.play?.spent ?? {}, poolId);
+        pools.push({ poolId, label: `Level ${poolId.slice("slot:".length)} spell slots`, before: stand, after: spent === stand.spent ? stand : { spent, at: row.playRevision } });
       }
       // Slots spent beyond what the level has now are put right on the way. That is nothing gained.
       gained.splice(0, gained.length, { kind: "slot", label: `level ${poolId.slice("slot:".length)} slot`, amount: is - was });
@@ -48,7 +50,7 @@ export async function payForTrade(
   // Everybody receives the mark, so it does not say what the turn went to.
   const events: DnD5eEncounterEvent[] = [
     { type: "sheetTrade", values: { targetId } },
-    ...(spends ? [{ type: "setSpend", values: { targetId, kind: spends.kind, used: true } } as const] : []),
+    ...(spends ? [{ type: "setSpend", values: { targetId, kind: spends.kind, used: true } } as const] : [{ type: "privateWork", values: {} } as const]),
   ];
   const reaction: PaidReaction = {
     use: { name: trade.name, spell: false, costs, ...(gained.length && { gained }), ...(spends?.kind !== "reaction" && { took: spends?.kind ?? null }) },
