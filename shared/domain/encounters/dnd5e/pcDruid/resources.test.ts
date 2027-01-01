@@ -16,7 +16,7 @@ test("only a paid spell cast reports a slot for Spell Recall on a dedicated Drui
     .toMatchObject({ change: { castSlot: "slot:5" } });
 });
 
-test("Wild Resurgence can spend the Druid's one manual Wild Shape counter, never a second or unrelated copy", () => {
+test("Wild Resurgence can spend the Druid's one manual Wild Shape counter, and a scaled one comes before any copy", () => {
   const { pools } = druidFixture(8).build;
   const shapes = pools.find(row => row.id === ws)!;
   const manual = { ...shapes, capacity: 3, scaling: undefined };
@@ -28,7 +28,13 @@ test("Wild Resurgence can spend the Druid's one manual Wild Shape counter, never
   expect(pool(paid, "slot:1").current).toBe(5);
   const copy = { ...manual, id: counter("second") };
   expect(plan(sheet(manual, copy), action).ok).toBe(false);
-  expect(plan(sheet(shapes, copy), action).ok).toBe(false);
+  // A homebrew circle's own resource of that name is scaled as well, and is stored after the class's.
+  const circle = { ...shapes, id: counter("circle"), source: { name: "Homebrew circle", catalogId: 43 } };
+  for (const copies of [[shapes, copy], [copy, shapes], [shapes, circle]]) {
+    const both = run(sheet(...copies), action);
+    expect(pool(both, ws).current).toBe(pool(sheet(...copies), ws).current! - 1);
+    expect(both.play.spent[counter("second")] ?? both.play.spent[counter("circle")]).toBeUndefined();
+  }
   expect(plan(sheet({ ...manual, source: { name: "Wild Shape", catalogId: 42 } }), action).ok).toBe(false);
 });
 

@@ -77,10 +77,12 @@ export function pcDruid(build: PcBuild): PcDruid | undefined {
   for (const entry of build.classes) {
     const { origin, level, subclass } = entry;
     const matches = build.pools.filter(row => row.resourceKey === "wild-shape" && poolOwner(row, build.classes, build.features) === entry);
-    const shapes = matches.length === 1 ? matches[0].id : undefined;
+    const scaled = matches.find(row => row.scaling);
+    // A homebrew feature can add a counter of the same name, so the scaled one comes first. Two manual ones name no payer.
+    const shapes = (scaled ?? (matches.length === 1 ? matches[0] : undefined))?.id;
     const pool = (key: string) => key === "wild-shape" ? shapes
       : build.pools.find(row => row.scaling?.classId === entry.id && row.resourceKey === key)?.id;
-    const legacy = matches.some(row => row.scaling) && !marked(origin, "XPHB") && !marked(origin, "WoW") && origin.name === "Druid"
+    const legacy = scaled && !marked(origin, "XPHB") && !marked(origin, "WoW") && origin.name === "Druid"
       && (origin.book === "XPHB" || origin.book === "WoW");
     if (!(legacy || marked(origin, "XPHB") || marked(origin, "WoW"))) continue;
     const warcraft = marked(origin, "WoW") || origin.book === "WoW";
