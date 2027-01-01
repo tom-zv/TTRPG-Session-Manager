@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
-import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcCastingPayment, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
@@ -102,12 +102,26 @@ export async function castFight(app: CastWorld) {
     }).sort();
   };
   const lying = async () => (await effects()).applications.map(({ snapshot, recipients }) => `${snapshot.name}@${recipients.map(row => row.instanceId).join()}`);
+  const journal = async (token = app.gm.token) => (await asToken(app.http.get(`/api/dnd5e/encounters/${board.encounterId}/history`), token).query({ mine: 0, undone: "show" }).expect(200)).body as EncounterHistory;
+  /** What stands, newest first. */
+  const standing = async () => (await journal()).entries.filter(row => row.reversal === null && row.isEffective);
+  /** Takes back everything since this action, or brings all of that back. */
+  const rewind = async (operationId: string, kind: "rewind" | "redo") => {
+    const { body } = await asToken(app.http.get(`/api/dnd5e/encounters/${board.encounterId}/history/${operationId}/rewind-preview`), app.gm.token).query({ kind }).expect(200), group = body as RewindPreview;
+    if (!group.ok) throw new Error(`no ${kind}: ${JSON.stringify(group)}`);
+    expect(await board.send([{ type: "history", values: group.preview }], group.preview.version, true)).toEqual({ success: true });
+  };
+  /** The GM ends an effect by hand. */
+  const end = async (name: string) => {
+    const { id, revision } = (await effects()).applications.find(({ snapshot }) => snapshot.name === name)!;
+    return board.send([{ type: "effect", values: { type: "remove", applicationId: id, revision } }], undefined, true);
+  };
   /** Undoes the last thing that stands, or what was undone last. */
-  const turnBack = async (undone = false) => {
-    const history = (await asToken(app.http.get(`/api/dnd5e/encounters/${board.encounterId}/history`), app.gm.token).query({ mine: 0, undone: "show" }).expect(200)).body as EncounterHistory;
+  const turnBack = async (undone = false, gm = true) => {
+    const history = await journal(gm ? undefined : app.owner.token);
     const correction = (undone ? history.undone?.last : history.entries.find(row => row.reversal === null))?.correction;
     if (!correction?.ok) throw new Error(`no Undo: ${JSON.stringify(correction)}`);
-    expect(await board.send([{ type: "history", values: correction.preview }], correction.preview.version, true)).toEqual({ success: true });
+    expect(await board.send([{ type: "history", values: correction.preview }], correction.preview.version, gm)).toEqual({ success: true });
   };
-  return { ...board, members, spell, effects, held, bound, use, cast, feature, castBy, sheetCast, marks, lying, turnBack };
+  return { ...board, members, spell, effects, held, bound, use, cast, feature, castBy, sheetCast, marks, lying, standing, rewind, end, turnBack };
 }

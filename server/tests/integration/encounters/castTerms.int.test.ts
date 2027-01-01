@@ -73,6 +73,37 @@ describe.skipIf(!existsSync(pinnedData))("a cast on a feature's own terms", () =
     expect(await t.marks()).toContain("bonus: Spiritual Weapon");
   });
 
+  test("a cast of War God's Blessing rests on the one before it having ended", async () => {
+    const app = await castWorld({ file: "cleric", subclass: "War|XPHB", spells: ["Shield of Faith", "Spiritual Weapon"] });
+    await app.levelUp(6);
+    const channel = async () => app.pool(await app.read(), "Channel Divinity").current, full = await channel();
+    const t = await castFight(app);
+    // All in one turn, so that nothing but the spell itself ties these together. The one held by concentration is another.
+    expect(await t.cast("Shield of Faith", { free: false, on: [1], nothing: true })).toEqual(SUCCESS);
+    expect(await t.end("Shield of Faith")).toEqual(SUCCESS);
+    const [heldEnd] = await t.standing();
+    expect(await t.cast("Shield of Faith", { on: [1], nothing: true })).toEqual(SUCCESS);
+    const [first] = await t.standing();
+    expect((await t.standing()).find(row => row.operationId === heldEnd.operationId)!.correction).toMatchObject({ ok: true });
+    expect(await t.end("Shield of Faith")).toEqual(SUCCESS);
+    const [byHand] = await t.standing(), correction = async () => (await t.standing()).find(row => row.operationId === byHand.operationId)!.correction;
+    expect(await correction()).toMatchObject({ ok: true });
+    expect(await t.cast("Shield of Faith", { on: [2], nothing: true })).toEqual(SUCCESS);
+    const after = [await t.lying(), await channel()];
+    expect(after).toEqual([["Shield of Faith@2"], full - 2]);
+    // The end alone would put both on the board.
+    expect(await correction()).toMatchObject({ ok: false });
+    await t.turnBack();
+    expect(await t.lying()).toEqual([]);
+    expect(await correction()).toMatchObject({ ok: true });
+    await t.turnBack(true);
+    expect([await t.lying(), await channel()]).toEqual(after);
+    await t.rewind(first.operationId, "rewind");
+    expect([await t.lying(), await channel()]).toEqual([[], full]);
+    await t.rewind(first.operationId, "redo");
+    expect([await t.lying(), await channel()]).toEqual(after);
+  });
+
   test("Mind Magic casts Legend Lore with an action, from the form and from the sheet", async () => {
     const app = await castWorld({ file: "cleric", subclass: "Knowledge|FRHoF", spells: ["Legend Lore", "Scrying", "Mind Spike", "Banishment"] });
     const sheet = await app.levelUp(9);

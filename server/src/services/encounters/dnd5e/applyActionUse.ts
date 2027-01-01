@@ -1,7 +1,6 @@
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import type { EffectContext } from "shared/DTO/effects/types.js";
-import { BRIEF_ENDINGS } from "shared/domain/dnd5e/spellEffect.js";
 import { endsWhole, heldConcentration, keptOff, projectEffects, spellRiders, type EffectChange, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { metKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { useOf, type EffectsState, type SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -18,6 +17,7 @@ import type { TypedAmount, UseActionRequest } from "shared/domain/encounters/dnd
 import { originOf, ownApplication, type Application } from "src/api/compendium/effects/spellApplication.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import { prepareDamageRequest, type PreparedDamage } from "./damageRequest.js";
+import { earlierBrief } from "./briefCasts.js";
 import { isDead } from "./death.js";
 import type { NewAction } from "./history/actionRecord.js";
 import { isDeathWard, restingOn } from "./history/dependencyKeys.js";
@@ -280,9 +280,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     replacing = raisesMaximum(opening, heldConcentration(effectsNow(), caster));
     if (!replacing) endEarlier();
   }
-  // One cast this way makes way for the next. The same spell held by concentration, or from an item, is another.
-  if (use.brief) for (const { id: applicationId, revision } of effectsNow().applications.filter(app => app.source === caster && !app.snapshot.concentration
-    && app.preset?.kind === use.owner?.kind && app.preset?.id === use.owner?.id && BRIEF_ENDINGS.every(ending => app.snapshot.endsWhen?.includes(ending)))) {
+  // One cast this way makes way for the next.
+  if (use.brief && use.owner) for (const { id: applicationId, revision } of earlierBrief(effectsNow(), caster, use.owner.id)) {
     run(board.effect({ type: "remove", applicationId, revision }));
   }
   for (const step of plan.steps) {
