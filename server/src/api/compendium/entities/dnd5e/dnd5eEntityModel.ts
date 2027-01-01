@@ -762,7 +762,7 @@ export async function getDamageRules(ids: number[], db: SqlExecutor): Promise<Ma
   const list = ids.map(() => "?").join(",");
   // Include the template inputs needed for the sheet calculation, without loading prose, spells or actions.
   const [entities] = await db.execute<(RowDataPacket & DnD5eEntityDB)[]>(
-    `SELECT e.id, c.name, c.created_at, e.role, e.hp, e.ac, e.printed_details, e.speeds, e.size, e.alignment, e.ability_scores,
+    `SELECT e.id, c.name, c.created_at, e.role, e.hp, e.ac, e.printed_details, e.speeds, e.size, e.alignment, e.ability_scores, e.saves, e.skills, e.passive_perception,
             e.source, e.import_key IS NOT NULL AS imported, e.locally_edited
      FROM dnd5e.entities e JOIN core.entities c ON c.id = e.id WHERE e.id IN (${list})`, ids,
   );

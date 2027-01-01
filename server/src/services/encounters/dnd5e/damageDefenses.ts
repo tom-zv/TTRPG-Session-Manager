@@ -12,42 +12,14 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { itemDefenses } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import type { EncounterNumbers } from "shared/DTO/encounterNumbers.js";
-import { projectPcSheet, type PcSheetInput } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import type { BoardChange } from "shared/domain/encounters/dnd5e/combat/changesNow.js";
+import { characterRolls } from "shared/domain/encounters/dnd5e/combat/rollsNow.js";
 import { armorChangesNow, creatureArmor } from "shared/domain/encounters/dnd5e/combat/armorNow.js";
 import { druidUnableToAct } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
-import { isInPlay, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
-import { readBoardChanges } from "./boardChanges.js";
-import { livePcAuthority, readLivePc, type PcEncounterAuthority } from "./pcEncounterAuthority.js";
+import { isInPlay, controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
+import { activeCopies, combatSheet, readBoard } from "./boardChanges.js";
+import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 
-type CombatSheets = Awaited<ReturnType<typeof readPcCombatSheets>>;
 type Member = DnD5eEncounterState["entityStates"][number];
-
-/** Temporary effects belong to the bound instance. Only pre-binding characters require legacy board selection. */
-async function activeCopies(db: SqlExecutor, board: DnD5eEncounterState, sheets: CombatSheets) {
-  const active = new Map<number, number>();
-  for (const [id, row] of sheets) {
-    if (!row.play) continue;
-    if (row.binding) {
-      if (row.binding.encounterId === board.id) active.set(id, row.binding.instanceId);
-    } else if (!row.authorityInitializedAt && !board.secondaryPcIds?.includes(id)) {
-      const live = await readLivePc(db, id, row, board);
-      if (live?.snapshot.id === board.id) active.set(id, live.instance.instanceId);
-    }
-  }
-  return active;
-}
-
-function combatSheet(
-  campaignId: number, board: DnD5eEncounterState, member: Member, input: Omit<PcSheetInput, "context">, changes: BoardChange[] = [],
-) {
-  return projectPcSheet({
-    ...input, context: {
-      campaignId, authority: livePcAuthority(board, member, input.play ?? null, changes),
-      capabilities: { editBuild: false, liveActions: false, commands: [] },
-    },
-  });
-}
 
 /** The condition immunities of `defensesNow`, on the same gear and active copy as damage.
  * Only for the locked GM resolution. None of these sheet facts go into the replay. */
@@ -76,24 +48,25 @@ export async function readConditionImmunities(
  * totals. The card names equipment and features, so it goes to the GM and to who may read the sheet.
  */
 export async function readRosterNumbers(db: PoolConnection, board: DnD5eEncounterState, viewer: PcSheetViewer): Promise<EncounterNumbers> {
-  if (board.phase !== "running") return { members: [] };
-  const visible = board.entityStates.filter(row => isVisibleTo(viewer, row));
-  const rules = await getDamageRules([...new Set(visible.map(row => row.templateId))], db);
-  const ids = [...rules].flatMap(([id, { role }]) => role === "pc" ? [id] : []);
-  const sheets = await readPcCombatSheets(db, ids);
-  const active = await activeCopies(db, board, sheets);
-  const gear = await readRowsWithRulesByEntity(db, ids, { isGm: true, campaignId: viewer.campaignId });
-  const changesOf = await readBoardChanges(db, board, viewer);
+  if (board.phase !== "running" && !(viewer.isGm && board.phase === "setup")) return { members: [] };
+  const { visible, sheets, near, profiles } = await readBoard(db, board, viewer);
   const readable = new Set<number>();
-  for (const id of ids) if (viewer.isGm || await canRead(db, id, viewer)) readable.add(id);
-  return { members: visible.filter(row => ids.includes(row.templateId)).map(member => {
-    const { templateId, instanceId } = member, row = sheets.get(templateId);
-    const { ac: { card } } = combatSheet(viewer.campaignId, board, member, {
-      entity: dnd5eEntityDbToDomain(rules.get(templateId)!), inventory: gear.get(templateId) ?? [], build: row?.build,
-      play: active.get(templateId) === instanceId ? row?.play : null,
-    }, changesOf(instanceId)).calculated;
-    return { instanceId, ac: card.total, ...(readable.has(templateId) && { card }) };
-  }) };
+  for (const id of new Set(visible.map(row => row.templateId))) {
+    if (profiles.get(id)?.role === "pc" && (viewer.isGm || await canRead(db, id, viewer))) readable.add(id);
+  }
+  const nearby: NonNullable<EncounterNumbers["nearby"]> = {};
+  const members: EncounterNumbers["members"] = [];
+  for (const { instanceId, templateId } of visible) {
+    const sheet = sheets.get(instanceId);
+    if (sheet) {
+      const { ac: { card } } = sheet;
+      members.push({ instanceId, ac: card.total, ...(readable.has(templateId) && { card, rolls: characterRolls(sheet) }) });
+    } else if (controlsEntity(viewer, profiles.get(templateId) ?? {})) {
+      const lines = near(instanceId);
+      if (lines.length) nearby[instanceId] = lines;
+    }
+  }
+  return { members, ...(Object.keys(nearby).length && { nearby }) };
 }
 
 /** The Armor Class of these combatants, as the GM's board shows it. */

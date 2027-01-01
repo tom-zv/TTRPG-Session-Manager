@@ -1,3 +1,7 @@
+import { dnd5ePool } from "src/db.js";
+import { readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
+import { readLivePc } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
+import { isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
 import type { Namespace, Socket } from "socket.io";
 import type { UserDB } from "src/api/users/types.js";
 import { canWatchPcSheet } from "src/api/pcSheets/pcSheetAccess.js";
@@ -49,8 +53,21 @@ export function initPcSheetWatchHandlers(namespace: Namespace): void {
 
   const report = (error: unknown) => console.error("Reactions refresh signal failed", error);
 
+  // A sheet can be open without a joined board. Changes to a neighbour's equipment or ability to act
+  // can change its lines even while the watched character's own revision stays put.
+  const neighbours = async (entityId: number) => {
+    if (![...watching.values()].some(watches => [...watches.values()].some(watch => watch.admitted && watch.entityId !== entityId))) return;
+    const live = await readLivePc(dnd5ePool, entityId, await readPcSheetRow(dnd5ePool, entityId));
+    if (!live) return;
+    const members = live.snapshot.entityStates;
+    notify((watch, user) => watch.entityId !== entityId && watch.campaignId === live.campaignId
+      && members.some(member => member.templateId === watch.entityId)
+      && members.some(member => member.templateId === entityId && isVisibleTo({ isGm: !!user.is_gm, userId: user.id }, member)), "live-vitals");
+  };
+
   setPcSheetListeners({
     changed: change => {
+      void neighbours(change.entityId).catch(report);
       notify((watch, user) => watch.entityId === change.entityId &&
         (change.reason === "sheet" ||
           (watch.campaignId === change.campaignId && (!change.gmOnly || user.is_gm))), change.reason);

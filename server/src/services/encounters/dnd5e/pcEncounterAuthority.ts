@@ -98,6 +98,14 @@ function numbersOnBoard(board: DnD5eEncounterState, entityId: number, namesOf: P
   });
 }
 
+/** A running object or spell can be on a creature without a character sheet. */
+function nearbyEffects(board: DnD5eEncounterState) {
+  return board.entityStates.flatMap(({ instanceId, hidden, inReserve, inGrave, publicIdentity, displayName, privateLabel }) => {
+    const outward = changesNow(board.effects, instanceId).filter(change => change.rows.some(row => "reach" in row));
+    return outward.length ? [{ instanceId, hidden, inReserve, inGrave, publicIdentity, displayName, privateLabel, outward }] : [];
+  });
+}
+
 function lastingConditions(instance: DnD5eEntityState, now = Date.now()): PcCondition[] {
   return (instance.conditions ?? []).flatMap(condition =>
     condition.duration === null && condition.carry && !hasPcConditionExpired(condition.carry, now) ? [condition.carry] : []);
@@ -779,6 +787,11 @@ export class PcEncounterAuthority {
             [held.maxHp, held.currentHp, held.tempHp, held.exhaustion]) ? null : "live-vitals";
         if (reason === "sheet") sheetChanges.push({ entityId, reason });
         if (reason === "live-vitals") sheetChanges.push({ entityId, reason, campaignId: pc.live.campaignId, gmOnly: instance.hidden || !!instance.inReserve });
+      }
+    }
+    if (next?.phase === "running" && previous && this.selection === this.boardId && !sameJson(nearbyEffects(next), nearbyEffects(previous))) {
+      for (const entityId of this.pcs.keys()) {
+        if (!sheetChanges.some(change => change.entityId === entityId)) sheetChanges.push({ entityId, reason: "sheet" });
       }
     }
     return { sheetChanges, templateIds };

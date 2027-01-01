@@ -1,3 +1,6 @@
+import { knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
+import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import { expect, test, vi } from "vitest";
 import type { EncounterNumbers } from "shared/DTO/encounterNumbers.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
@@ -44,7 +47,7 @@ async function table() {
     if (!correction?.ok) throw new Error(JSON.stringify(correction));
     await board.send({ type: "history", values: correction.preview });
   };
-  return { gm, stranger, send, id, scope, lin, createItem, createEntity, board, mine, numbers, totals, sheet, give, undo };
+  return { gm, stranger, send, id, scope, lin, orin, createItem, createEntity, board, mine, numbers, totals, sheet, give, undo };
 }
 
 test("a player reads every character's total, but what it is made of for their own alone", async () => {
@@ -233,4 +236,23 @@ test("what the GM types on a creature never reaches a player, not by its Undo ei
   await vi.waitFor(() => expect(mine.state.version).toBe(board.state.version));
   expect(sent.length).toBeGreaterThan(0);
   expect(JSON.stringify(sent)).not.toMatch(/typedAc|setArmorClass/);
+});
+
+test("a nearby Paladin grants a choice, once per bearer, only while able and in sight", async () => {
+  const { gm, board, numbers, sheet, orin, undo } = await table();
+  await withTransaction(dnd5ePool, db => storePcBuild(db, orin, knight().build, 1));
+  const calls = async () => (await sheet()).calculated.saves.wis.card.calls;
+  expect(await calls()).toMatchObject([{ when: "within 10 ft of Orin", amount: 1 }]);
+  const player = await numbers();
+  expect(player[0].rolls?.saves.wis?.calls).toEqual(await calls());
+  expect(player[1].rolls).toBeUndefined();
+  const all = await numbers(gm.token);
+  expect(all[1].rolls?.saves.wis?.calls).toEqual([]);
+  expect(all[1].rolls?.saves.wis?.counts).toMatchObject([{ amount: 1 }]);
+  await board.send({ type: "setCurrentHp", values: { targetId: 1, hp: 0 } });
+  expect(await calls()).toEqual([]);
+  await undo();
+  expect(await calls()).toHaveLength(1);
+  await board.send({ type: "setHidden", values: { targetId: 1, hidden: true } });
+  expect(await calls()).toEqual([]);
 });

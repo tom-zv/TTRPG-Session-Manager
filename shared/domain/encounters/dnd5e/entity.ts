@@ -292,6 +292,7 @@ export interface DnD5eEntity extends DnD5eEntityDetails, DnD5eEntityState {
   armorCard?: StatCard;
   /** What the board adds to a creature's attacks, for whoever runs it. A character's stand on its sheet. */
   hits?: HitReason[];
+  rolls?: import("./combat/rollsNow.js").BoardRolls;
 }
 
 /** Damage consumes temporary HP before it reduces current HP. */

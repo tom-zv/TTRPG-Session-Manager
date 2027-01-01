@@ -5,5 +5,7 @@ import type { StatCard } from "shared/domain/dnd5e/armorClass.js";
  * everybody's. What it is made of reaches the GM and who may read that sheet.
  */
 export interface EncounterNumbers {
-  members: { instanceId: number; ac: number; card?: StatCard }[];
+  /** Only the outward lines of other bearers, for creatures this seat runs. */
+  nearby?: Record<number, import("shared/domain/encounters/dnd5e/combat/changesNow.js").BoardChange[]>;
+  members: { instanceId: number; ac: number; card?: StatCard; rolls?: import("shared/domain/encounters/dnd5e/combat/rollsNow.js").BoardRolls }[];
 }

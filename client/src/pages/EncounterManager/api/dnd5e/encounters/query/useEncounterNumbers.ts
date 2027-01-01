@@ -24,7 +24,7 @@ export function useEncounterNumbers(encounterId: number, campaignId: number, sta
   const queryFn = async ({ signal }: { signal: AbortSignal }) => {
     try {
       return await inSession(sessionToken!, () => requestJson<EncounterNumbers>(
-        `/api/dnd5e/encounters/${encounterId}/numbers?campaignId=${campaignId}`, "Could not load armor class", { signal }, encounterError,
+        `/api/dnd5e/encounters/${encounterId}/numbers?campaignId=${campaignId}`, "Could not load encounter numbers", { signal }, encounterError,
       ));
     } catch (error) {
       if (error instanceof EncounterApiError && [401, 403, 404].includes(error.status)) return null;

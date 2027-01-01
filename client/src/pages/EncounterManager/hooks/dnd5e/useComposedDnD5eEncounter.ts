@@ -5,8 +5,10 @@ import {
   DnD5eEncounterDetails,
   DnD5eEncounterState,
 } from "shared/domain/encounters/dnd5e/encounter.js";
+import { isArmorChange } from "shared/domain/dnd5e/statChange.js";
+import { creatureRolls } from "shared/domain/encounters/dnd5e/combat/rollsNow.js";
 import { boardHits, changesNow } from "shared/domain/encounters/dnd5e/combat/changesNow.js";
-import { armorChangesNow, creatureArmor } from "shared/domain/encounters/dnd5e/combat/armorNow.js";
+import { creatureArmor } from "shared/domain/encounters/dnd5e/combat/armorNow.js";
 import { boardDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import type { DnD5eEntity, DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { disguisedDetails, needsRecordedRoles, playerIdentities, playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
@@ -67,9 +69,10 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
   })), [entityIds, entityTemplatesById]);
   const { currentUser, sessionToken } = useAuth();
   const userId = currentUser?.id;
-  const characters = !refused && encounterState?.phase === "running" ? encounterState.entityStates
-    .filter(row => profiles.get(row.templateId)?.role === "pc" && isVisibleTo({ isGm, userId }, row))
-    .map(row => `${row.templateId}/${row.instanceId}${row.isConcentrating ? "/c" : ""}/${row.typedAc ?? ""}/${JSON.stringify(armorChangesNow(encounterState.effects, row.instanceId))}`).join(",") : "";
+  const characters = !refused && encounterState && (encounterState.phase === "running" || isGm && encounterState.phase === "setup")
+    && (encounterState.entityStates.some(row => profiles.get(row.templateId)?.role === "pc" && isVisibleTo({ isGm, userId }, row))
+      || encounterState.effects?.applications.some(app => app.snapshot.changes?.some(row => "reach" in row)))
+    ? String(encounterState.version) : "";
   const numbers = useEncounterNumbers(encounterId, campaignId, characters);
   const wantsRecords = !isGm && userId !== undefined && !!encounterState && profiles.size === entityIds.length &&
     needsRecordedRoles(encounterState, profiles);
@@ -109,7 +112,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       : playerIdentities(encounterState, profiles,
         id => records?.recordedPcs?.includes(id) ? "pc" : undefined);
     const running = encounterState.phase === "running";
-    const ofCharacters = new Map(running && characters ? numbers?.members.map(member => [member.instanceId, member]) : []);
+    const ofCharacters = new Map(characters ? numbers?.members.map(member => [member.instanceId, member]) : []);
     const members = new Map(encounterState.entityStates.map(member => [member.instanceId, member]));
     const templateNameOf = (id: number) => entityTemplatesById![members.get(id)?.templateId ?? -1]?.name ?? encounterState.formerNames?.[id];
     const combatantOf = (id: number): NamedCombatant | undefined => {
@@ -123,12 +126,14 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       return member && (member.privateLabel || member.displayName || templateNameOf(id));
     };
     /** A creature has no private sheet: whoever runs it works its numbers out from the board. */
-    const numbersOf = (template: DnD5eEntityDetails, { instanceId, typedAc }: DnD5eEntityState): Partial<Pick<DnD5eEntity, "ac" | "armorCard" | "hits">> => {
+    const numbersOf = (template: DnD5eEntityDetails, { instanceId, typedAc, exhaustion }: DnD5eEntityState): Partial<Pick<DnD5eEntity, "ac" | "armorCard" | "hits" | "rolls">> => {
       const known = ofCharacters.get(instanceId);
-      if (known) return { ac: known.ac, armorCard: known.card };
-      if (!running || template.role === "pc" || !controlsEntity({ isGm, userId }, template)) return {};
-      const armorCard = creatureArmor(template, armorChangesNow(encounterState.effects, instanceId, { readerOf }), typedAc);
-      return { ac: armorCard.total, armorCard, hits: boardHits(changesNow(encounterState.effects, instanceId, { readerOf, nameOf })) };
+      if (known) return { ac: known.ac, armorCard: known.card, rolls: known.rolls };
+      if (!running && encounterState.phase !== "setup" || template.role === "pc" || !controlsEntity({ isGm, userId }, template)) return {};
+      const nearby = numbers?.nearby?.[instanceId] ?? [];
+      const changes = [...changesNow(encounterState.effects, instanceId, { readerOf, nameOf }), ...nearby];
+      const armorCard = creatureArmor(template, changes.map(change => ({ ...change, rows: change.rows.filter(isArmorChange) })), typedAc);
+      return { ac: armorCard.total, armorCard, hits: boardHits(changes), rolls: creatureRolls(template, changes, exhaustion) };
     };
     const entities = encounterState.entityStates.map((entityState): DnD5eEntity => {
       const template = entityTemplatesById![entityState.templateId]!;
