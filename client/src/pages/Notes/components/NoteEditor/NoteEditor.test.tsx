@@ -969,6 +969,34 @@ test("Duplicate events and rapid repeat triggers cause one upload and one insert
   expect(uploads).toBe(1);
 });
 
+async function editWithoutVault() {
+  const user = userEvent.setup();
+  const note = vault("One.").file;
+  const editor = (vaultId: string | null) => (
+    <DraftRecoveryContext.Provider value={{
+      checkpointVaultId: vaultId, currentVaultId: vaultId, beginSave: vi.fn(), discard: vi.fn(),
+    }}>
+      <RemountingEditor note={note} mountKey={1} />
+    </DraftRecoveryContext.Provider>
+  );
+  const view = renderWithProviders(editor(null), { route: "/notes", user: testUser() });
+  const text = screen.getByRole("textbox", { name: "Note text" });
+  await typeNoteText(user, text, " Two.");
+  return { text, connect: () => view.rerender(editor("vault-a")) };
+}
+
+test("An edit begun without a configured vault warns that there is no browser copy.", async () => {
+  await editWithoutVault();
+  expect(screen.getByText(/No recovery copy of these changes/)).toBeVisible();
+});
+
+test("Connecting a vault does not warn that an unbound edit needs its original vault.", async () => {
+  const { text, connect } = await editWithoutVault();
+  connect();
+  expect(noteText(text)).toBe("One. Two.");
+  expect(screen.queryByText(/original vault reconnects/)).toBeNull();
+});
+
 test("Each draft change is a new revision of one draft id through remounts; Save clears the revision it sent and Discard drops the draft.", async () => {
   const user = userEvent.setup();
   vault("One.");

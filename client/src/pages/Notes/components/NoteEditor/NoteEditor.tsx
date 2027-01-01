@@ -937,7 +937,9 @@ export function NoteEditor({
   const countedText = isLong ? settledText : displayedText;
   const needsCopy = isDirty && session.checkpoint.stored !== session.revision;
   const recoveryFailure = needsCopy ? session.checkpoint.failure : null;
-  const cannotCheckpoint = needsCopy && recovery !== null && recovery.checkpointVaultId !== session.vaultId;
+  const cannotCheckpoint = needsCopy && recovery !== null && (
+    recovery.checkpointVaultId === null || (session.vaultId !== null && recovery.checkpointVaultId !== session.vaultId)
+  );
 
   const stats = useMemo(() => {
     const lines = countedText ? countedText.split("\n").length : 0;
@@ -1793,8 +1795,11 @@ export function NoteEditor({
               <div className={styles.pasteCard} role="status">
                 {recoveryFailure
                   ? `No recovery copy of these changes could be kept: ${recoveryProblemText(recoveryFailure.kind)}. `
-                  : "No recovery copy of these changes can be kept until the original vault reconnects. "}
-                {vaultBlocked ? "Use Copy my text to keep it somewhere safe." : "Your text is still here; save it to keep it."}
+                  : session.vaultId === null
+                    ? "No recovery copy of these changes can be kept without a configured vault. "
+                    : "No recovery copy of these changes can be kept until the original vault reconnects. "}
+                {vaultBlocked ? "Use Copy my text to keep it somewhere safe."
+                  : cannotCheckpoint ? "Copy your text somewhere safe." : "Your text is still here; save it to keep it."}
               </div>
             )}
 
@@ -1843,7 +1848,7 @@ export function NoteEditor({
             {stats.lines} {stats.lines === 1 ? "line" : "lines"} · {stats.words} {stats.words === 1 ? "word" : "words"}
           </span>
           <span role="status" className={styles.footerNote} title={pausedBy ?? undefined}>
-            {pausedBy !== null ? `Autosave paused: ${pausedBy}` : recovery?.checkpointVaultId && isDirty && !recoveryFailure && session.checkpoint.stored !== null
+            {pausedBy !== null ? `Autosave paused: ${pausedBy}` : recovery?.checkpointVaultId && isDirty && !recoveryFailure && !cannotCheckpoint && session.checkpoint.stored !== null
               ? "Recovery copy kept in this browser"
               : ""}
           </span>

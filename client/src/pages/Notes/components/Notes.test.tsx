@@ -2289,6 +2289,20 @@ describe("Draft recovery", () => {
     },
   );
 
+  test("Typing after switching vaults does not describe the earlier recovery copy as current.", async () => {
+    const user = checkpointUser();
+    const state = recoveryVault({ [finals]: "Saved text." });
+    const text = await openVaultADraft["a fresh edit"](user);
+    await passCheckpointDelay();
+    expect(screen.getByText("Recovery copy kept in this browser")).toBeVisible();
+    state.vaultId = "vault-b";
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(/The notes vault changed/);
+    await typeNoteText(user, text, " More.");
+    expect(screen.getByText(/No recovery copy of these changes/)).toBeVisible();
+    expect(screen.queryByText("Recovery copy kept in this browser")).toBeNull();
+  });
+
   test("Across V1 → tree error → V2, a vault-bound draft never saves during the error or into V2, and Discard in V2 keeps V1's record.", async () => {
     const user = checkpointUser();
     const vaultState = recoveryVault({ [finals]: "Saved text." });
