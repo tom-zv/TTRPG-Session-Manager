@@ -5,6 +5,7 @@ import { isPcBranchChoice, pcNamesListed } from "shared/domain/encounters/dnd5e/
 import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { pcAnswersPick, pcTrainingOwners } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import type { PcAbility, PcBuild, PcClass, PcClassId, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import { RANGER_MARK, rangerMarks } from "shared/domain/encounters/dnd5e/pcClassPrintings.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { isKenseiWeaponChoice } from "shared/domain/encounters/dnd5e/pcMonk/kensei.js";
 import { isPcBookChoice, pcBookRankFits, type PcBookChoice } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
@@ -74,7 +75,7 @@ export type ChoiceChooserProps = {
   owner?: {
     references: PcCatalogOptionDetail["references"]; metadata?: PcCatalogOptionDetail["metadata"]; choices?: PcCatalogChoice[]; spellPairs?: PcCatalogOptionDetail["spellPairs"];
     /** A school's book picks (design §6) read the list of the class the subclass belongs to, and its rank at the award. */
-    id?: number; parent?: PcCatalogOptionDetail["parent"];
+    id?: number; source?: string; parent?: PcCatalogOptionDetail["parent"];
   };
   /** The class this choice is made for, where two classes can hold the same subclass. */
   classId?: PcClassId;
@@ -150,11 +151,16 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
   const textId = useId();
   const catalog = usePcCatalogAdapter();
   const stopPicks = useContext(StopSpellPicksContext);
-  // A school's book picks read the class holding the subclass, which may have it from a class that lends it.
-  const holder = isPcBookChoice(definition) ? build?.classes.find(entry => owner?.id !== undefined && entry.subclass?.catalogId === owner.id
-    && (classId === undefined || entry.id === classId)) : undefined;
+  const companion = definition.key === "branch.primal-companion" && owner?.source === "XPHB";
+  // Both the companion and a school’s book picks can come from a borrowed subclass.
+  const holder = companion ? build?.classes.find(entry => entry.id === classId)
+    : isPcBookChoice(definition) ? build?.classes.find(entry => owner?.id !== undefined
+      && entry.subclass?.catalogId === owner.id && (classId === undefined || entry.id === classId)) : undefined;
   const holderId = holder?.origin.catalogId;
   const holderClass = (catalog?.useDetails ?? noDetails)(holderId === undefined ? [] : [holderId]).options.get(holderId ?? -1);
+  const printing = companion && (holder?.origin.applied?.find(mark => mark.startsWith(RANGER_MARK))
+    ?? (holderClass && rangerMarks(holderClass)[0]));
+  const familyDecides = printing === RANGER_MARK + "Hunter" || printing === RANGER_MARK + "Demon Hunter";
   const lenders = pcSubclassLenders(holderClass?.references);
   // What of this answer may be exchanged (C6c-3). A line of an optional rule shows to a holder of its feature only.
   const allowance = definition.allowances?.filter(({ feature }) => feature === undefined
@@ -302,6 +308,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     <div className={styles.chooser}>
       {"missingDefault" in definition && <p className={styles.muted}>Not available in this campaign.</p>}
       {allowance && <p className={styles.muted}>{allowance}</p>}
+      {familyDecides && <p className={styles.muted}>Build saves this choice. Your pet family determines the beast’s form when you summon it.</p>}
       {body}
       {error && <p className={styles.error} role="alert">{error}</p>}
     </div>

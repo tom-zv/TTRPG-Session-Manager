@@ -43,6 +43,24 @@ function renderChooser(definition: PcCatalogChoice, props: Partial<ChoiceChooser
   return { spy, calls: catalog.calls, saved: (original: PcFeatureChoice[] = []) => choicesFromDrafts([definition], spy.drafts, original) };
 }
 
+test.each([
+  ["Hunter", "XPHB", true], ["Demon Hunter", "XPHB", true], ["Ranger", "XPHB", false], ["Hunter", "TCE", false],
+] as const)("%s choosing a %s companion keeps its form answer and sees when family decides", (name, source, family) => {
+  const classId = "owner" as PcClassId;
+  const origin = { name, catalogId: 71, choices: [], applied: name === "Hunter" ? [] : [`effect.ranger=${name}`] };
+  const build: PcBuild = { ...emptyCaster.build, classes: [{ id: classId, level: 3, hitDie: 10, origin }] };
+  const options = name === "Hunter" ? [catalogOption({ id: 71, kind: "class", name, source: "WoW", origin: "imported" })] : [];
+  const owner = catalogOption({ id: 72, name: "Primal Companion", kind: "subclassFeature", source, origin: "imported" });
+  const key = "branch.primal-companion";
+  const answers = [{ key, selections: [{ key: "beast-of-the-land", label: "Land" }] }];
+  const { saved } = renderChooser({ key, kind: "proficiency", label: "Form", count: 1,
+    values: [{ value: "beast-of-the-land", label: "Land" }, { value: "beast-of-the-sky", label: "Sky" }] },
+    { classId, build, owner, answers, catalog: { options } });
+  expect(!!screen.queryByText(/pet family.*form.*summon/i)).toBe(family);
+  expect(tile("Land")).toHaveAttribute("aria-pressed", "true");
+  expect(saved(answers).choices).toEqual(answers);
+});
+
 const background: PcCatalogChoice = {
   kind: "weightedAbility", key: "abilities", label: "Ability score increases",
   values: [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }, { value: "cha", label: "Charisma" }],
