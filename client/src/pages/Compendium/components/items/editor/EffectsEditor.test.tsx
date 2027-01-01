@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { Item, ItemInput, ItemListResult } from "shared/domain/dnd5e/item.js";
+import type { Item, ItemEffect, ItemInput, ItemListResult } from "shared/domain/dnd5e/item.js";
 import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -192,7 +192,10 @@ describe("Item effects in the item editor", () => {
       await fill(editor);
       await user.click(editor.getByRole("button", { name: "Done" }));
     };
-    await add("Attack rolls", editor => user.click(editor.getByRole("checkbox", { name: "The same for its damage" })));
+    await add("Attack rolls", async editor => {
+      await user.click(editor.getByRole("checkbox", { name: "The same for its damage" }));
+      expect(editor.getByText("Attack and damage +1 with this weapon")).toBeVisible();
+    });
     await add("Damage", async editor => {
       await user.clear(editor.getByRole("textbox", { name: "Number or dice" }));
       await user.type(editor.getByRole("textbox", { name: "Number or dice" }), "1d6");
@@ -209,6 +212,31 @@ describe("Item effects in the item editor", () => {
       { kind: "add", to: "damage", amount: { count: 1, sides: 6 }, only, type: "cold", when: "against Fiends" },
       { kind: "add", to: "save", amount: 1, only: { abilities: ["con"] } },
     ]);
+  });
+
+  test.each([
+    ["a Save DC of one kind", { kind: "add", to: "dc", amount: 2, when: "Turn Undead" }, "Save DC"],
+    ["a bonus to spell attacks", { kind: "add", to: "attack", amount: 2, only: { with: ["spell"] } }, "Attack rolls"],
+  ] as [string, ItemEffect, string][])("%s is still about the same after a look at another number", async (_, effect, name) => {
+    const user = userEvent.setup();
+    const sickle: Item = { ...runeBlade, details: { ...runeBlade.details, effects: [effect] } };
+    const writes = serveItem(sickle);
+    renderItem(sickle);
+    const fields = await startEditing("Rune Blade");
+    await user.click(fields.getByRole("button", { name: /^Edit Effect/ }));
+    const editor = within(screen.getByRole("dialog", { name: /^Edit Effect/ }));
+    const what = editor.getByRole("combobox", { name: "What changes" });
+    await user.selectOptions(what, "Armor Class");
+    await user.clear(editor.getByRole("textbox", { name: "Number" }));
+    await user.type(editor.getByRole("textbox", { name: "Number" }), "3");
+    // The form goes away and comes back with what it remembers.
+    await user.selectOptions(editor.getByRole("combobox", { name: "Effect" }), "spell");
+    await user.selectOptions(editor.getByRole("combobox", { name: "Effect" }), "change");
+    await user.selectOptions(editor.getByRole("combobox", { name: "What changes" }), name);
+    await user.click(editor.getByRole("button", { name: "Done" }));
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].details.effects).toEqual([{ ...effect, amount: 3 }]);
   });
 
   test("editing a spell's cost keeps the save DC and attack bonus its item prints", async () => {

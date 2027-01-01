@@ -143,6 +143,44 @@ test.each([
   expect(screen.getByRole("button", { name: "Edit Unfinished change" })).toBeVisible();
 });
 
+test("a Save DC of one class is still that after a look at another number, and nothing else is sent", async () => {
+  const druid = { kind: "add", to: "dc", amount: 1, only: { purpose: "druid" } } as const;
+  const current: LibraryEffect = { ...ward, preset: { name: "Ward", changes: [{ kind: "add", to: "ac", amount: 2 }, druid] } };
+  let body: unknown;
+  server.use(http.put(`${base}/7`, async ({ request }) => {
+    body = await request.json();
+    return json(current);
+  }));
+  const user = open(() => current);
+  await user.click(await button("Edit effect"));
+  await user.click(screen.getByRole("button", { name: /^Edit .*DC/ }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "What changes" }), "Initiative");
+  await user.clear(screen.getByRole("textbox", { name: "Number or dice" }));
+  screen.getByRole("textbox", { name: "Number or dice" }).focus();
+  await user.keyboard("2");
+  // The open one moves up in the list and is remembered all the same.
+  await user.click(screen.getByRole("button", { name: "Remove AC +2" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "What changes" }), "Save DC");
+  await user.click(await button("Save effect"));
+  await button("Edit effect");
+  expect(body).toMatchObject({ patch: { changes: [{ ...druid, amount: 2 }] } });
+  expect(JSON.stringify(body)).not.toMatch(/memory|given/);
+});
+
+test("a distance and a number of the bearer are never offered together", async () => {
+  const current: LibraryEffect = { ...ward, preset: { name: "Ward", changes: [{ kind: "add", to: "ac", amount: 2 }] } };
+  const user = open(() => current);
+  await user.click(await button("Edit effect"));
+  await user.click(screen.getByRole("button", { name: "Edit AC +2" }));
+  const how = () => screen.getByRole("combobox", { name: "How much" }), distance = { name: /Also for others/ };
+  screen.getByRole("spinbutton", distance).focus();
+  await user.keyboard("10");
+  expect(within(how()).getAllByRole("option").map(option => option.textContent)).toEqual(["a number", "typed when it is used"]);
+  await user.clear(screen.getByRole("spinbutton", distance));
+  await user.selectOptions(how(), "the Charisma modifier");
+  expect(screen.queryByRole("spinbutton", distance)).not.toBeInTheDocument();
+});
+
 test("a grant of training has no field for a condition or a distance, which would take it away", async () => {
   const current: LibraryEffect = { ...ward, preset: { name: "Ward", changes: [{ kind: "add", to: "initiative", amount: { of: "proficiency" }, rank: "full" }] } };
   const user = open(() => current);

@@ -26,6 +26,8 @@ export interface ChangeHost {
   caster?: true;
   /** The board tells those nearby. */
   reach?: true;
+  /** Counts all the time. What ends is sent to those nearby as it is written, so its amount there is no number of its bearer. */
+  lasting?: true;
   characterLevel?: true;
 }
 const effect = { targets: ALL, asks: ALL.filter(target => target !== "defense"), caster: true, reach: true } satisfies ChangeHost;
@@ -37,9 +39,9 @@ export const CHANGE_HOSTS = {
   item: use,
   creature: use,
   /** What a feature changes all the time. Its Hit Points, speeds and defenses have fields of their own. */
-  ownFeature: { targets: ["ac", "attack", "damage", "save", "check", "dc", "initiative"], asks: ["attack", "damage", "save", "check", "initiative"], grows: "classLevel", reach: true },
+  ownFeature: { targets: ["ac", "attack", "damage", "save", "check", "dc", "initiative"], asks: ["attack", "damage", "save", "check", "initiative"], grows: "classLevel", reach: true, lasting: true },
   /** What a carried item changes. */
-  carried: { targets: ALL, asks: ["attack", "damage"], weapon: "own", characterLevel: true },
+  carried: { targets: ALL, asks: ["attack", "damage"], weapon: "own", lasting: true, characterLevel: true },
   /** Typed in a fight. The number is known then. */
   board: { targets: ALL },
 } satisfies Record<string, ChangeHost>;
@@ -72,14 +74,21 @@ export function startChange(target: ChangeTarget, host: ChangeHost, how = Object
   }
 }
 
+/** A distance with something that is never told to those nearby: a lasting Armor Class, or a running number of its bearer. */
+const tooFar = (row: ChangeDraft, host: ChangeHost): boolean =>
+  row.reach !== undefined && (host.lasting ? row.to === "ac" : !["plain", "ask"].includes(amountKind(row.amount)));
+/** Whether a distance can be set. One that is stored can always be seen and taken away. */
+export const offersReach = (row: ChangeDraft, host: ChangeHost): boolean => row.reach !== undefined
+  || !!host.reach && row.kind === "add" && ["ac", "save", "check", "initiative", "dc"].includes(targetOf(row)) && !tooFar({ ...row, reach: 1 }, host);
+
 const limitsOf = ({ only }: ChangeDraft) => (only ?? {}) as Record<string, unknown>;
 const wrongs = (row: ChangeDraft) => statChangeIssues(row).map(({ path, message }) => `${path}|${message}`);
 
 /**
  * `next` with everything that `row` has besides and that still fits. A limit goes only where the check refuses the new row
- * with it. What was wrong before may stay wrong, so nothing half typed is lost. `settled`: what `next` decides by being without it.
+ * with it or the form does not offer them together. What was wrong before may stay wrong, so nothing half typed is lost. `settled`: what `next` decides by being without it.
  */
-function keeping(next: ChangeDraft, row: ChangeDraft, settled: readonly string[] = []): ChangeDraft {
+function keeping(next: ChangeDraft, row: ChangeDraft, settled: readonly string[] = [], host?: ChangeHost): ChangeDraft {
   const before = wrongs(row);
   const held = [
     ...Object.entries(row).filter(([key, value]) => key !== "only" && value !== undefined && !(key in next) && !settled.includes(key))
@@ -92,7 +101,7 @@ function keeping(next: ChangeDraft, row: ChangeDraft, settled: readonly string[]
     found = false;
     left = left.filter(add => {
       const candidate = add(next), known = [...before, ...wrongs(next)];
-      if (!wrongs(candidate).every(wrong => known.includes(wrong))) return true;
+      if (host && tooFar(candidate, host) || !wrongs(candidate).every(wrong => known.includes(wrong))) return true;
       next = candidate;
       found = true;
       return false;
@@ -101,16 +110,37 @@ function keeping(next: ChangeDraft, row: ChangeDraft, settled: readonly string[]
   return next;
 }
 
-/** The row about something else. What it says and still makes sense there is kept. */
-export function withTarget(row: ChangeDraft, target: ChangeTarget, host: ChangeHost, how?: string): ChangeDraft {
-  const was = targetOf(row), hits = (name: ChangeTarget) => name === "attack" || name === "damage";
-  if (was === target && how === howOf(row)) return row;
-  const started = startChange(target, host, how);
-  const next: ChangeDraft = hits(was) && hits(target) ? { kind: "add", to: target, amount: 1 } : started;
-  // Feet are no bonus to a roll, and a total is no bonus either.
-  const sameScale = (was === "speed") === (target === "speed") && row.kind === "add" && next.kind === "add" && (was === "hpMax") === (target === "hpMax");
-  const same = { ...next, amount: row.amount };
-  return keeping(sameScale && !statChangeIssues(same).length ? same : next, row);
+/** What an open form remembers beside the row. It is never saved. */
+export interface ChangeMemory {
+  /** The row as it was opened, or as it was when its own target was left. */
+  row: ChangeDraft;
+  /** Made in this form and not stored before, so what is usual for a new row applies. */
+  made?: true;
+  /** The amount that the form put there itself, and the row in which somebody typed another. */
+  given: unknown;
+  typed?: ChangeDraft;
+}
+export const remember = (row: ChangeDraft, made?: true): ChangeMemory => ({ row, ...(made && { made }), given: row.amount });
+
+const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const isHit = (target: ChangeTarget) => target === "attack" || target === "damage";
+/** Feet are no bonus to a roll, and a total is no bonus either. */
+const sameScale = (a: ChangeDraft, b: ChangeDraft) => a.kind === "add" && b.kind === "add" && ["speed", "hpMax"].every(to => (a.to === to) === (b.to === to));
+
+/** The row about something else. What it says and still makes sense there is kept. Back at the target that it was opened with, it is that row again. */
+export function withTarget(row: ChangeDraft, target: ChangeTarget, host: ChangeHost, memory: ChangeMemory, how?: string): { row: ChangeDraft; memory: ChangeMemory } {
+  const was = targetOf(row), opened = memory.row, way = howOf(opened);
+  const atHome = was === targetOf(opened) && (was === "defense" ? (howOf(row) === "conditionImmune") === (way === "conditionImmune") : howOf(row) === way);
+  const home = atHome ? { ...row, ...(row.amount === undefined && "amount" in opened && { amount: opened.amount }) } : opened;
+  const typed = row.amount === undefined || equal(row.amount, memory.given) ? memory.typed : row;
+  const back = target === targetOf(home) && (how === undefined || how === howOf(home));
+  const started = back ? home : startChange(target, host, how);
+  const { only, ...plain } = started, usual = back || memory.made && !(isHit(was) && isHit(target));
+  const next: ChangeDraft = usual && only !== undefined ? started : plain;
+  const from = back ? typed : row, same = { ...next, amount: from?.amount };
+  const fits = from && sameScale(from, next) && !statChangeIssues(same).length && !tooFar(same, host);
+  const turned = keeping(fits ? same : next, row, [], host);
+  return { row: turned, memory: { ...memory, row: home, typed, given: turned.amount } };
 }
 
 /** Without the keys that hold nothing, and without an `only` that says nothing. */
@@ -169,7 +199,8 @@ export function amountOptions(row: ChangeDraft, host: ChangeHost): Partial<Recor
     ["ask", "typed when it is used", row.kind === "add" && !!host.asks?.includes(target)],
     ["printed", "the number of its feature", false],
   ];
-  return Object.fromEntries(offers.filter(([key, , offered]) => offered || key === now).map(([key, name]) => [key, name]));
+  const near = row.reach !== undefined && !host.lasting;
+  return Object.fromEntries(offers.filter(([key, , offered]) => offered && (!near || key === "plain" || key === "ask") || key === now).map(([key, name]) => [key, name]));
 }
 
 export function withAmountKind(row: ChangeDraft, kind: AmountKind, host: ChangeHost): ChangeDraft {

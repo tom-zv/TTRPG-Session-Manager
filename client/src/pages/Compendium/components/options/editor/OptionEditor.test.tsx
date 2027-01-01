@@ -807,6 +807,7 @@ test("a feature's own changes are read, edited with the answer they belong to, a
   await user.click(screen.getByRole("button", { name: "Done" }));
 
   await user.click(own.getByRole("button", { name: "+ change" }));
+  expect(screen.queryByRole("spinbutton", { name: /Also for others/ })).not.toBeInTheDocument();
   await user.selectOptions(screen.getByRole("combobox", { name: "What changes" }), "Attack rolls");
   await user.selectOptions(screen.getByRole("combobox", { name: "Only with" }), "Unarmed Strikes");
   await user.click(screen.getByRole("checkbox", { name: "The same for its damage" }));

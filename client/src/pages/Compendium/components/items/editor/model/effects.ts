@@ -1,4 +1,4 @@
-import { asDraft, CHANGE_HOSTS, startChange, type ChangeDraft } from "shared/domain/dnd5e/changeForm.js";
+import { asDraft, CHANGE_HOSTS, remember, startChange, type ChangeDraft, type ChangeMemory } from "shared/domain/dnd5e/changeForm.js";
 import {
   ITEM_EFFECT_REQUIREMENTS,
   validateItemInput,
@@ -20,6 +20,7 @@ export type EffectFormKind = "change" | "abilityScore" | "spell";
 export type EffectForm = {
   kind: EffectFormKind;
   row: ChangeDraft;
+  memory: ChangeMemory;
   /** A new attack bonus that its damage gets too: a row for each roll. */
   damageToo: boolean;
   /** Who it works for. Not edited here, only kept; the effect's words show it. */
@@ -55,9 +56,11 @@ export const REQUIREMENT_OPTIONS = ITEM_EFFECT_REQUIREMENTS.map(value => ({ valu
 
 export const SCORE_MODES = [{ value: "bonus", label: "bonus" }, { value: "set", label: "set to" }];
 
+const blankRow = startChange("ac", CHANGE_HOSTS.carried);
 export const blankEffectForm = (kind: EffectFormKind = "change"): EffectForm => ({
   kind,
-  row: startChange("ac", CHANGE_HOSTS.carried),
+  row: blankRow,
+  memory: remember(blankRow, true),
   damageToo: false,
   mode: "bonus",
   value: "",
@@ -106,7 +109,7 @@ export function effectToForm({ requires, wielder, ...effect }: ItemEffect): Effe
       };
     }
     default:
-      return { ...blankEffectForm(), ...limits, row: asDraft(effect) };
+      return { ...blankEffectForm(), ...limits, row: asDraft(effect), memory: remember(asDraft(effect)) };
   }
 }
 

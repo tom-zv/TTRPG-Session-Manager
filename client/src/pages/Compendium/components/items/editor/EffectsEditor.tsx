@@ -210,7 +210,7 @@ const EffectEditor: React.FC<{ index?: number }> = ({ index }) => {
         )}
       </Field>
       {form.kind === "change" ? (
-        <ChangeFields row={form.row} host={host} issues={issues} change={row => set({ row })}
+        <ChangeFields row={form.row} memory={form.memory} host={host} issues={issues} change={(row, memory) => set({ row, memory })}
           damageToo={existing ? undefined : { on: form.damageToo, set: damageToo => set({ damageToo }) }}
           defenses={{ types: byLabel("damageType"), conditions: byLabel("condition") }} />
       ) : <OwnFields form={form} errors={errors} set={set} onEscape={() => edit.close(true)} />}

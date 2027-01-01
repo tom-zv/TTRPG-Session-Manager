@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import {
-  amountKind, amountOptions, CHANGE_TARGETS, edited, howOf, howOptions, keepsMore, readAmount, takesDice, targetOf, withAmountKind, withTarget, writeAmount,
-  type AmountKind, type ChangeDraft, type ChangeHost, type ChangeTarget,
+  amountKind, amountOptions, CHANGE_TARGETS, edited, howOf, howOptions, keepsMore, offersReach, readAmount, takesDice, targetOf, withAmountKind, withTarget, writeAmount,
+  type AmountKind, type ChangeDraft, type ChangeHost, type ChangeMemory, type ChangeTarget,
 } from "shared/domain/dnd5e/changeForm.js";
 import { STANDARD_CONDITIONS } from "shared/domain/dnd5e/effects/conditionRules.js";
 import {
@@ -99,15 +99,21 @@ const Check = ({ label, checked, onChange }: { label: string; checked: boolean; 
  * Everything a person sets about one change to a number. The row itself is edited, so what has no field
  * here stays. The finished line stands below, as it is read at the table.
  */
-export function ChangeFields({ row, host, issues, defenses, damageToo, change }: {
-  row: ChangeDraft; host: ChangeHost; issues: readonly ChangeIssue[]; change: (row: ChangeDraft) => void;
+export function ChangeFields({ row, memory, host, issues, defenses, damageToo, change }: {
+  row: ChangeDraft; host: ChangeHost; issues: readonly ChangeIssue[];
+  /** What the open form knows of the row besides, kept by its owner for as long as it is open. */
+  memory: ChangeMemory; change: (row: ChangeDraft, memory: ChangeMemory) => void;
   /** The damage types and conditions of a GM's own list, where a defense may name them. */
   defenses?: { types: Options; conditions: Options };
   /** Where a new attack bonus can make one for its damage as well. */
   damageToo?: { on: boolean; set: (on: boolean) => void };
 }) {
   const target = targetOf(row), how = howOf(row), ways = howOptions(row), kind = amountKind(row.amount);
-  const set = (patch: Record<string, unknown>) => change(edited(row, patch));
+  const set = (patch: Record<string, unknown>) => change(edited(row, patch), memory);
+  const turn = (to: ChangeTarget, way?: string) => {
+    const turned = withTarget(row, to, host, memory, way);
+    change(turned.row, turned.memory);
+  };
   const issue = (...paths: string[]) => issues.find(({ path }) => paths.includes(path))?.message;
   const only = (row.only ?? {}) as Record<string, readonly string[] | undefined>;
   const limit = (key: string, values: string[]) => set({ only: { ...only, [key]: values } });
@@ -120,9 +126,9 @@ export function ChangeFields({ row, host, issues, defenses, damageToo, change }:
   return <div className={styles.form}>
     <div className={styles.grid}>
       <Choice label="What changes" value={target} options={Object.fromEntries(Object.entries(CHANGE_TARGETS).filter(([key]) => key === target || host.targets.some(other => other === key)))}
-        onChange={next => change(withTarget(row, next as ChangeTarget, host))} />
+        onChange={next => turn(next as ChangeTarget)} />
       {ways && <Choice label="How" value={how} options={ways} onChange={next => target === "defense" && (how === "conditionImmune") === (next === "conditionImmune")
-        ? set({ mode: next }) : change(withTarget(row, target, host, next))} />}
+        ? set({ mode: next }) : turn(target, next)} />}
       {target === "defense" && (how === "conditionImmune"
         ? <Choice label="Condition" value={String(row.value)} options={defenses?.conditions ?? CONDITIONS} issue={issue("value")} onChange={value => set({ value })} />
         : <Choice label="Damage type" value={String(row.value)} options={defenses?.types ?? TYPES} issue={issue("value")} onChange={value => set({ value })} />)}
@@ -135,7 +141,7 @@ export function ChangeFields({ row, host, issues, defenses, damageToo, change }:
         {(row.abilities as string[]).length > 0 && <Field label="At most" issue={issue("dexCap")}>{props => <WholeNumber {...props} placeholder="no limit" value={row.dexCap} onChange={dexCap => set({ dexCap })} />}</Field>}
       </>}
       {target !== "defense" && row.kind !== "times" && row.kind !== "base" && <>
-        {Object.keys(amountOptions(row, host)).length > 1 && <Choice label="How much" value={kind} options={amountOptions(row, host)} onChange={next => change(withAmountKind(row, next as AmountKind, host))} />}
+        {Object.keys(amountOptions(row, host)).length > 1 && <Choice label="How much" value={kind} options={amountOptions(row, host)} onChange={next => change(withAmountKind(row, next as AmountKind, host), memory)} />}
         {kind === "plain" && <Field label={target === "speed" ? "Feet" : takesDice(target) ? "Number or dice" : "Number"} issue={issue("amount")}>{props =>
           <AmountInput {...props} amount={row.amount} onChange={amount => set({ amount })} />}</Field>}
         {asked && <Field label="What is asked for" issue={issue("amount")}>{props => <input {...props} placeholder="the d8 you rolled" maxLength={STAT_CHANGE_LIMITS.text} value={asked.ask}
@@ -153,7 +159,7 @@ export function ChangeFields({ row, host, issues, defenses, damageToo, change }:
       {target === "speed" && row.kind !== "gives" && <Picks label="Only for" prompt="every movement" values={only.modes ?? []} options={MODES} issue={issue("only.modes")} onChange={values => limit("modes", values)} />}
       {target === "ac" && row.kind !== "atLeast" && <Choice label="Only" prompt="whatever is worn" value={String(row.needs ?? "")} options={WORN} issue={issue("needs")} onChange={needs => set({ needs: needs || undefined })} />}
       {/* Training counts always and for its bearer alone. */}
-      {!row.rank && (host.reach || row.reach !== undefined) && adds && ["ac", "save", "check", "initiative", "dc"].includes(target) && <Field label="Also for others within (feet)" issue={issue("reach")}>{props =>
+      {!row.rank && offersReach(row, host) && <Field label="Also for others within (feet)" issue={issue("reach")}>{props =>
         <WholeNumber {...props} placeholder="only its bearer" value={row.reach} onChange={reach => set({ reach })} />}</Field>}
       {!row.rank && target !== "defense" && target !== "hpMax" && !(target === "ac" && !adds) && <Field label="Only when, in your own words" wide issue={issue("when")}>{props =>
         <input {...props} placeholder="always" maxLength={STAT_CHANGE_LIMITS.text} value={String(row.when ?? "")} onChange={event => set({ when: event.target.value || undefined })}
@@ -170,6 +176,6 @@ export function ChangeFields({ row, host, issues, defenses, damageToo, change }:
     {row.when ? <p className={styles.hint}>A condition in words is shown beside the number. The table decides, so it is not added by itself.</p> : null}
     {keepsMore(row) && <p className={styles.hint}>Its other limits have no field here. They stay as they are.</p>}
     {elsewhere.map(({ path, message }) => <p key={path + message} role="alert" className={styles.issue}>{message}</p>)}
-    {readable && <p className={styles.line}><span className="visually-hidden">Reads as </span>{statChangeTexts([row as unknown as StatChange])[0]}</p>}
+    {readable && <p className={styles.line}><span className="visually-hidden">Reads as </span>{statChangeTexts([row, ...target === "attack" && damageToo?.on ? [{ ...row, to: "damage" }] : []] as unknown as StatChange[])[0]}</p>}
   </div>;
 }

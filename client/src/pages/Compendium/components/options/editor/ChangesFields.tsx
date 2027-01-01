@@ -1,4 +1,4 @@
-import { asDraft, startChange, type ChangeDraft } from "shared/domain/dnd5e/changeForm.js";
+import { asDraft, remember, startChange } from "shared/domain/dnd5e/changeForm.js";
 import { statChangeIssues, statChangeTexts, validOwnChange, type OwnChange } from "shared/domain/dnd5e/statChange.js";
 import { ChangeFields } from "../../changes/ChangeFields.js";
 import { EditTarget } from "../../sheetEditor/EditTarget.js";
@@ -23,7 +23,10 @@ function answerText({ branch }: Entry, { groups = [] }: OptionDraft): string | u
 function ChangeEditor({ index }: { index?: number }) {
   const edit = useOptionEdit(), host = optionHost("ownFeature", edit.draft.kind);
   const existing = index === undefined ? undefined : edit.draft.changes?.[index];
-  const [row, setRow] = useEditorState<ChangeDraft>("change.row", () => existing ? asDraft(existing.row) : startChange(host.targets[0], host));
+  const [{ row, memory }, setForm] = useEditorState("change.form", () => {
+    const row = existing ? asDraft(existing.row) : startChange(host.targets[0], host);
+    return { row, memory: remember(row, existing ? undefined : true) };
+  });
   const [damageToo, setDamageToo] = useEditorState("change.damageToo", false);
   const [checked, setChecked] = useEditorState("change.checked", false);
   const issues = checked ? statChangeIssues(row) : [];
@@ -36,7 +39,7 @@ function ChangeEditor({ index }: { index?: number }) {
   };
   return (
     <PopoverForm onApply={apply}>
-      <ChangeFields row={row} host={host} issues={issues} change={setRow} damageToo={existing ? undefined : { on: damageToo, set: setDamageToo }} />
+      <ChangeFields row={row} memory={memory} host={host} issues={issues} change={(row, memory) => setForm({ row, memory })} damageToo={existing ? undefined : { on: damageToo, set: setDamageToo }} />
     </PopoverForm>
   );
 }
