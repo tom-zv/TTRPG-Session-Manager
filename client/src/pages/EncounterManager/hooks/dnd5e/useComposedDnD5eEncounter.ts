@@ -101,6 +101,9 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       return null;
     }
 
+    // Query keeps the old details when reading them again fails. The board must not go on as if they were current.
+    if (entityTemplatesError) return null;
+
     const missingTemplate = encounterState.entityStates.find(
       (entityState) => !entityTemplatesById?.[entityState.templateId]
     );
@@ -180,7 +183,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       }),
       entities,
     } as DnD5eEncounter;
-  }, [isGm, encounterDetails, encounterState, entitiesLoading, entityIds, entityTemplatesById, profiles, records, recordsLoading, numbers, characters, userId]);
+  }, [isGm, encounterDetails, encounterState, entitiesLoading, entityIds, entityTemplatesById, entityTemplatesError, profiles, records, recordsLoading, numbers, characters, userId]);
   
   const scope = JSON.stringify([encounterId, campaignId, isGm, userId, sessionToken]);
   const [last, setLast] = useState<CompleteBoard>();

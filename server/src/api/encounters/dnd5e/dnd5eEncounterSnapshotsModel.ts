@@ -107,32 +107,38 @@ async function getEndedEncounterIds(campaignId: number, db: SqlExecutor): Promis
   return rows.map((row) => row.encounter_id as number);
 }
 
-/** The boards a player may join, by the rule of assertMayJoin. The WHERE part binds the player. */
-const JOINABLE_BOARDS = `FROM core.campaign_members m
+/** The encounters of the campaigns of member `m`, with the selection. */
+const PLAYER_ENCOUNTERS = `core.campaign_members m
   JOIN core.campaigns c ON c.id = m.campaign_id AND c.archived_at IS NULL
   JOIN core.encounters e ON e.campaign_id = c.id
-  JOIN dnd5e.encounter_snapshots s ON s.encounter_id = e.id
   LEFT JOIN core.campaign_current_encounters cur ON cur.campaign_id = c.id AND cur.encounter_id = e.id`;
-const JOINABLE_WHERE = `m.user_id = ?
-  AND (cur.encounter_id IS NOT NULL OR JSON_UNQUOTE(JSON_EXTRACT(s.snapshot, '$.phase')) = 'ended')`;
+/** Of those, the boards they may join, by the rule of assertMayJoin. */
+const joinable = (selected: string) => `(${selected} IS NOT NULL OR JSON_UNQUOTE(JSON_EXTRACT(s.snapshot, '$.phase')) = 'ended')`;
 
 /**
  * Which of these templates stand on a board the player may join, the Grave and the reserve included. One left out
  * that the board names would keep the whole board from opening. A fight ended before core.encounter_entities
- * existed has no rows there until it is next loaded, so its state is read instead.
+ * existed has no rows there until it is next loaded, so its state is read instead. States are large: the hints
+ * keep the read to fights that hold an asked template or have no rows.
  */
 async function listJoinableTemplateIds(userId: number, templateIds: readonly number[]): Promise<number[]> {
   if (!templateIds.length) return [];
   const [rows] = await dnd5ePool.query<RowDataPacket[]>(
-    `SELECT ee.entity_id AS id ${JOINABLE_BOARDS}
-       JOIN core.encounter_entities ee ON ee.encounter_id = e.id
-     WHERE ee.entity_id IN (?) AND ${JOINABLE_WHERE}
+    `SELECT /*+ NO_MERGE(holding) JOIN_ORDER(holding, s) */ holding.entity_id AS id
+     FROM (SELECT ee.entity_id, e.id AS encounter_id, cur.encounter_id AS selected
+       FROM ${PLAYER_ENCOUNTERS} JOIN core.encounter_entities ee ON ee.encounter_id = e.id
+       WHERE m.user_id = ? AND ee.entity_id IN (?)) holding
+     JOIN dnd5e.encounter_snapshots s ON s.encounter_id = holding.encounter_id
+     WHERE ${joinable("holding.selected")}
      UNION
-     SELECT member.template_id AS id ${JOINABLE_BOARDS}
-       JOIN JSON_TABLE(s.snapshot, '$.entityStates[*]' COLUMNS (template_id INT PATH '$.templateId')) member
-     WHERE member.template_id IN (?) AND ${JOINABLE_WHERE}
-       AND NOT EXISTS (SELECT 1 FROM core.encounter_entities ee WHERE ee.encounter_id = e.id)`,
-    [templateIds, userId, templateIds, userId]
+     SELECT /*+ NO_MERGE(bare) JOIN_ORDER(bare, s, member) */ member.template_id AS id
+     FROM (SELECT e.id AS encounter_id, cur.encounter_id AS selected
+       FROM ${PLAYER_ENCOUNTERS}
+       WHERE m.user_id = ? AND NOT EXISTS (SELECT 1 FROM core.encounter_entities ee WHERE ee.encounter_id = e.id)) bare
+     JOIN dnd5e.encounter_snapshots s ON s.encounter_id = bare.encounter_id
+     JOIN JSON_TABLE(s.snapshot, '$.entityStates[*]' COLUMNS (template_id INT PATH '$.templateId')) member
+     WHERE member.template_id IN (?) AND ${joinable("bare.selected")}`,
+    [userId, templateIds, userId, templateIds]
   );
   return rows.map((row) => row.id as number);
 }

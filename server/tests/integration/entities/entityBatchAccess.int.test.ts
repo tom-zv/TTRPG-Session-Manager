@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import type { RowDataPacket } from "mysql2";
 import type { Socket } from "socket.io-client";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterJoinAck } from "shared/sockets/encounters/types.js";
@@ -85,7 +86,42 @@ test.each(["with", "before"])("an ended fight %s membership rows still opens for
   expect(await t.read(await t.boardIds())).toEqual([boss]);
   expect(await t.read([boss, next])).toEqual([boss]);
   expect(await t.read([boss], t.other.token)).toEqual([]);
+  // Nothing protects a creature without a row from deletion. The old fight still shows it.
+  await t.send("delete", `/entities/${boss}`).expect(when === "before" ? 200 : 409);
+  expect(await t.read([boss])).toEqual([boss]);
 
   await asToken(createHttpAgent().delete(`/api/campaigns/${t.campaign.id}/members/${t.player.user.id}`), t.gm.token).expect(204);
   expect(await t.read([boss])).toEqual([]);
+});
+
+test("a creature a player runs is theirs to read off the board, until it is deleted", async () => {
+  const t = await table();
+  const wolf = await t.hidden("Wolf");
+  expect(await t.read([wolf])).toEqual([]);
+  await t.send("put", `/entities/${wolf}/controllers`, { userIds: [t.player.user.id] }).expect(200);
+  expect(await t.read([wolf])).toEqual([wolf]);
+  await t.send("delete", `/entities/${wolf}`).expect(200);
+  expect(await t.read([wolf])).toEqual([]);
+});
+
+test("asking for a creature on no board reads no saved state of fights whose rows are complete", async () => {
+  const t = await table();
+  const boss = await t.hidden("Boss"), next = await t.hidden("Next week's boss");
+  await t.act(addEntity(boss));
+  await t.act({ type: "startCombat", values: {} });
+  const statesRead = async () => Number((await corePool.query<RowDataPacket[]>(
+    `SELECT COUNT_FETCH AS fetched FROM performance_schema.table_io_waits_summary_by_table
+     WHERE OBJECT_SCHEMA = 'dnd5e' AND OBJECT_NAME = 'encounter_snapshots'`))[0][0].fetched);
+  // The test servers start with the instruments off. Tables opened after this are counted.
+  const count = (enabled: "YES" | "NO") => corePool.query(
+    "UPDATE performance_schema.setup_instruments SET ENABLED = ? WHERE NAME = 'wait/io/table/sql/handler'", [enabled]);
+  await count("YES");
+  onTestFinished(async () => { await count("NO"); });
+  await corePool.query("FLUSH TABLES");
+  const before = await statesRead();
+  expect(await t.read([next])).toEqual([]);
+  expect(await statesRead()).toBe(before);
+  // The count does move when a state is read.
+  expect(await t.read([boss])).toEqual([boss]);
+  expect(await statesRead()).toBeGreaterThan(before);
 });

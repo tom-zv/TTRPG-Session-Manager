@@ -276,11 +276,12 @@ export async function addEntityController(connection: PoolConnection, userId: nu
   await connection.execute("INSERT INTO core.user_entities (user_id, entity_id) VALUES (?, ?)", [userId, entityId]);
 }
 
-/** Which of these entities the user runs. */
+/** Which of these entities the user runs. A deleted one keeps its assignment but is nobody's any more. */
 async function listControlledIds(userId: number, entityIds: readonly number[]): Promise<number[]> {
   if (!entityIds.length) return [];
   const [rows] = await corePool.query<RowDataPacket[]>(
-    "SELECT entity_id FROM core.user_entities WHERE user_id = ? AND entity_id IN (?)", [userId, entityIds]);
+    `SELECT ue.entity_id FROM core.user_entities ue JOIN dnd5e.entities e ON e.id = ue.entity_id AND e.deleted_at IS NULL
+     WHERE ue.user_id = ? AND ue.entity_id IN (?)`, [userId, entityIds]);
   return rows.map(row => row.entity_id as number);
 }
 

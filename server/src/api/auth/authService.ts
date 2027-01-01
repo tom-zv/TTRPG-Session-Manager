@@ -76,12 +76,20 @@ export async function login(username: string, password: string, address?: string
   }
 }
 
-let nobodysHash: string | undefined;
+let nobodysHash: Promise<string> | undefined;
+
+/** One hash for every unknown name, as costly as a real account's. Made before the server listens, so no sign-in pays for it. */
+export function prepareSignIn(): Promise<string> {
+  nobodysHash ??= argon2.hash(crypto.randomBytes(32)).catch((error: unknown) => {
+    nobodysHash = undefined;
+    throw error;
+  });
+  return nobodysHash;
+}
 
 /** Takes as long as checking a real account's password, so the time of a refusal does not tell that the name is unknown. */
 async function verifyNobody(password: string): Promise<void> {
-  nobodysHash ??= await argon2.hash(crypto.randomBytes(32));
-  await argon2.verify(nobodysHash, password);
+  await argon2.verify(await prepareSignIn(), password);
 }
 
 /** `admit` may refuse the account before the slow password check. */

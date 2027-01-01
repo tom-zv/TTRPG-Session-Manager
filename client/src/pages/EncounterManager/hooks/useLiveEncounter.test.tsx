@@ -351,6 +351,34 @@ describe("released PCs read their carried HP again", () => {
     expect(result.current.lifecycleError).toBeNull();
   });
 
+  test("a rejoined board whose details could not be read again is held with a retry, never shown as current", async () => {
+    const { result } = renderHookWithProviders(() => useLiveEncounter("dnd5e", CAMPAIGN_ID, board.id, board),
+      { user: testUser({ id: 2, isGm: false }), sessionToken: "player-token" });
+    await waitFor(() => expect(result.current.encounter?.entities).toHaveLength(2));
+    const socket = fakeSocket("/encounter");
+    act(() => socket.serverDisconnect());
+
+    // The goblin was removed, edited and added back. The first read falls between, the next ones fail.
+    let reads = 0, down = true;
+    stored[GOBLIN] = template(GOBLIN, "Goblin boss", "creature", 24);
+    joined = { ...fight(), version: 5 };
+    joined.entityStates[1] = entity({ instanceId: 2, templateId: GOBLIN, maxHp: 24, currentHp: 24 });
+    server.use(http.post("/api/dnd5e/entities/batch", async ({ request }) => {
+      const { entityIds } = await request.json() as { entityIds: number[] };
+      reads += 1;
+      if (reads > 1 && down) return apiError(503, "Busy");
+      return json({ entities: entityIds.filter(id => reads > 1 || id !== GOBLIN).map(id => stored[id]) });
+    }));
+    act(() => socket.serverConnect());
+    await waitFor(() => expect(result.current.hold?.failed).toBe(true));
+    expect(result.current.isLifecycleReady).toBe(true);
+
+    down = false;
+    act(() => result.current.hold!.retry());
+    await waitFor(() => expect(result.current.encounter?.entities.map(({ name, maxHp }) => [name, maxHp])).toContainEqual(["Goblin boss", 24]));
+    expect(result.current.hold).toBeUndefined();
+  });
+
   test("a Start, which replaces the campaign's selected board, reads every cached PC again, also one from that other board", async () => {
     joined = state(1, {
       id: board.id, version: 3, phase: "setup",

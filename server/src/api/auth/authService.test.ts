@@ -38,3 +38,19 @@ test("a refused sign-in checks one password whether or not the name exists, and 
   expect(unknown.error).toEqual(known.error);
   expect(unknown.error).toMatchObject({ statusCode: 401, message: "Incorrect username or password" });
 });
+
+test("several unknown names at once share one prepared hash, also when preparing it failed before", async () => {
+  vi.resetModules();
+  const { hash, verify } = vi.mocked(await import("argon2"));
+  const { default: users } = await import("../users/userModel.js");
+  const { login, prepareSignIn } = await import("./authService.js");
+  vi.spyOn(users, "getUserByUsername").mockResolvedValue(null);
+  hash.mockRejectedValueOnce(new Error("No memory")).mockResolvedValue("nobody's hash");
+  verify.mockResolvedValue(false);
+  await expect(prepareSignIn()).rejects.toThrow("No memory");
+  hash.mockClear();
+
+  await Promise.allSettled(["ann", "ben", "cat"].map(name => login(name, "a guess")));
+  expect(verify).toHaveBeenCalledTimes(3);
+  expect(hash).toHaveBeenCalledTimes(1);
+});
