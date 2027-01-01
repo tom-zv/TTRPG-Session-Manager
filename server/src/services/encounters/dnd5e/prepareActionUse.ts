@@ -136,23 +136,26 @@ async function readImmunities(db: PoolConnection, state: DnD5eEncounterState, vi
 /** Whom a request names. */
 const namedTargets = ({ rows, added }: UseIntent) => [...new Set([...rows, ...added].map(row => row.target.instanceId))];
 
-/** Compare only amounts the player supplied. A save, another target or a GM-only ruling says nothing about them. */
-function amountsChanged(sent: UseIntent, applied: UseIntent) {
-  if (sent.totals.some(total => applied.totals.find(t => t.step === total.step && t.result === total.result)?.amount !== total.amount)) return true;
+/**
+ * Whether the GM changed an amount that the player supplied. One that is no longer asked for, after a save, a miss or another
+ * target, is not a change: to say so would tell the player how everybody fared.
+ */
+export function amountsChanged(sent: UseIntent, applied: UseIntent) {
+  const differs = (before?: number | "full", after?: number | "full") => before !== undefined && after !== undefined && before !== after;
+  if (sent.totals.some(total => differs(total.amount, applied.totals.find(t => t.step === total.step && t.result === total.result)?.amount))) return true;
   const rows = [...applied.rows];
   for (const row of sent.rows) {
     const index = rows.findIndex(r => r.step === row.step && r.target.instanceId === row.target.instanceId);
     const next = index < 0 ? undefined : rows.splice(index, 1)[0];
-    if (row.results?.some(r => r.amount !== undefined && next?.results?.find(n => n.result === r.result)?.amount !== r.amount)
-      || row.extra?.some((extra, i) => next?.extra?.[i]?.amount !== extra.amount)) return true;
+    if (row.results?.some(r => differs(r.amount, next?.results?.find(n => n.result === r.result)?.amount))
+      || row.extra?.some((extra, i) => differs(extra.amount, next?.extra?.[i]?.amount))) return true;
   }
   const added = [...applied.added];
   return sent.added.some(row => {
     if (!("amount" in row)) return false;
     const index = added.findIndex(r => r.kind === row.kind && r.target.instanceId === row.target.instanceId);
-    if (index < 0) return true;
-    const [next] = added.splice(index, 1);
-    return "amount" in next && next.amount !== row.amount;
+    const next = index < 0 ? undefined : added.splice(index, 1)[0];
+    return !!next && "amount" in next && differs(row.amount, next.amount);
   });
 }
 
