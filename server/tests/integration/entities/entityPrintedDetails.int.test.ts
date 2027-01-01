@@ -6,7 +6,7 @@ import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encou
 import type { CreateEntityResponse, EntityOfficialResult } from 'shared/domain/encounters/dnd5e/entityValidation.js';
 import { disguisedDetails } from 'shared/domain/encounters/dnd5e/publicIdentity.js';
 import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
-import { dnd5ePool, withTransaction } from 'src/db.js';
+import { corePool, dnd5ePool, withTransaction } from 'src/db.js';
 import type { FiveEToolsMonster } from 'src/imports/5etools/convert/types.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { createCompendium } from '../../support/compendium.js';
@@ -91,6 +91,7 @@ test('habitat and treasure read with the stat block, change with no write, and s
   const page = (await asToken(http.get(`${path}/${id}?campaignId=${campaign.id}`), player.token).expect(200)).body as { entity: DnD5eEntityDetails };
   expect(page.entity.classification).toEqual(classification);
   // What a player's encounter reads says nothing of them.
+  await corePool.execute('INSERT INTO user_entities (user_id, entity_id) VALUES (?, ?)', [player.user.id, id]);
   const batch = (await asToken(http.post(`${path}/batch`), player.token).send({ entityIds: [id] }).expect(200)).body as { entities: DnD5eEntityDetails[] };
   expect(batch.entities).toEqual([expect.objectContaining({ templateId: id, ac: 14 })]);
   expect(batch.entities[0]).not.toHaveProperty('classification');

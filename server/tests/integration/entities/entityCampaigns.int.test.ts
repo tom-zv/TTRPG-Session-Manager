@@ -230,6 +230,10 @@ describe('paths that do not follow the catalog', () => {
       requestId: crypto.randomUUID(),
       requestedEvents: [{ type: 'addEntity', values: { templateId: mayor.templateId, name: mayor.name, hp: mayor.hp } }],
     })).toMatchObject({ success: true });
+    // A player reads the creatures of a board they may open, so the fight has to run.
+    expect(await emitWithAck(socket, 'encounter:request', {
+      encounterId, requestId: crypto.randomUUID(), requestedEvents: [{ type: 'startCombat', values: {} }],
+    })).toMatchObject({ success: true });
     await setCampaigns(mayor.templateId, ashes.id, [brine.id]).expect(200);
 
     const remove = (campaignId: number) => asToken(http.delete(`${path}/${mayor.templateId}?campaignId=${campaignId}`), gm.token);
@@ -244,12 +248,8 @@ describe('paths that do not follow the catalog', () => {
     await remove(brine.id).expect(200, { success: true });
   });
 
-  test('the encounter template path serves a hidden entity and spell warnings include casters from every affected campaign', async () => {
-    const { http, gm, ann, ashes, brine, mayor, setVisibility, setCampaigns, create } = await setup();
-    await setVisibility(mayor.templateId, ashes.id, { scope: 'campaign', hidden: true }).expect(200);
-    const batch = await asToken(http.post(`${path}/batch`), ann.token).send({ entityIds: [mayor.templateId] }).expect(200);
-    expect((batch.body as { entities: DnD5eEntityDetails[] }).entities.map(entity => entity.name)).toEqual(['Mayor Hale']);
-
+  test('spell warnings include casters from every affected campaign', async () => {
+    const { http, gm, ashes, brine, setCampaigns, create } = await setup();
     // Casters of a spell list only the entities in the GM's campaign.
     const caster = (await create(sheet('Ember Mage', {
       spellcasting: [{ name: 'Spellcasting', descriptions: [], frequencyGroups: [{ frequency: 'will', spells: [{ name: 'Ember Lance' }] }] }],
