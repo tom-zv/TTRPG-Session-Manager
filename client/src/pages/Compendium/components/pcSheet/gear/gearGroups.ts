@@ -3,7 +3,7 @@ import { isArmorChange, isHitChange, joinHitTexts } from "shared/domain/dnd5e/st
 import { castingItemScope } from "shared/domain/encounters/dnd5e/pcCastingItems.js";
 import type { DnD5eInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
 import { wearablePower } from "shared/domain/encounters/dnd5e/artificer/itemPowers.js";
-import { isArmorBase } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
+import { isArmorBase, itemRowEffects } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { pcUntrainedArmor } from "shared/domain/encounters/dnd5e/pcArmorTraining.js";
 import { pcArmorWearer } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import type { PcSheet, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
@@ -85,7 +85,7 @@ export function gearContributions(row: PcInventoryRow, { build, calculated }: Pi
   const worn = Boolean(row.rules?.effects?.some(isArmorBase))
     || WORN_CATEGORY.test(row.rules?.category ?? "");
   const shieldBlocked = !row.equipped && row.rules?.category === "shield" && pcArmorWearer(build, [row]).untrainedShields?.has(row.rowId);
-  const waiting = (row.rules?.effects ?? []).flatMap((effect): GearLine<GearContributions["waiting"][number]>[] => {
+  const waiting = itemRowEffects(row).flatMap((effect): GearLine<GearContributions["waiting"][number]>[] => {
     if (effect.kind === "spell") return [];
     const line = { row: ruleOf(effect) }, needs = effectRequirement(effect, row.rules?.requiresAttunement);
     if (row.rules?.castingItem && !row.equipped && (isHitChange(effect) || effect.kind === "add" && effect.to === "dc")) {

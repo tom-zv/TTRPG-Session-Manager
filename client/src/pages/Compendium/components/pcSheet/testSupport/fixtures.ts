@@ -12,7 +12,7 @@ export const ALL_PC_COMMANDS: PcSheetCommandKind[] = [
   "convertSlot",
   "setHp", "setPrepared", "spendPool", "restorePool", "correctPool", "cast", "rest",
   "setTempHp", "setConditions", "setExhaustion", "setInspiration", "setXp", "addCoin", "spendCoin",
-  "consumeItem", "castItem", "spendCharge", "setCharges", "endAttunement", "attune", "refreshOrigin",
+  "consumeItem", "castItem", "spendCharge", "setCharges", "setDamageType", "endAttunement", "attune", "refreshOrigin",
 ];
 
 const LIVE_BLOCKED: PcSheetCommandKind[] = ["setHp", "setTempHp", "setConditions", "setExhaustion", "rest"];

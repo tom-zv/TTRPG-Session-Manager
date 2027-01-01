@@ -71,6 +71,22 @@ function applies(row: PcInventoryRow, effect: ItemEffect, build: PcItemWielder |
   }
 }
 
+/** The damage types that a copy of this item has one of, in the order of its text. Empty for any other item. */
+export const fixedDamageTypes = (row: PcInventoryRow): string[] =>
+  [...new Set((row.rules?.effects ?? []).flatMap(effect => effect.fixed && "types" in effect ? effect.types ?? [] : []))];
+
+/** The effects of a carried row. Where a type was chosen for this copy, its damage is of that one and nothing is asked. */
+export const itemRowEffects = (row: PcInventoryRow): readonly ItemEffect[] => {
+  const effects = row.rules?.effects ?? [], chosen = row.copy?.damageType;
+  return !chosen ? effects : effects.map(effect => {
+    if (!effect.fixed || !isHitChange(effect) || !effect.types?.includes(chosen)) return effect;
+    const settled = { ...effect, type: chosen };
+    delete settled.types;
+    delete settled.fixed;
+    return settled;
+  });
+};
+
 /**
  * With `picks`, also what the infusions and runes on the rows do. Without `build`, no effect limited to a `wielder`
  * counts.
@@ -80,7 +96,7 @@ export function projectItemEffects(
 ): PcItemProjection {
   const projection: PcItemProjection = { modifiers: [], spells: [] };
   for (const row of rows) {
-    for (const effect of row.rules?.effects ?? []) {
+    for (const effect of itemRowEffects(row)) {
       if (!applies(row, effect, build)) continue;
       // The Hide's self-only Polymorph and its dawn price are one action in the form controls.
       if (row.rules?.feralGuardian && effect.kind === "spell") continue;

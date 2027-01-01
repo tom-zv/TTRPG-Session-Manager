@@ -118,7 +118,7 @@ export const fixedSpellRolls = ({ saveDc, attackBonus }: { saveDc?: number; atta
  * Fire damage", "Fireball (5th level), 3 charges". Without the requirement; see `effectRequirement`.
  */
 export function describeEffect(effect: ItemEffect): string {
-  return `${describeRule(effect)}${describeWielder(effect.wielder)}`;
+  return `${describeRule(effect)}${describeWielder(effect.wielder)}${effect.fixed ? ", one of them for each copy" : ""}`;
 }
 
 /** " for a good Cleric or Paladin", or nothing. */

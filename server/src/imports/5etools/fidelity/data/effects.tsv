@@ -412,8 +412,8 @@ S	{"kind":"add","to":"attack","amount":3,"only":{"with":["this"]}}	#bonusWeapon	
 S	{"kind":"add","to":"damage","amount":3,"only":{"with":["this"]}}	#bonusWeapon	51	4f19a5	generated
 S	{"kind":"add","to":"attack","amount":3,"only":{"with":["this"]}}	#bonusWeapon	1	c50c93	own
 S	{"kind":"add","to":"damage","amount":3,"only":{"with":["this"]}}	#bonusWeapon	1	c50c93	own
-L	{"kind":"add","to":"damage","amount":{"count":3,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"]}	#entries	1	c50c93	own	one of these types, that of the weapon's own dragon	the type is asked at every hit
-L	{"kind":"add","to":"damage","amount":{"count":3,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"]}	#entries	51	4f19a5	generated	one of these types, that of the weapon's own dragon	the type is asked at every hit
+S	{"kind":"add","to":"damage","amount":{"count":3,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"],"fixed":true}	#entries	1	c50c93	own
+S	{"kind":"add","to":"damage","amount":{"count":3,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"],"fixed":true}	#entries	51	4f19a5	generated
 @family:ascendant wave-swept weapon|au
 S	{"kind":"add","to":"attack","amount":3,"only":{"with":["this"]}}	#bonusWeapon	5	2e8c08	generated
 S	{"kind":"add","to":"damage","amount":3,"only":{"with":["this"]}}	#bonusWeapon	5	2e8c08	generated
@@ -936,8 +936,8 @@ S	{"kind":"add","to":"attack","amount":1,"only":{"with":["this"]}}	#bonusWeapon	
 S	{"kind":"add","to":"damage","amount":1,"only":{"with":["this"]}}	#bonusWeapon	51	b534b4	generated
 S	{"kind":"add","to":"attack","amount":1,"only":{"with":["this"]}}	#bonusWeapon	1	7f015c	own
 S	{"kind":"add","to":"damage","amount":1,"only":{"with":["this"]}}	#bonusWeapon	1	7f015c	own
-L	{"kind":"add","to":"damage","amount":{"count":1,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"]}	#entries	1	7f015c	own	one of these types, that of the weapon's own dragon	the type is asked at every hit
-L	{"kind":"add","to":"damage","amount":{"count":1,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"]}	#entries	51	b534b4	generated	one of these types, that of the weapon's own dragon	the type is asked at every hit
+S	{"kind":"add","to":"damage","amount":{"count":1,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"],"fixed":true}	#entries	1	7f015c	own
+S	{"kind":"add","to":"damage","amount":{"count":1,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"],"fixed":true}	#entries	51	b534b4	generated
 @family:stygian spear|coa
 S	{"kind":"add","to":"attack","amount":2,"only":{"with":["this"]}}	#bonusWeapon	2	4af835	generated
 S	{"kind":"add","to":"damage","amount":2,"only":{"with":["this"]}}	#bonusWeapon	2	4af835	generated
@@ -1010,8 +1010,8 @@ S	{"kind":"add","to":"attack","amount":2,"only":{"with":["this"]}}	#bonusWeapon	
 S	{"kind":"add","to":"damage","amount":2,"only":{"with":["this"]}}	#bonusWeapon	51	e9abd7	generated
 S	{"kind":"add","to":"attack","amount":2,"only":{"with":["this"]}}	#bonusWeapon	1	efb70c	own
 S	{"kind":"add","to":"damage","amount":2,"only":{"with":["this"]}}	#bonusWeapon	1	efb70c	own
-L	{"kind":"add","to":"damage","amount":{"count":2,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"]}	#entries	1	efb70c	own	one of these types, that of the weapon's own dragon	the type is asked at every hit
-L	{"kind":"add","to":"damage","amount":{"count":2,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"]}	#entries	51	e9abd7	generated	one of these types, that of the weapon's own dragon	the type is asked at every hit
+S	{"kind":"add","to":"damage","amount":{"count":2,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"],"fixed":true}	#entries	1	efb70c	own
+S	{"kind":"add","to":"damage","amount":{"count":2,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"],"fixed":true}	#entries	51	e9abd7	generated
 @family:weapon of agonizing paralysis|coa
 S	{"kind":"add","to":"attack","amount":3,"only":{"with":["this"]}}	#bonusWeapon	32	475920	generated
 S	{"kind":"add","to":"damage","amount":3,"only":{"with":["this"]}}	#bonusWeapon	32	475920	generated
@@ -3253,8 +3253,8 @@ S	{"kind":"add","to":"damage","amount":{"of":"cha"},"only":{"with":["this"]},"ty
 S	{"kind":"add","to":"damage","amount":{"count":1,"sides":8},"only":{"with":["this"]},"type":"radiant"}	#entries	1	78e6ab	own
 S	{"kind":"add","to":"damage","amount":{"count":1,"sides":8},"only":{"with":["this"]},"type":"radiant"}	#entries	6	00bba2	generated
 @family:dragon wing bow|ftd
-L	{"kind":"add","to":"damage","amount":{"count":1,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"]}	#entries	1	2a3982	own	one of these types, that of the weapon's own dragon	the type is asked at every hit
-L	{"kind":"add","to":"damage","amount":{"count":1,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"]}	#entries	2	e513a0	generated	one of these types, that of the weapon's own dragon	the type is asked at every hit
+S	{"kind":"add","to":"damage","amount":{"count":1,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"],"fixed":true}	#entries	1	2a3982	own
+S	{"kind":"add","to":"damage","amount":{"count":1,"sides":6},"only":{"with":["this"]},"types":["acid","cold","fire","force","lightning","necrotic","poison","psychic","radiant","thunder"],"fixed":true}	#entries	2	e513a0	generated
 @family:flame tongue|xdmg
 S	{"kind":"add","to":"damage","amount":{"count":2,"sides":6},"only":{"with":["this"]},"type":"fire","when":"while ablaze"}	#entries	1	6eaa47	own
 S	{"kind":"add","to":"damage","amount":{"count":2,"sides":6},"only":{"with":["this"]},"type":"fire","when":"while ablaze"}	#entries	28	2d8afc	generated

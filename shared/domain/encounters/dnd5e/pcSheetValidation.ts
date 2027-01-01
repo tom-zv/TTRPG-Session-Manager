@@ -10,6 +10,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogResource, PcCatalogSpellcastingRules, PcPactSlots, PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
+import { DAMAGE_TYPE_NAMES } from "shared/domain/dnd5e/statChange.js";
 import { isPlainObject } from "../settings.js";
 import { validateDnD5eEntityWrite } from "./entityValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
@@ -592,6 +593,7 @@ const commandFields = {
   castItem: { rowId, name: label, level: optional(integer(1, 9)), payment: itemPayment },
   consumeItem: { rowId, amount: positive, used: optional(confirmed) },
   spendCharge: { rowId, amount: integer(1, PC_LIMITS.charges) }, setCharges: { rowId, current: integer(0, PC_LIMITS.charges), rolled: optional(confirmed) },
+  setDamageType: { rowId, damageType: optional(choices(...DAMAGE_TYPE_NAMES)) },
   endAttunement: { rowId, completedRest: confirmed },
   attune: { rowId, completedRest: confirmed, prerequisiteMet: optional(confirmed) },
   refreshOrigin: { originRef, keys: optional(acquireKeys), acquire: optional(acquire) },

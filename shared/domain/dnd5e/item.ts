@@ -135,8 +135,11 @@ export type ItemWielderAlignment = typeof ITEM_WIELDER_ALIGNMENTS[number];
 /** Who an effect works for: a character with a level in one of `classes` whose alignment holds the word `alignment`. */
 export interface ItemWielder { classes: string[]; alignment: ItemWielderAlignment }
 
-/** `requires` defaults to `attuned` on an item that requires attunement, else to `equipped`. */
-export type ItemEffect = ItemEffectRule & { requires?: ItemEffectRequirement; wielder?: ItemWielder };
+/**
+ * `requires` defaults to `attuned` on an item that requires attunement, else to `equipped`. `fixed`: of its damage `types` each
+ * copy has one for good (`copy.damageType`). Without it the type is chosen at every hit.
+ */
+export type ItemEffect = ItemEffectRule & { requires?: ItemEffectRequirement; wielder?: ItemWielder; fixed?: true };
 export type ItemEffectKind = ItemEffect["kind"];
 /** Every field of a row that changes a number. Anything else that is sent along is dropped. */
 const CHANGE_FIELDS = ["kind", "to", "amount", "base", "abilities", "dexCap", "mode", "by", "needs", "only", "type", "types", "rank", "perAttuned", "positive", "reach", "group", "rule", "of", "hover", "current", "while", "when"] as const;
@@ -645,7 +648,7 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
     return kind && { kind };
   };
   /** A row that changes a number, by the same rules as anywhere else. What an item cannot count is refused. A speed is taken as it is sent, its fields in the usual order. */
-  const readChange = ({ requires: _requires, wielder: _wielder, ...entry }: Record<string, unknown>, prefix: string): ItemEffectRule | undefined => {
+  const readChange = ({ requires: _requires, wielder: _wielder, fixed: _fixed, ...entry }: Record<string, unknown>, prefix: string): ItemEffectRule | undefined => {
     const when = typeof entry.when === "string" ? entry.when.trim() : entry.when;
     const row = entry.to === "speed" ? { ...Object.fromEntries(CHANGE_FIELDS.filter(key => key in entry).map(key => [key, entry[key]])), ...entry } : Object.fromEntries(CHANGE_FIELDS.map(key => [key, key === "when" ? when : entry[key]]).filter(([, value]) => !isAbsent(value) && value !== ""));
     const issues = statChangeIssues(row);
@@ -711,7 +714,12 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
     const requires = isAbsent(entry.requires) ? undefined : choice(entry, "requires", "Requires", ITEM_EFFECT_REQUIREMENTS, prefix);
     const wielder = isAbsent(entry.wielder) ? undefined : readWielder(entry.wielder, `${prefix}wielder.`);
     if ((!isAbsent(entry.requires) && !requires) || (!isAbsent(entry.wielder) && !wielder)) return undefined;
-    return rule && { ...rule, ...(requires ? { requires } : {}), ...(wielder ? { wielder } : {}) };
+    const fixed = isAbsent(entry.fixed) ? undefined : entry.fixed;
+    if (fixed !== undefined && (fixed !== true || rule && !("types" in rule))) {
+      issue(`${prefix}fixed`, "Only damage of one of several types can have a fixed one.");
+      return undefined;
+    }
+    return rule && { ...rule, ...(requires ? { requires } : {}), ...(wielder ? { wielder } : {}), ...(fixed && { fixed }) };
   };
 
   const details: ItemDetails = {};

@@ -33,7 +33,7 @@ import { pcResolveSpellRecall } from "./pcSpellRecall.js";
 import type { TurnKind } from "./combat/turnSpends.js";
 import { castTiming, endsConcentration } from "./pcConcentration.js";
 import { itemCastSpell, replacesConcentration, type PcCastRules } from "./pcCastingTime.js";
-import { inactiveEtherealnessPools } from "./pcItemEffects.js";
+import { fixedDamageTypes, inactiveEtherealnessPools } from "./pcItemEffects.js";
 import { closeWizardChoices, dedicatedWizardCastIssue, wizardCast, wizardSlotPayment } from "./pcWizard/cast.js";
 import { applyDamage } from "./entity.js";
 import { planPaladin } from "./pcPaladin/commands.js";
@@ -82,7 +82,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   tireless: ["build", "play", "inventory"], primalBeast: ["build", "play"], druid: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
   setXp: ["play"], grantLevel: ["play"], addCoin: ["play"], spendCoin: ["play"],
-  consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], endAttunement: ["inventory"],
+  consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], setDamageType: ["inventory"], endAttunement: ["inventory"],
   attune: ["build", "inventory"],
   refreshOrigin: ["build"],
   settleMaxHp: ["build", "play"],
@@ -760,6 +760,17 @@ function planGear(sheet: PcSheet, command: GearCommand, options: PcCommandOption
       }
       break;
     }
+    case "setDamageType": {
+      const { damageType } = command;
+      if (damageType === current.damageType) return { change: {} };
+      if (damageType === undefined) {
+        delete state.damageType;
+        break;
+      }
+      if (!fixedDamageTypes(row).includes(damageType)) return conflict("eligibility", "This item has no such damage type to choose.", "inventory");
+      state.damageType = damageType;
+      break;
+    }
     case "spendCharge": {
       if (!isPcInteger(command.amount, 1)) return invalid("amount", "Expected a positive bounded whole number.");
       const max = current.charges?.max ?? rules?.chargeCapacity ?? shownCap;
@@ -943,6 +954,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "consumeItem":
     case "spendCharge":
     case "setCharges":
+    case "setDamageType":
     case "attune":
     case "endAttunement":
       return planGear(sheet, command, options);

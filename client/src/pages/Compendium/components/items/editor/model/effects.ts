@@ -25,6 +25,8 @@ export type EffectForm = {
   damageToo: boolean;
   /** Who it works for. Not edited here, only kept; the effect's words show it. */
   wielder?: ItemEffect["wielder"];
+  /** Each copy has one of its damage types for good. Kept in the same way, for as long as there are types to choose from. */
+  fixed?: true;
   /** Ability score: set or bonus. */
   mode: string;
   value: string;
@@ -83,8 +85,8 @@ export const blankEffectForm = (kind: EffectFormKind = "change"): EffectForm => 
 
 const text = (value: number | undefined) => (value === undefined ? "" : String(value));
 
-export function effectToForm({ requires, wielder, ...effect }: ItemEffect): EffectForm {
-  const limits = { requires: requires ?? "", wielder } as const;
+export function effectToForm({ requires, wielder, fixed, ...effect }: ItemEffect): EffectForm {
+  const limits = { requires: requires ?? "", wielder, fixed } as const;
   switch (effect.kind) {
     case "abilityScore":
       return { ...blankEffectForm("abilityScore"), ...limits, ability: effect.ability, mode: effect.mode, value: text(effect.value), max: text(effect.max) };
@@ -144,7 +146,7 @@ export function formToEffects(form: EffectForm): ItemEffect[] {
       }
     }
   })();
-  return effects.map(effect => compact({ ...effect, ...limits }) as unknown as ItemEffect);
+  return effects.map(effect => compact({ ...effect, ...limits, fixed: "types" in effect ? form.fixed : undefined }) as unknown as ItemEffect);
 }
 
 /**

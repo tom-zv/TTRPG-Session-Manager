@@ -366,3 +366,16 @@ describe("spells", () => {
     expect(spent).toMatchObject({ current: 1, spent: 1 });
   });
 });
+
+test("a weapon whose copies each have one damage type deals that one once it is chosen, and every other item still asks", () => {
+  const breath = (fixed?: true): ItemEffect => ({ kind: "add", to: "damage", amount: { count: 2, sides: 6 }, types: ["cold", "fire"], only: { with: ["this"] }, ...(fixed && { fixed }) });
+  const parts = (row: string, effect: ItemEffect, damageType?: string) => calculate([worn(row, [effect], {
+    ...(damageType && { copy: { damageType } }), rules: { weapon: { damage: { dice: "1d8", type: "slashing" } } as never },
+  })]).suggestedAttacks[0].damageValues.map(({ expression, type }) => [expression, type]);
+  const asked = ["2d6", "cold or fire"];
+  expect(parts("Wrath", breath(true)).at(-1)).toEqual(asked);
+  expect(parts("Wrath", breath(true), "fire").at(-1)).toEqual(["2d6", "fire"]);
+  // Its item was edited since, and no longer has that type.
+  expect(parts("Wrath", breath(true), "acid").at(-1)).toEqual(asked);
+  expect(parts("Flail", breath(), "fire").at(-1)).toEqual(asked);
+});

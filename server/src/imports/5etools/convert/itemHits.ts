@@ -8,7 +8,7 @@ import type { HitAmount, HitChange } from "shared/domain/dnd5e/statChange.js";
 // set ablaze, is a row with its condition, since every hit in it is free.
 
 /** `requires`: `equipped` holds without attunement on an item that has it. Nobody equips ammunition. */
-export type ItemHit = HitChange & { requires?: "equipped" | "carried" };
+export type ItemHit = HitChange & { requires?: "equipped" | "carried"; fixed?: true };
 type More = Omit<Partial<ItemHit>, "kind" | "to" | "amount">;
 
 const MELEE = ["meleeWeapon", "unarmed", "meleeSpell"] as const, WEAPON = ["meleeWeapon", "rangedWeapon"] as const, SPELL_ATTACK = ["meleeSpell", "rangedSpell"] as const;
@@ -33,6 +33,8 @@ const plus = (value: HitAmount, more: More = THIS): ItemHit[] => (["attack", "da
 const focus = (...types: string[]) => [damage(1, undefined, { ...made(["spell"], types), when: "on one damage roll of the spell" })];
 
 const DRAGON_BREATH = ["acid", "cold", "fire", "force", "lightning", "necrotic", "poison", "psychic", "radiant", "thunder"], CHROMATIC = ["acid", "cold", "fire", "lightning", "poison"];
+/** The weapon has the type of its own dragon, one for good. */
+const breath = (value: string): ItemHit => ({ ...hit(value, DRAGON_BREATH), fixed: true });
 const UNDEAD = "against an Undead", UNHOLY = "against a Fiend or an Undead", GIANT = "against a Giant", DRAGON = "against a Dragon", GOOD = "against a good creature";
 const CRIT = "on a 20", THROWN = "when thrown", ABLAZE = "while ablaze", HALF = "at half your Hit Points or fewer";
 const KEPT_HEAD = "on a 20, when it keeps its head";
@@ -45,10 +47,10 @@ const ROWS: Record<string, ItemHit[]> = {
   "family:sword of wounding|xdmg": [hit("2d6", "necrotic")],
   "family:life-sapping blade|aud": [hit("2d4", "necrotic")],
   "family:crystal blade|ftd": [hit("1d8", "radiant")],
-  "family:stirring dragon's wrath weapon|ftd": [hit("1d6", DRAGON_BREATH)],
-  "family:wakened dragon's wrath weapon|ftd": [hit("2d6", DRAGON_BREATH)],
-  "family:ascendant dragon's wrath weapon|ftd": [hit("3d6", DRAGON_BREATH)],
-  "family:dragon wing bow|ftd": [hit("1d6", DRAGON_BREATH)],
+  "family:stirring dragon's wrath weapon|ftd": [breath("1d6")],
+  "family:wakened dragon's wrath weapon|ftd": [breath("2d6")],
+  "family:ascendant dragon's wrath weapon|ftd": [breath("3d6")],
+  "family:dragon wing bow|ftd": [breath("1d6")],
   "family:bow of conflagration|bmt": [hit("1d6", "fire")],
   "family:glimmering moonbow|bmt": [hit("1d6", "radiant")],
   "named:adze of annam|bgg": [hit("3d12", "force")],

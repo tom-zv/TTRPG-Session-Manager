@@ -9,7 +9,7 @@ import { itemMaximums, itemRolls } from "./itemRolls.js";
 import { itemHits, itemHitTexts } from "./itemHits.js";
 import { createSourceFilter } from "./source-filter.js";
 
-const plain = [...itemHits].map(([key, rows]) => ({ key, rows: rows.map(({ requires: _, ...row }) => row) }));
+const plain = [...itemHits].map(([key, rows]) => ({ key, rows: rows.map(({ requires: _, fixed: _fixed, ...row }) => row) }));
 const texts = Object.values(itemHitTexts).flat();
 
 test("every row is valid, and an item has rows or a reason for none", () => {
@@ -62,6 +62,12 @@ describe.skipIf(!existsSync(join(data, "items.json")))("against the text of the 
     }))).map(([key]) => key)).toEqual([]);
     const sword = all().find(({ name, upstreamKind }) => upstreamKind === "specific" && name === "Flame Tongue Longsword")!;
     expect(sword.details.effects).toEqual(itemHits.get("family:flame tongue|xdmg"));
+  });
+
+  test("only the weapons of one dragon have one type for each copy, in every weapon they are made of", () => {
+    const marked = all().filter(({ details }) => details.effects?.some(({ fixed }) => fixed)).map(({ importKey }) => importKey.replace(/^(family|specific):([^>]*).*/, "$2"));
+    expect([...new Set(marked)].sort()).toEqual(["ascendant dragon's wrath weapon|ftd", "dragon wing bow|ftd", "stirring dragon's wrath weapon|ftd", "wakened dragon's wrath weapon|ftd"]);
+    expect(marked.length).toBeGreaterThan(8);
   });
 
   test("each sentence about more damage or a bonus to these rolls has its answer", () => {

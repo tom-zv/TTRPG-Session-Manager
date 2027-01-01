@@ -5,11 +5,12 @@ import type { ItemCategory, ItemRarity } from "shared/domain/dnd5e/item.js";
 import { INVENTORY_LIMITS } from "shared/domain/encounters/dnd5e/inventory.js";
 import { pcPickedRows } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { capitalize } from "src/utils/text.js";
 import { parseChargeCap } from "./parseChargeCap.js";
 import type { PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { UseItemInEncounter } from "../ui/UseInEncounter.js";
 import { Button } from "src/components/Button/Button.js";
-import { pcUpdatedWeaponCopy } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
+import { fixedDamageTypes, pcUpdatedWeaponCopy } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { canConsume } from "shared/domain/encounters/dnd5e/bubblingCauldron.js";
 import { CauldronButton } from "../spells/BubblingCauldron.js";
 import { ArtificerButton } from "../artificer/Workshop.js";
@@ -217,6 +218,31 @@ function SetChargesForm({ row, onClose }: { row: PcInventoryRow; onClose: () => 
       <CommandNote command={command} />
     </form>
   );
+}
+
+/** The one damage type of this copy, for an item whose copies each have their own. Nothing chosen: every hit asks for it. */
+function CopyDamageType({ row }: { row: PcInventoryRow }) {
+  const { sheet, context } = usePcSheetAdapter();
+  const command = useCommand();
+  const types = fixedDamageTypes(row), chosen = types.find(type => type === row.copy?.damageType) ?? "";
+  if (!types.length || !canRun(context, "setDamageType")) return null;
+  const choose = (damageType: string) => {
+    const build = (from: PcSheet): PcSheetCommand => ({ kind: "setDamageType", rowId: row.rowId, ...(damageType && { damageType }), expected: { inventory: from.inventory.revision } });
+    void command.submit(build(sheet), {
+      rebuild: build,
+      describe: () => `${row.quantity > 1 ? `One copy of ${row.name}` : row.name}: ${damageType ? `${capitalize(damageType)} damage.` : "its damage type is asked at every hit."}`,
+    });
+  };
+  return <div className={styles.copyType}>
+    <label className={styles.chargeField}>
+      {row.quantity > 1 ? "Damage type of one copy" : "Damage type"}
+      <select value={chosen} disabled={command.blocked} aria-label={`Damage type of ${row.name}`} onChange={event => choose(event.target.value)}>
+        <option value="">ask at every hit</option>
+        {types.map(type => <option key={type} value={type}>{capitalize(type)}</option>)}
+      </select>
+    </label>
+    <CommandNote command={command} />
+  </div>;
 }
 
 /** Optional catalog-aligned metadata inputs for custom (unlinked) items. */
@@ -826,6 +852,7 @@ function InventoryRow({
             )
           )}
           <RowRules row={row} />
+          <CopyDamageType row={row} />
           <UseItemInEncounter row={row} />
           <RowItemSpells row={row} />
           {isCharged(row) && <Charges row={row} />}

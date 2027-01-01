@@ -1512,3 +1512,23 @@ test("an equipped row says so only where its group does not", async () => {
   expect(marked()).toHaveLength(1);
   expect(marked()[0]).toHaveTextContent(first.name);
 });
+
+test.each([false, true])("the one damage type of a dragon's weapon is chosen in Gear, changed and taken back (player's phone: %s)", async player => {
+  const user = userEvent.setup();
+  if (player) installMatchMedia(375, { pointer: "coarse" });
+  const bow: PcInventoryRow = { rowId: "r-bow", itemId: 12, name: "Dragon Bow", quantity: 1, equipped: true, rules: { category: "ranged weapon",
+    effects: [{ kind: "add", to: "damage", amount: { count: 1, sides: 6 }, types: ["cold", "fire"], only: { with: ["this"] }, fixed: true }] } };
+  const flail: PcInventoryRow = { ...bow, rowId: "r-flail", name: "Flail", rules: { ...bow.rules, effects: bow.rules!.effects!.map(({ fixed: _fixed, ...effect }) => effect) } };
+  const { recorder } = renderSheet(<PlayerReaderContext.Provider value={player}><GearTab layout="compact" /></PlayerReaderContext.Provider>, {
+    sheet: reprojectSheet(gearHeavyNeris, { inventory: [bow, flail] }), providers: { user: { id: 1, username: "gm", isGm: !player, createdAt: "", lastLogin: "" } } });
+  const choice = screen.getByRole("combobox", { name: "Damage type of Dragon Bow" }), row = within(choice.closest("li")!);
+  expect(choice).toHaveDisplayValue("ask at every hit");
+  expect(screen.queryByRole("combobox", { name: "Damage type of Flail" })).not.toBeInTheDocument();
+  expect(row.getByText("Damage +1d6 Cold or Fire with this weapon, one of them for each copy")).toBeVisible();
+  for (const [option, text] of [["Fire", "Damage +1d6 Fire with this weapon"], ["Cold", "Damage +1d6 Cold with this weapon"], ["ask at every hit", /one of them for each copy/]] as const) {
+    await user.selectOptions(choice, option);
+    expect(await row.findByText(text)).toBeVisible();
+    expect(choice).toHaveDisplayValue(option);
+  }
+  expect(recorder.runs.map(run => run.kind === "setDamageType" && run.damageType)).toEqual(["fire", "cold", undefined]);
+});

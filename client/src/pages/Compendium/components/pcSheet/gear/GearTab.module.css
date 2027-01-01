@@ -1185,6 +1185,10 @@ button.coin:hover {
   width: 5rem;
 }
 
+.copyType select {
+  width: auto;
+}
+
 @media (pointer: coarse) {
   .search,
   .viewTrigger,
@@ -1201,6 +1205,7 @@ button.coin:hover {
   .inlineForm button,
   .inlineForm input:not([type="checkbox"]),
   .inlineForm select,
+  .copyType select,
   .editForm button,
   .editForm input:not([type="checkbox"]),
   .editForm select,

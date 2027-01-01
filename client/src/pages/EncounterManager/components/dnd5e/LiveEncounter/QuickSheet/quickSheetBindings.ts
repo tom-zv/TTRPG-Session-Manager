@@ -37,7 +37,7 @@ import { subscribePcSheetUpdates, type PcSheetRefreshReason } from "src/services
  */
 const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
   "paladin", "druid", "artificer", "wizard", "wizardVolume", "warcraft", "primalBeast",
-  "spendPool", "restorePool", "cast", "castItem", "spendCharge", "setCharges", "setInspiration", "answerRecovery", "convertSlot", "exchangePool",
+  "spendPool", "restorePool", "cast", "castItem", "spendCharge", "setCharges", "setDamageType", "setInspiration", "answerRecovery", "convertSlot", "exchangePool",
 ];
 
 /** Whether a cast takes its price and nothing else. One that also changes gear or HP is paid on the sheet, and its mark is made by hand. */

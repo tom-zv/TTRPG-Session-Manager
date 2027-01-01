@@ -812,6 +812,8 @@ export interface PcItemCopyState {
   /** Server-owned marker and shared item identity for copies of a custom item. */
   customAttunement?: { identity: string };
   charges?: { current: number; max: number };
+  /** The one damage type of this copy, where its item has a row that is `fixed`. Absent: asked at every hit. */
+  damageType?: string;
 }
 
 /** Trusted item properties for rule evaluation. Projected gear can redact the catalog link. */
@@ -1151,6 +1153,8 @@ export type PcSheetCommand =
     | { kind: "spendCharge"; rowId: PcInventoryRowId; amount: number }
     /** `rolled`: `current` is what was rolled for a copy whose item has no fixed number, so it is its maximum too. */
     | { kind: "setCharges"; rowId: PcInventoryRowId; current: number; rolled?: true }
+    /** Without a type it is asked at every hit again. */
+    | { kind: "setDamageType"; rowId: PcInventoryRowId; damageType?: string }
     | { kind: "endAttunement"; rowId: PcInventoryRowId; completedRest: true }
   ))
   /**

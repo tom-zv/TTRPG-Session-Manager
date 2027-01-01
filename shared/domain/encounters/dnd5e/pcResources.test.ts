@@ -399,6 +399,25 @@ describe("PC sheet commands", () => {
     expect(updated.revisions.inventory).toBe(3);
   });
 
+  test("one copy gets its damage type, which can be changed and taken back, and only where its item has one to choose", () => {
+    const row = { kind: "add", to: "damage", amount: 1, types: ["cold", "fire"] } as const;
+    const fixed = { effects: [{ ...row, types: [...row.types], fixed: true as const }] };
+    const sheet = projection(["setDamageType"], { inventory: [
+      { rowId: "bow", name: "Bow", quantity: 1, rules: fixed, copy: { attuned: true } },
+      { rowId: "darts", name: "Dart", quantity: 3, equipped: true, rules: fixed },
+      { rowId: "flail", name: "Flail", quantity: 1, rules: { effects: [{ ...row, types: [...row.types] }] } },
+    ] });
+    const choose = (from: PcSheet, rowId: string, damageType?: string) => applyPcSheetCommand(from,
+      { kind: "setDamageType", rowId, ...(damageType && { damageType }), expected: { inventory: from.revisions.inventory } }, { splitRowId: "one" });
+    for (const [rowId, type] of [["bow", "acid"], ["flail", "fire"]]) expect(choose(sheet, rowId, type)).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    const fire = commit(sheet, choose(sheet, "bow", "fire")), cold = commit(fire, choose(fire, "bow", "cold"));
+    expect([fire, cold, commit(cold, choose(cold, "bow"))].map(({ inventory }) => inventory.items[0].copy)).toEqual([
+      { attuned: true, damageType: "fire" }, { attuned: true, damageType: "cold" }, { attuned: true }]);
+    expect(choose(cold, "bow", "cold")).toMatchObject({ ok: true, change: {}, revisions: cold.revisions });
+    expect(commit(sheet, choose(sheet, "darts", "fire")).inventory.items.slice(1, 3)).toMatchObject([
+      { rowId: "darts", quantity: 2 }, { rowId: "one", quantity: 1, equipped: true, copy: { damageType: "fire" } }]);
+  });
+
   test("sets only the selected copy's current charges within its maximum and checks revisions", () => {
     const sheet = projection(["setCharges"], { inventory: [
       { rowId: "wand", name: "Wand", quantity: 1, copy: { attuned: true, charges: { current: 0, max: 3 } } },

@@ -220,3 +220,44 @@ test("an Experimental Elixir in the bag is drunk as a potion is, and its Undo pu
   expect(await t.undo(operation)).toBe(true);
   expect([await t.effects(), (await t.sheet()).inventory.items.map(({ copy }) => copy?.artificer)]).toEqual([[], [{ kind: "elixir", effect: "Boldness" }]]);
 });
+
+test("a dragon's weapon keeps the type its player chose, and a change in the fight leaves what was dealt, its Undo and its Redo alone", async () => {
+  const t = await useTable();
+  const made = await asToken(t.http.post("/api/dnd5e/items"), t.gm.token).send({ name: "Dragon Blade", source: "IRONVALE", category: "melee weapon", rarity: "rare", requiresAttunement: false, aliases: [],
+    details: { damage: { dice: "1d8", type: "slashing" }, effects: [{ kind: "add", to: "damage", amount: { count: 1, sides: 6 }, types: ["cold", "fire"], only: { with: ["this"] }, fixed: true }] },
+    placement: { campaignIds: null, hidden: false } });
+  expect([made.status, made.text]).toEqual([201, expect.any(String)]);
+  await asToken(t.http.put(`/api/dnd5e/entities/${t.lin}/inventory`), t.gm.token).send({ items: [{ name: "Dragon Blade", itemId: (made.body as { item: Item }).item.id, quantity: 1, equipped: true }] }).expect(200);
+  const choose = async (damageType: string | undefined, status = 200, who = t.mira) => {
+    const { revisions, inventory } = await t.sheet();
+    await asToken(t.http.post(t.path("/commands")), who.token).send({ kind: "setDamageType", rowId: inventory.items[0].rowId, damageType, expected: { inventory: revisions.inventory } }).expect(status);
+  };
+  const deals = async () => (await t.sheet()).calculated.suggestedAttacks[0].damageValues.at(-1)!.type;
+  const seen = [await deals()];
+  await choose("acid", 409);
+  await choose("plaid", 400);
+  await choose("fire");
+  seen.push(await deals());
+
+  // Ten fire damage with it, written down beside a use. Then the type is changed while the fight runs.
+  await t.send({ type: "setCurrentHp", values: { targetId: LIN, hp: 5 } });
+  const hit = t.use("mend", { rows: [t.row(LIN)], totals: [{ step: 0, result: 0, amount: 1 }], added: [{ kind: "damage", target: t.copy(CAPTAIN), amount: 10, damageType: "fire" }] },
+    { defenses: t.plain([1, CAPTAIN]) });
+  const before = (await t.member(CAPTAIN)).currentHp, operation = await t.accept(hit, t.table);
+  const recorded = async () => JSON.stringify((await dnd5ePool.query("SELECT * FROM encounter_actions WHERE encounter_id = ?", [t.encounterId]))[0]);
+  const record = await recorded();
+  expect([(await t.member(CAPTAIN)).currentHp, record.includes("fire")]).toEqual([before - 10, true]);
+  await choose("cold");
+  seen.push(await deals());
+  expect([(await t.member(CAPTAIN)).currentHp, await recorded()]).toEqual([before - 10, record]);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect([(await t.member(CAPTAIN)).currentHp, await deals()]).toEqual([before, "cold"]);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect([(await t.member(CAPTAIN)).currentHp, await deals()]).toEqual([before - 10, "cold"]);
+  // A new save of the whole bag keeps it. The GM takes it back.
+  const { items } = (await t.sheet()).inventory;
+  await asToken(t.http.put(`/api/dnd5e/entities/${t.lin}/inventory`), t.gm.token).send({ items: items.map(({ rowId, name, itemId, quantity }) => ({ rowId, name, itemId, quantity, equipped: true, notes: "Heavy." })) }).expect(200);
+  seen.push(await deals());
+  await choose(undefined, 200, t.gm);
+  expect([...seen, await deals()]).toEqual(["cold or fire", "fire", "cold", "cold", "cold or fire"]);
+});

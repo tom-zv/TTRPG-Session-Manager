@@ -17,6 +17,15 @@ test("an effect limited to a wielder says so, and keeps the limit through an edi
   expect(formToEffects({ ...form, row: { ...form.row, amount: 3 } })).toEqual([{ ...stored, amount: 3 }]);
 });
 
+test("damage of one type for each copy says so and stays so through an edit, for as long as there are types to choose from", () => {
+  const stored = { kind: "add", to: "damage", amount: 1, types: ["cold", "fire"], fixed: true } satisfies ItemEffect;
+  expect(describeEffectWithRequirement(stored, true)).toBe("Damage +1 Cold or Fire, one of them for each copy while attuned");
+  const form = effectToForm(stored), plain: typeof form.row = { ...form.row, type: "fire" };
+  delete plain.types;
+  expect(formToEffects({ ...form, row: { ...form.row, amount: 3 } })).toEqual([{ ...stored, amount: 3 }]);
+  expect(formToEffects({ ...form, row: plain })).toEqual([{ kind: "add", to: "damage", amount: 1, type: "fire" }]);
+});
+
 test("the two rolls of a magic weapon are made in one go, one line to read and a row each to keep", () => {
   const row = startChange("attack", CHANGE_HOSTS.carried);
   expect(formToEffects({ ...blankEffectForm(), row, damageToo: true })).toEqual(weaponBonus(1));

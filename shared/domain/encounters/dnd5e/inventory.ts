@@ -7,6 +7,7 @@ import {
   type ItemEffect,
   type ItemRarity,
 } from "../../dnd5e/item.js";
+import { DAMAGE_TYPE_NAMES } from "shared/domain/dnd5e/statChange.js";
 import type { ItemUse } from "../../dnd5e/itemUse.js";
 import type { WizardBook } from "./pcWizard/volumeCatalog.js";
 import type { ArtificerCopy } from "shared/DTO/pcSheets/artificer.js";
@@ -67,6 +68,8 @@ export type DnD5eInventoryCopyState = {
   /** Shared identity that lets copies of a custom (unlinked) item be attuned; see PcItemCopyState. */
   customAttunement?: { identity: string };
   charges?: { current: number; max: number };
+  /** The one damage type of this copy, where its item has a row that is `fixed`. */
+  damageType?: string;
 };
 
 /**
@@ -302,10 +305,11 @@ export function validateInventory(value: unknown): DnD5eInventoryItem[] {
 function validateCopyState(row: string, raw: unknown, quantity: number): DnD5eInventoryCopyState | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!isRecord(raw)) throw new Error(`${row}: copy state must be an object`);
-  const { attuned, charges, customAttunement, artificer, cauldron } = raw;
+  const { attuned, charges, customAttunement, artificer, cauldron, damageType } = raw;
   if (cauldron !== undefined && cauldron !== true) throw new Error(`${row}: invalid cauldron vial`);
   if (artificer !== undefined && !isArtificerCopy(artificer)) throw new Error(`${row}: invalid Artificer copy`);
   if (attuned !== undefined && typeof attuned !== "boolean") throw new Error(`${row}: attuned must be true or false`);
+  if (damageType !== undefined && !DAMAGE_TYPE_NAMES.some(type => type === damageType)) throw new Error(`${row}: unknown damage type`);
   let validCharges: DnD5eInventoryCopyState["charges"];
   if (charges !== undefined && charges !== null) {
     if (!isRecord(charges)) throw new Error(`${row}: charges must be an object`);
@@ -331,6 +335,7 @@ function validateCopyState(row: string, raw: unknown, quantity: number): DnD5eIn
     ...(attuned === true ? { attuned: true as const } : {}),
     ...(validCustom ? { customAttunement: validCustom } : {}),
     ...(validCharges ? { charges: validCharges } : {}),
+    ...(damageType !== undefined ? { damageType: damageType as string } : {}),
   };
   if (Object.keys(state).length === 0) return undefined;
   if (quantity !== 1) throw new Error(`${row}: only a single copy (quantity 1) can carry copy state`);

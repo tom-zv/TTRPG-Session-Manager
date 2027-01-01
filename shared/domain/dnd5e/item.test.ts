@@ -163,6 +163,18 @@ describe('an effect limited to a wielder', () => {
   });
 });
 
+test('only damage of one of several types can be marked as one for each copy', () => {
+  const types = { kind: 'add', to: 'damage', amount: { count: 1, sides: 6 }, types: ['cold', 'fire'] };
+  const effects = (effect: object) => {
+    const result = validateItemInput({ ...valid(), details: { effects: [effect] } });
+    return result.ok ? result.value.details.effects : result.issues.map(({ path }) => path);
+  };
+  expect(effects({ ...types, fixed: true })).toEqual([{ ...types, fixed: true }]);
+  expect(effects({ ...types, fixed: false })).toEqual(['details.effects.0.fixed']);
+  expect(effects({ kind: 'add', to: 'damage', amount: 1, type: 'fire', fixed: true })).toEqual(['details.effects.0.fixed']);
+  expect(effects({ kind: 'add', to: 'ac', amount: 1, fixed: true })).toEqual(['details.effects.0.fixed']);
+});
+
 describe('item vocabulary', () => {
   const custom = {
     ...BUILT_IN_ITEM_VOCABULARY,

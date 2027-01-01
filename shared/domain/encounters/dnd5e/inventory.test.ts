@@ -87,6 +87,8 @@ describe('stored rows', () => {
       { name: 'Shield', quantity: 1 },
       { name: 'Charm', quantity: 1, rowId: 'r-2', copy: { attuned: true, customAttunement: { identity: 'charm-1' } } },
     ]);
+    const bow = { name: 'Bow', quantity: 1, rowId: 'r-3', copy: { damageType: 'fire' } };
+    expect(validateStoredInventory([bow])).toEqual([bow]);
   });
 
   test('custom items keep optional catalog-aligned metadata; linked items ignore it', () => {
@@ -109,6 +111,8 @@ describe('stored rows', () => {
       { name: 'Wand', quantity: 1, copy: { attuned: 'yes' } },
       { name: 'Charm', quantity: 1, copy: { customAttunement: { identity: '' } } },
       { name: 'Charm', quantity: 1, copy: { customAttunement: 'charm-1' } },
+      { name: 'Bow', quantity: 1, copy: { damageType: 'plaid' } },
+      { name: 'Bow', quantity: 2, copy: { damageType: 'fire' } },
     ];
     for (const row of bad) expect(() => validateStoredInventory([row])).toThrow(/^Item 1:/);
   });

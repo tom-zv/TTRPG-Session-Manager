@@ -2700,7 +2700,7 @@
 2569	S	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link
 2570	M				no selector
 2571	M				audit cross-check, not one stored fact
-@specific:stirring dragon's wrath weapon|ftd>musket|xphb	7dc45e93
+@specific:stirring dragon's wrath weapon|ftd>musket|xphb	8502e7dd
 2572	S	v:name	stirring dragon's wrath musket
 2573	S	d:cite	ftd 25
 2574	S	v:category	ranged weapon
@@ -2751,7 +2751,7 @@
 2618	S	r:condition:1.d7f6d900:xphb:1.d7f6d900~condition grappled	link
 2619	M				no selector
 2620	M				summary of the armor; no stored field holds it
-@specific:wakened dragon's wrath weapon|ftd>quarterstaff|xphb	4fc82bb2
+@specific:wakened dragon's wrath weapon|ftd>quarterstaff|xphb	c5df64fa
 2621	S	v:name	wakened dragon's wrath quarterstaff
 2622	S	d:cite	ftd 25
 2623	S	v:category	melee weapon
