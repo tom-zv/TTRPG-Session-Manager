@@ -22,7 +22,12 @@ export const isCounter = (kind: string) => kind.startsWith(FIGHT_COUNTER) || kin
 
 const LABELS: Record<TurnKind | typeof TURN_SLOT, string> = { action: "Action", bonus: "Bonus action", reaction: "Reaction", [TURN_SLOT]: "Spell slot of this turn" };
 /** A kind is any key, so a limit or a counter with a name of its own reads as that name. */
-export const spendLabel = (kind: string) => LABELS[kind as keyof typeof LABELS] ?? (isCounter(kind) ? kind.slice(kind.indexOf(":") + 1) : kind);
+export const spendLabel = (kind: string): string => LABELS[kind as keyof typeof LABELS] ?? (isCounter(kind) ? kind.slice(kind.indexOf(":") + 1) : kind);
+
+/** The same of a turn that is over. */
+export const earlierSpendLabel = (kind: string) => `${kind === TURN_SLOT ? "Spell slot" : spendLabel(kind)} (earlier turn)`;
+/** Whether it is filed under the turn being played, whoever's that is. The others go by the turns of whoever spends them. */
+export const isOfPlayedTurn = (kind: string) => kind !== EXTRA_ACTION && !isCounter(kind) && !(TURN_KINDS as readonly string[]).includes(kind);
 
 const TIMINGS = new Map<string | undefined, TurnKind>([["action", "action"], ["bonus action", "bonus"], ["bonusAction", "bonus"], ["reaction", "reaction"]]);
 /** What something with this timing takes: a feature's own, the section of a stat block or the moment of a later step. Anything else takes nothing. */

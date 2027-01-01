@@ -5,7 +5,7 @@ import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e
 import { settleDamage, linkedRecipients } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
-import { counterKind, EXTRA_ACTION } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { counterKind, EXTRA_ACTION, TURN_SLOT } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { pendingForTurn, afterDamage, finishBoundary, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
@@ -209,6 +209,22 @@ test("one of two spends of an earlier turn leaves that turn's reaction spent", (
   expect(read(game.compare("undo", first)).lines).toEqual(["spend · Orin · Reaction (earlier turn) · true → true"]);
   game.commit("undo", first);
   expect(read(game.compare("undo", second)).lines).toEqual(["spend · Orin · Reaction (earlier turn) · true → false"]);
+});
+
+test("a slot and a limit go by the turn they were used in, also while whoever used them has had no other", () => {
+  const game = fight();
+  const mark = (kind: string): DnD5eEncounterEvent => ({ type: "setSpend", values: { targetId: 0, kind, used: true, thisTurn: true } });
+  const first = game.act(mark("Group")), second = game.act(mark("Group")), cast = game.act(mark(TURN_SLOT));
+  expect(read(game.compare("undo", cast)).lines).toEqual(["spend · Rook · Spell slot of this turn · true → false"]);
+  game.nextTurn();
+  expect(read(game.compare("undo", cast)).lines).toEqual(["spend · Rook · Spell slot (earlier turn) · true → false"]);
+  expect(read(game.compare("undo", first)).lines).toEqual(["spend · Rook · Group (earlier turn) · true → true"]);
+  // Off their own turn, in the one that is played.
+  const now = game.act(mark("Group"));
+  expect(read(game.compare("undo", now)).lines).toEqual(["spend · Rook · Group · true → false"]);
+  // Back to the turn it was used in, where it counts again.
+  expect(read(game.compare("rewind", second)).lines.filter(text => text.startsWith("spend"))).toEqual([
+    "spend · Rook · Group · true → true", "spend · Rook · Spell slot of this turn · true → false"]);
 });
 
 test("what comes back each turn is counted for its own turn", () => {
