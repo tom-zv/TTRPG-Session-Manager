@@ -56,6 +56,9 @@ const totem = (key: string, name: string, text: string, steps: UseStep[], note =
 });
 
 export const druid: ClassUses = {
+  "subclassFeature:moonlight step|druid|xphb|moon|xphb|10|xphb": [
+    spend("moonlight-step", "Moonlight Step", "moonlight-step", "bonus action", "Teleport up to 30 feet to an empty space you see. Gain Advantage on your next attack roll this turn."),
+  ],
   "subclassFeature:fungal infestation|druid|phb|spores|tce|6|tce": [
     spend("fungal-infestation", "Fungal Infestation", "fungal-infestation", "reaction", "Animate a Small or Medium Beast or Humanoid that dies within 10 feet as a zombie with 1 HP."),
   ],
