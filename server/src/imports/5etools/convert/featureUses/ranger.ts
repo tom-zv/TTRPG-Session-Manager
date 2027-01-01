@@ -1,6 +1,6 @@
+import { grantSpeed, speedLimit, cover, ac, allBut, change, defend, extra, impose, manual, minutes, next, remind, repeat, WEAPON, whileConcentrating } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules } from "shared/domain/dnd5e/useRules.js";
-import { cover, ac, allBut, change, defend, extra, impose, manual, minutes, next, remind, repeat, WEAPON, whileConcentrating } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -136,7 +136,7 @@ export const ranger: ClassUses = {
   "subclassFeature:gathered swarm|ranger|phb|swarmkeeper|tce|3|tce": [swarm],
   "subclassFeature:writhing tide|ranger|phb|swarmkeeper|tce|7|tce": [{
     key: "writhing-tide", name: "Writhing Tide", timing: "bonus action", cost: { pool: "writhing-tide", amount: 1 },
-    steps: [gives(self, effect)], effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...remind("Flying speed of 10 feet, and can hover.") },
+    steps: [gives(self, effect)], effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...change(grantSpeed("fly", 10, true)) },
   }],
   "subclassFeature:mighty swarm|ranger|phb|swarmkeeper|tce|11|tce": [
     { ...swarm, key: "swarm-topple", replaces: "swarm-push", steps: [saves("str", one, effect)], effect: { duration: manual, ...impose("prone") } },
@@ -155,7 +155,7 @@ export const ranger: ClassUses = {
   }],
   "subclassFeature:chilling retribution|ranger|xphb|winter walker|frhof|11|frhof": [{
     key: "retribution", name: "Chilling Retribution", timing: "reaction", cost: { pool: "chilling-retribution", amount: 1 }, note: "A creature that hit you.",
-    steps: [saves("wis", one, effect)], effect: { duration: next("source", "end"), ...impose("stunned"), ...remind("Speed 0 while Stunned.") },
+    steps: [saves("wis", one, effect)], effect: { duration: next("source", "end"), ...impose("stunned"), ...change(speedLimit(0, "stunned")) },
   }],
   "subclassFeature:frozen haunt|ranger|xphb|winter walker|frhof|15|frhof": [{
     key: "frozen-haunt", name: "Frozen Haunt", cost: { pool: "frozen-haunt", amount: 1 },

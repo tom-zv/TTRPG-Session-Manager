@@ -138,7 +138,7 @@ test("Focused Strike leaves its Disadvantage on a target that cannot be Stunned,
   const disadvantage = ["Disadvantage on saves against the Monk's spells."];
   expect(left("landed")).toEqual([disadvantage, ["stunned"]]);
   expect(left("landed", [{ name: "Stunned" }])).toEqual([disadvantage]);
-  expect(left("resisted")).toEqual([disadvantage, ["Half Speed. The next attack roll against it has Advantage."]]);
+  expect(left("resisted")).toEqual([disadvantage, ["The next attack roll against it has Advantage."]]);
 });
 
 test("whoever eats a treat pays for it and not its cook, brewed poison ignores Resistance, and Mantle of Inspiration reaches somebody", () => {

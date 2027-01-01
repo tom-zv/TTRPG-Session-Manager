@@ -1,5 +1,5 @@
+import { pace, grantSpeed, speedLimit, ANY_DAMAGE, change, defend, extra, impose, manual, minutes, next, remind, WEAPON_DAMAGE } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import { ANY_DAMAGE, change, defend, extra, impose, manual, minutes, next, remind, WEAPON_DAMAGE } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { bond, HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -49,7 +49,7 @@ const dreadFear = (note: string): FeatureUse => ({
 const dread = (key: string, resists: Parameters<typeof defend>[0], text: string, replaces?: string): FeatureUse => ({
   key, name: "Form of Dread", timing: "bonus action", cost: { pool: "form-of-dread", amount: 1 }, ...(replaces && { replaces }), note: DREAD_NOTE,
   steps: [gives(self, { kind: "tempHp", amount: { dice: { base: 1, sides: 10 }, plus: [{ of: "classLevel" }] } }, { kind: "end", conditions: ["frightened"] }, effect)],
-  effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated", "sourceDead"], ...defend({ ...resists, conditionImmune: ["frightened"] }), ...remind(text) },
+  effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated", "sourceDead"], ...defend({ ...resists, conditionImmune: ["frightened"] }, ...key === "dread-superior" ? [grantSpeed("fly", "walk", true)] : []), ...remind(text) },
 });
 /** The form of the older patron, which nothing but the holder's will or the minute ends. */
 const olderDread = (key: string, more: Parameters<typeof defend>[0] = {}, replaces?: string): FeatureUse => ({
@@ -145,7 +145,7 @@ export const warlock: ClassUses = {
         results: [{ on: "landed", kind: "damage", damageTypes: ["cold"], amount: { printed: true } }, { on: "landed", kind: "effect", variant: "slowed" }] }],
     effect: { duration: minutes(1), variants: [
       { key: "tentacle", name: "Tentacle", rules: remind("A spectral tentacle is out.") },
-      { key: "slowed", name: "Slowed", rules: { duration: next("source", "start"), ...remind("Speed 10 feet lower.") } },
+      { key: "slowed", name: "Slowed", rules: { duration: next("source", "start"), ...change(pace(-10)) } },
     ] },
   }],
   "subclassFeature:grasping tentacles|warlock|phb|fathomless|tce|10|tce": [{
@@ -155,7 +155,7 @@ export const warlock: ClassUses = {
 
   "subclassFeature:elemental gift|warlock|phb|genie|tce|6|tce": [{
     key: "gift", name: "Elemental Gift: flight", timing: "bonus action", cost: { pool: "elemental-gift", amount: 1 },
-    steps: [gives(self, effect)], effect: { duration: minutes(10), ...remind("Fly Speed 30 feet, can hover.") },
+    steps: [gives(self, effect)], effect: { duration: minutes(10), ...change(grantSpeed("fly", 30, true)) },
   }],
 
   "subclassFeature:form of dread|warlock|phb|undead|vrgr|1|vrgr": [olderDread("dread"), dreadFear("While transformed, the creature you hit with an attack roll.")],
@@ -168,7 +168,7 @@ export const warlock: ClassUses = {
     key: "projection", name: "Spirit Projection", timing: "action", concentration: true, cost: { pool: "spirit-projection", amount: 1 },
     note: "The body stays behind, Unconscious. Damage to either is damage to both.",
     steps: [gives(self, effect)],
-    effect: { duration: minutes(60), ...defend({ resist: WEAPON_DAMAGE }), ...remind("Spirit and body apart. Flies and hovers, and moves through creatures and objects. 1d10 Force damage if it ends its turn inside one. In the Form of Dread, once on each of its turns, necrotic damage it deals heals it for half as much.") },
+    effect: { duration: minutes(60), ...defend({ resist: WEAPON_DAMAGE }, grantSpeed("fly", "walk", true)), ...remind("Spirit and body apart. Moves through creatures and objects. 1d10 Force damage if it ends its turn inside one. In the Form of Dread, once on each of its turns, necrotic damage it deals heals it for half as much.") },
   }],
 
   "subclassFeature:form of dread|warlock|xphb|undead|rhw|3|rhw": [
@@ -184,7 +184,7 @@ export const warlock: ClassUses = {
   ],
   "subclassFeature:superior dread|warlock|xphb|undead|rhw|14|rhw": [
     dread("dread-superior", { resist: WEAPON_DAMAGE, immune: ["necrotic"] },
-      `${DREAD_HIT} Fly Speed equal to its Speed, can hover and move through creatures and objects. 1d10 Force damage if it ends its turn inside one.`, "dread-husk"),
+      `${DREAD_HIT} Moves through creatures and objects. 1d10 Force damage if it ends its turn inside one.`, "dread-husk"),
   ],
 
   "subclassFeature:defy death|warlock|phb|undying|scag|6|scag": [{
@@ -232,7 +232,7 @@ export const warlock: ClassUses = {
   "optionalFeature:tomb of levistus|xge": [{
     key: "tomb", name: "Tomb of Levistus", timing: "reaction", cost: { pool: "tomb-of-levistus", amount: 1 }, note: "As you take damage: the Temporary Hit Points take it first.",
     steps: [gives(self, { kind: "tempHp", amount: { plus: [{ of: "classLevel", times: 10 }] } }, effect)],
-    effect: { duration: next("source", "end"), losesTempHp: true, ...impose("incapacitated"), ...defend({ vulnerable: ["fire"] }), ...remind("Encased in ice. Speed 0.") },
+    effect: { duration: next("source", "end"), losesTempHp: true, ...impose("incapacitated"), ...defend({ vulnerable: ["fire"] }, speedLimit(0)), ...remind("Encased in ice.") },
   }],
   "optionalFeature:rebuke of the talisman|tce": [{
     key: "rebuke", name: "Rebuke of the Talisman", timing: "reaction", note: "The attacker that hit the talisman's wearer, seen within 30 feet. It is also pushed up to 10 feet away.",
@@ -240,7 +240,7 @@ export const warlock: ClassUses = {
   }],
   "optionalFeature:lance of lethargy|xge": [{
     key: "lance", name: "Lance of Lethargy", limit: "turn", note: "The creature you hit with Eldritch Blast.",
-    steps: [gives(one, effect)], effect: { duration: next("source", "end"), ...remind("Speed 10 feet lower.") },
+    steps: [gives(one, effect)], effect: { duration: next("source", "end"), ...change(pace(-10)) },
   }],
   "optionalFeature:curse of corruption|wow": [{
     key: "corruption", name: "Curse of Corruption", note: "An enemy that starts its turn cursed by your Warlock spell, such as Hex.",

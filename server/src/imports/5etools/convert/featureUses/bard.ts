@@ -1,7 +1,7 @@
+import { pace, scaleSpeed, cover, rollBonus, ac, change, impose, manual, minutes, next, remind, repeat } from "../effectRules.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
-import { cover, rollBonus, ac, change, impose, manual, minutes, next, remind, repeat } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -73,7 +73,7 @@ const SPIRITS: FeatureUse[] = [
   channeled("fortune", "Fortune Teller", { steps: [gives(one, effect)], effect: { duration: next("source", "start"), ...remind("Advantage on D20 Tests.") } }),
   channeled("wayfarer", "Wayfarer", {
     steps: [gives(one, { kind: "tempHp", amount: { printed: true, plus: [{ of: "classLevel" }] } }, effect)],
-    effect: { duration: manual, endsWithoutTempHp: true, ...remind("Speed +10 feet.") },
+    effect: { duration: manual, endsWithoutTempHp: true, ...change(pace(10)) },
   }),
   channeled("trickster", "Trickster", {
     note: `${CHANNELED} ${ROLL_EACH}`, steps: [saves("wis", one, ...rolls(2, "psychic", { half: true }), effect)],
@@ -87,7 +87,7 @@ const SPIRITS: FeatureUse[] = [
   channeled("arsonist", "Arsonist", { note: `${CHANNELED} ${ROLL_EACH}`, steps: [saves("dex", one, ...rolls(4, "fire", { half: true }))] }),
   channeled("coward", "Coward", {
     note: `${CHANNELED} Also those you choose within 30 feet of the target.`, steps: [saves("wis", some, effect)],
-    effect: { duration: next("source", "start"), ...impose("frightened"), ...remind("Half Speed. It takes an action or a Bonus Action, not both.") },
+    effect: { duration: next("source", "start"), ...impose("frightened"), ...change(scaleSpeed(0.5)), ...remind("It takes an action or a Bonus Action, not both.") },
   }),
   channeled("brute", "Brute", {
     note: `Those you choose within 30 feet of somebody you see within 30 feet. ${ROLL_EACH}`,
@@ -112,7 +112,7 @@ const TALES: FeatureUse[] = [
   tale("avenger", "Avenger", avenging(minutes(1))),
   tale("traveler", "Traveler", {
     steps: [gives(one, { kind: "tempHp", amount: { printed: true, plus: [{ of: "classLevel" }] } }, effect)],
-    effect: { duration: manual, endsWithoutTempHp: true, ...change(ac(1)), ...remind("Walking Speed +10 feet.") },
+    effect: { duration: manual, endsWithoutTempHp: true, ...change(pace(10, "walk"), ac(1)) },
   }),
   tale("beguiler", "Beguiler", {
     steps: [saves("wis", one, ...rolls(2, "psychic"), effect)], effect: { duration: next("target", "end"), ...impose("incapacitated") },
@@ -141,7 +141,7 @@ const TALES: FeatureUse[] = [
 
 const lunar = (key: string, name: string, more: Pick<FeatureUse, "cost" | "note">, amount: typeof die | { dice: { base: number; sides: number } }): FeatureUse => ({
   key, name, limit: "turn", limitName: "Lunar Vitality", ...more,
-  steps: [gives(one, { kind: "heal", amount }, effect)], effect: { duration: next("target", "end"), ...remind("Speed +10 feet.") },
+  steps: [gives(one, { kind: "heal", amount }, effect)], effect: { duration: next("target", "end"), ...change(pace(10)) },
 });
 
 const flourish = (key: string, name: string, note: string, more: Pick<FeatureUse, "steps"> & { effect?: Effect }): FeatureUse =>

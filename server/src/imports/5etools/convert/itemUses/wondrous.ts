@@ -1,5 +1,5 @@
+import { rollBonus, ac, change, defend, grappleEndings, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating, scaleSpeed, grantSpeed } from "../effectRules.js";
 import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
-import { rollBonus, ac, change, defend, grappleEndings, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, whileConcentrating } from "../effectRules.js";
 import { affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, on, only, save, self } from "../spellRule.js";
 import { action, asSpell, bonusAction, charges, dawn, day, forced, hour, lasts, part, plus, runs, target, use, usesOne, type ItemUses } from "./shared.js";
 
@@ -87,10 +87,10 @@ const rodsAndWands: ItemUses = {
 const worn: ItemUses = {
   "named:animated shield|xdmg": [use("Animate", { ...bonusAction, steps: [held], effect: { ...lasts(minutes(1), "Shield hovers and protects you with your hands free. A Bonus Action ends it."), endsWhen: grappleEndings } })],
   "named:armor of invulnerability|xdmg": [use("Metal Shell", { ...action, note: dawn, steps: [held], effect: { ...lasts(minutes(10), "Ends when you take the armor off."), ...defend({ immune: WEAPON_DAMAGE }) } })],
-  "named:boots of speed|xdmg": [use("Click the heels", { ...bonusAction, ...runs(manual, "Double Speed; Opportunity Attacks against you have Disadvantage. Click your heels again to end it. Deduct the time used from ten minutes per Long Rest.") })],
+  "named:boots of speed|xdmg": [use("Click the heels", { ...bonusAction, steps: [held], effect: { ...change(scaleSpeed(2)), ...lasts(manual, "Opportunity Attacks against you have Disadvantage. Click your heels again to end it. Deduct the time used from ten minutes per Long Rest.") } })],
   "named:cap of water breathing|xdmg": [use("Air bubble", { ...action, ...runs(manual, "Breathe underwater. End when removed or out of water.") })],
   "named:cloak of invisibility|xdmg": [use("Raise the hood", { ...action, ...charges(1), steps: [held], effect: { ...lasts(hour, "End on lowering hood or removing cloak."), conditions: [{ name: "invisible" }] } })],
-  "named:cloak of the bat|xdmg": [use("Fly", runs(manual, "Fly Speed 40 feet while you grip the edges in Dim Light or Darkness."))],
+  "named:cloak of the bat|xdmg": [use("Fly", { steps: [held], effect: { ...lasts(manual, "Grip the edges in Dim Light or Darkness."), ...change(grantSpeed("fly", 40)) } })],
   "named:helm of brilliance|xdmg": [use("Fire Opal Flames", { ...action, note: "While the helm has a fire opal.", ...runs(manual,
     "The blazing weapon sheds Bright Light 10 feet and Dim Light 10 feet more. End with a Bonus Action or by dropping or stowing it.") })],
   "named:robe of eyes|xdmg": [
@@ -106,8 +106,8 @@ const worn: ItemUses = {
     use("Protective Field", { timing: "reaction", concentration: true, note: `When you or an ally within 5 feet is attacked or saves against an area. ${dawn}`, ...runs(minutes(1),
       "Immobile 5-foot Emanation: the triggering attack or effect does nothing inside. Nothing passes in or out, and no damage crosses either way.") }),
   ],
-  "named:winged boots|xdmg": [use("Fly", { ...action, ...charges(1), steps: [held], effect: { ...lasts(hour, "Fly 30 feet."), afterwards: "Whoever is in the air descends 30 feet each round until they land." } })],
-  "named:wings of flying|xdmg": [use("Fly", { ...action, steps: [held], effect: { ...lasts(hour, "Fly 60 feet. A Magic action ends it."), afterwards: "You fall if you are aloft. Roll 1d12 for the hours before the wings can be used again." } })],
+  "named:winged boots|xdmg": [use("Fly", { ...action, ...charges(1), steps: [held], effect: { duration: hour, ...change(grantSpeed("fly", 30)), afterwards: "Whoever is in the air descends 30 feet each round until they land." } })],
+  "named:wings of flying|xdmg": [use("Fly", { ...action, steps: [held], effect: { ...lasts(hour, "A Magic action ends it."), ...change(grantSpeed("fly", 60)), afterwards: "You fall if you are aloft. Roll 1d12 for the hours before the wings can be used again." } })],
 };
 
 const artifacts: ItemUses = {
@@ -137,7 +137,7 @@ const others: ItemUses = {
     use("Claws, seize", { ...action, attack: 8, note: "Lever 5 down, both claws extended.", steps: [{ targets: creatures(2), test: { kind: "attack", reach: "melee" }, results: [effect("landed")] }],
       effect: { ...lasts(manual, "Grappled until released. Escape DC 15."), conditions: [{ name: "grappled" }] } }),
   ],
-  "named:broom of flying|xdmg": [use("Hover", { ...action, ...runs(manual, "Fly Speed 50 feet carrying up to 200 pounds, 30 feet up to 400 pounds. Ends when you land or dismount.") })],
+  "named:broom of flying|xdmg": [use("Hover", { ...action, steps: [held], effect: { ...lasts(manual, "Ends when you land or dismount."), ...change({ ...grantSpeed("fly", 50), when: "carrying up to 200 lb" }, { ...grantSpeed("fly", 30), when: "over 200 lb and up to 400 lb" }) } })],
   "named:candle of invocation|xdmg": [use("Light it", { ...action, ...runs(manual, "Dim Light 30 feet. In it you have Advantage on D20 Tests, and a Cleric or Druid casts prepared level 1 spells without slots. Deduct lit minutes from four hours.") }),
     use("Gate", { ...action, ...usesOne, concentration: true, note: "Casts Gate when it is first lit, and destroys the candle. The GM chooses or rolls the Outer Plane.", steps: [held], effect: asSpell("Gate", {}) })],
   "named:carpet of flying, 3 ft. × 5 ft.|xdmg": carpet(80, 200), "named:carpet of flying, 4 ft. × 6 ft.|xdmg": carpet(60, 400),

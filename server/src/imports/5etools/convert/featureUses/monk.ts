@@ -1,7 +1,7 @@
+import { ac, allBut, change, defend, enchanted, impose, manual, minutes, next, remind, repeat, grantSpeed, scaleSpeed, pace } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { UseResult, UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { ac, allBut, change, defend, enchanted, impose, manual, minutes, next, remind, repeat } from "../effectRules.js";
 import { one, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
@@ -22,7 +22,7 @@ const whileAble: Pick<Effect, "endsWhen"> = { endsWhen: ["sourceIncapacitated"] 
 const prone: Effect = { duration: manual, ...impose("prone"), ...remind("Clear when standing.") };
 const ELEMENTS = ["acid", "cold", "fire", "lightning", "thunder"];
 const BREATHS = ["acid", "cold", "fire", "lightning", "poison"];
-const resistOne = (types: readonly string[]) => types.map(type => ({ key: type, name: type.charAt(0).toUpperCase() + type.slice(1), rules: defend({ resist: [type] }) }));
+const resistOne = (types: readonly string[], more: NonNullable<Effect["changes"]> = []) => types.map(type => ({ key: type, name: type.charAt(0).toUpperCase() + type.slice(1), rules: defend({ resist: [type] }, ...more) }));
 
 // ─── The class ────────────────────────────────────────────────────────────────
 
@@ -32,7 +32,7 @@ const stunningStrike = (key: string, more: Pick<FeatureUse, "replaces"> = {}, ad
   steps: [save(one, "con", ...advanced ? [leaves] : [], { on: "landed", kind: "effect", variant: "stunned" }, { on: "resisted", kind: "effect", variant: "slowed" })],
   effect: { duration: next("source", "start"), ...(advanced && remind(advanced)), variants: [
     { key: "stunned", name: "Stunned", rules: { ...impose("stunned"), ...(advanced && { reminders: [] }) } },
-    { key: "slowed", name: "Slowed", rules: remind("Half Speed. The next attack roll against it has Advantage.") }] },
+    { key: "slowed", name: "Slowed", rules: { ...change(scaleSpeed(0.5)), ...remind("The next attack roll against it has Advantage.") } }] },
 });
 
 const dodging: Effect = { duration: next("source", "start"), ...whileAble,
@@ -46,10 +46,11 @@ const shedOne = (key: string, name: string, conditions: StandardCondition[], mor
 const STRIKES = "Unarmed Strikes reach 10 feet farther and can deal Acid, Cold, Fire, Lightning or Thunder damage. Such a hit can ask for a Strength save: failed, you move the target up to 10 feet toward you or away.";
 const attunement = (key: string, extra = "", more: Pick<FeatureUse, "replaces"> = {}): FeatureUse => ({
   key, name: "Elemental Attunement", ...focus(1), ...more, note: "At the start of your turn.", steps: [onSelf],
-  effect: { duration: minutes(10), ...whileAble, ...remind(STRIKES + extra) },
+  effect: { duration: minutes(10), ...whileAble, ...remind(STRIKES + extra),
+    ...(more.replaces && change(grantSpeed("fly", "walk"), grantSpeed("swim", "walk"),
+      ...key === "attune-17" ? [{ ...pace(20), when: "with Step of the Wind" }] : [])) },
 });
-const STRIDE = " You fly and swim at your Speed.";
-const epitome = attunement("attune-17", `${STRIDE} Once on each of your turns a hit with one deals one more Martial Arts die.`, { replaces: "attune-11" });
+const epitome = attunement("attune-17", ` Once on each of your turns a hit with one deals one more Martial Arts die.`, { replaces: "attune-11" });
 
 // ─── Mercy ────────────────────────────────────────────────────────────────────
 
@@ -149,11 +150,11 @@ export const monk: ClassUses = {
     effect: { duration: manual, ...impose("invisible"), ...remind("Ends when you attack, cast a spell or are in bright light.") } }],
 
   "subclassFeature:elemental attunement|monk|xphb|elements|xphb|3|xphb": [attunement("attune")],
-  "subclassFeature:stride of the elements|monk|xphb|elements|xphb|11|xphb": [attunement("attune-11", STRIDE, { replaces: "attune" })],
+  "subclassFeature:stride of the elements|monk|xphb|elements|xphb|11|xphb": [attunement("attune-11", "", { replaces: "attune" })],
   "subclassFeature:elemental epitome|monk|xphb|elements|xphb|17|xphb": [{ ...epitome,
     note: "At the start of your turn. Later, Step of the Wind gives 20 feet more Speed that turn. Whom you choose takes the damage as you come within 5 feet, once a turn.",
     steps: [onSelf, { ...always(area, { on: "always", kind: "damage", damageTypes: ELEMENTS, amount: printed }), when: ["trigger"] }],
-    effect: { ...epitome.effect!, reminders: [...epitome.effect!.reminders!, { context: "start", text: "You can resist another of the five types from now on." }], variants: resistOne(ELEMENTS) } }],
+    effect: { ...epitome.effect!, reminders: [...epitome.effect!.reminders!, { context: "start", text: "You can resist another of the five types from now on." }], variants: resistOne(ELEMENTS, epitome.effect?.changes) } }],
   "subclassFeature:elemental burst|monk|xphb|elements|xphb|6|xphb": [{ key: "burst", name: "Elemental Burst", timing: "action", ...focus(2),
     note: "Everyone within 20 feet of a point up to 120 feet away.",
     steps: [save(area, "dex", { on: "landed", kind: "damage", damageTypes: ELEMENTS, amount: printed, half: true })] }],

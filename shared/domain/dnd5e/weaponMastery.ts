@@ -15,7 +15,7 @@ export const MASTERY_USES: ReadonlyMap<string, ItemUse> = new Map([
   afterHit("Sap", "After a hit with this weapon.",
     { duration: { kind: "nextTurn", anchor: "source", boundary: "start" }, reminders: remind("Disadvantage on its next attack roll. Remove once that roll is made.") }),
   afterHit("Slow", "After a hit with this weapon that deals damage.",
-    { duration: { kind: "nextTurn", anchor: "source", boundary: "start" }, reminders: remind("Speed reduced by 10 feet. More hits by Slow weapons don't reduce it further.") }),
+    { duration: { kind: "nextTurn", anchor: "source", boundary: "start" }, changes: [{ kind: "add", to: "speed", amount: -10 }] }),
   afterHit("Topple", "After a hit with this weapon.",
     { duration: { kind: "manual" }, conditions: [{ name: "prone" }], reminders: remind("Clear on standing.") }, { kind: "save", ability: "con" }),
   afterHit("Vex", "After a hit with this weapon that deals damage.",

@@ -1,3 +1,4 @@
+import { itemSpeeds } from "./itemSpeeds.js";
 import { speed } from "shared/domain/dnd5e/speed.js";
 import { spellAttackBonus, weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { readFileSync } from "node:fs";
@@ -377,7 +378,7 @@ describe("printed limits on standing item effects", () => {
   test("each reviewed exception names an included record of the pinned edition", () => {
     const ledger = readFileSync(new URL("../fidelity/data/records.item.tsv", import.meta.url), "utf8");
     const kept = new Set(ledger.split("\n").filter(line => line.split("\t").length === 2).map(line => line.split("\t")[0]));
-    expect([...reviewedPassives.keys(), ...reviewedSpells.keys(), ...wornSpeeds].filter(key => !kept.has(key))).toEqual([]);
+    expect([...reviewedPassives.keys(), ...reviewedSpells.keys(), ...wornSpeeds, ...itemSpeeds.keys()].filter(key => !kept.has(key))).toEqual([]);
   });
 
   const plan = buildItemImportPlan(itemSources({
@@ -448,6 +449,24 @@ describe("printed limits on standing item effects", () => {
         { kind: "defense", mode: "vulnerable", value: "slashing" },
       ] : []);
     }
+  });
+
+  test("two copies give one bonus, and water-dependent movement stays a call for the table", () => {
+    const plan = buildItemImportPlan(itemSources({ items: [
+      { name: "Wayfarer's Boots", source: "BGG", rarity: "rare" },
+      { name: "Fish Suit", source: "AAG", rarity: "rare" },
+    ] }));
+    const gear = (rowId: string, key: string) => {
+      const item = find(plan, key);
+      return { rowId, name: item.name, quantity: 1, equipped: true, rules: { effects: item.details.effects } };
+    };
+    const { modifiers } = projectItemEffects([
+      gear("one", "named:wayfarer's boots|bgg"), gear("two", "named:wayfarer's boots|bgg"), gear("suit", "named:fish suit|aag"),
+    ]);
+    const { modes, card } = speed({ walk: 30, climb: 15 }, itemSpeedReasons(modifiers, false));
+    expect(modes).toEqual({ walk: 40, climb: 15 });
+    expect(card.calls.map(line => line.source)).toEqual(["Fish Suit", "Fish Suit"]);
+    expect(card.lost).toHaveLength(1);
   });
 
   test("the ring grants a swim speed while worn and leaves a faster swimmer alone", () => {

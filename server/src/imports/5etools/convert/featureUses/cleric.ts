@@ -1,7 +1,7 @@
+import { grantSpeed, cover, rollBonus, ac, allBut, change, defend, enchanted, impose, manual, minutes, next, remind, toHit } from "../effectRules.js";
 import type { EffectDuration } from "shared/DTO/effects/types.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { cover, rollBonus, ac, allBut, change, defend, enchanted, impose, manual, minutes, next, remind, toHit } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { channel, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -283,7 +283,7 @@ export const cleric: ClassUses = {
   "subclassFeature:channel divinity: twilight sanctuary|cleric|phb|twilight|tce|2|tce": [sanctuary("sanctuary")],
   "subclassFeature:channel divinity: twilight sanctuary|cleric|xphb|twilight|tce|3|tce": [sanctuary("sanctuary")],
   "subclassFeature:steps of night|cleric|phb|twilight|tce|6|tce": [onSelf("steps", "Steps of Night", own("steps-of-night", "bonus action"), minutes(1),
-    "A Fly Speed equal to your walking Speed.", { note: "In Dim Light or Darkness." })],
+    "Ends when the minute is up.", { note: "In Dim Light or Darkness.", effect: change(grantSpeed("fly", "walk")) })],
   "subclassFeature:twilight shroud|cleric|phb|twilight|tce|17|tce": [
     sanctuary("sanctuary-17", " Allies in the sphere have Half Cover too.", { replaces: "sanctuary", ...change(...cover(2, 30)) })],
 
@@ -316,7 +316,7 @@ export const cleric: ClassUses = {
     { effect: { endsWhen: ["sourceIncapacitated"] } })],
   "subclassFeature:dispersion|cleric|xphb|shadow|wow|6|wow": [{
     key: "disperse", name: "Dispersion", ...own("dispersion", "reaction"), note: "As an attack roll hits you. Apply it before the damage.", steps: [gives(self, effect)],
-    effect: { duration: next("source", "end"), ...defend({ resist: allBut() }), ...remind("No action, Bonus Action or Reaction. Fly Speed 40 feet."),
+    effect: { duration: next("source", "end"), ...defend({ resist: allBut() }, grantSpeed("fly", 40)), ...remind("No action, Bonus Action or Reaction."),
       afterwards: "May spend up to half of all Hit Point Dice, as after a Short Rest." },
   }],
   "subclassFeature:vampiric embrace|cleric|xphb|shadow|wow|17|wow": [{

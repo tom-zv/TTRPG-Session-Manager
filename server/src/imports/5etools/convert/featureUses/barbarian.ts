@@ -1,5 +1,5 @@
+import { speedLimit, allBut, change, defend, extra, growing, HANDS, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, pace, grantSpeed } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import { allBut, change, defend, extra, growing, HANDS, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -28,8 +28,8 @@ const whileRaging = (key: string, name: string, rules: Omit<RageEffect, "duratio
   key, name, with: "rage", ...(note && { note }), steps: [gives(self, effect)], effect: { duration: manual, ...rules },
 });
 /** One effect of a Brutal Strike on whoever it hit. Its extra damage goes into the attack. */
-const blow = (key: string, name: string, text: string, note?: string): FeatureUse => ({
-  key, name: `Brutal Strike: ${name}`, limit: "turn", ...(note && { note }), steps: [gives(one, effect)], effect: { duration: YOUR_TURN, ...remind(text) },
+const blow = (key: string, name: string, text: string | number, note?: string): FeatureUse => ({
+  key, name: `Brutal Strike: ${name}`, limit: "turn", ...(note && { note }), steps: [gives(one, effect)], effect: { duration: YOUR_TURN, ...(typeof text === "number" ? change(pace(text)) : remind(text)) },
 });
 const TWO_BLOWS = "One effect for each Brutal Strike. From level 17 two different ones.";
 const zealousPresence = (note: string): FeatureUse => ({
@@ -74,7 +74,7 @@ export const barbarian: ClassUses = {
       { key: "wolf", name: "Wolf", rules: { reminders: [{ context: "active", text: "Allies have Advantage on attack rolls against your enemies within 5 feet of you." }] } },
     ] },
   }],
-  "classFeature:brutal strike|barbarian|xphb|9|xphb": [blow("hamstring", "Hamstring Blow", "Speed 15 feet lower. A newer Hamstring Blow takes its place.")],
+  "classFeature:brutal strike|barbarian|xphb|9|xphb": [blow("hamstring", "Hamstring Blow", -15)],
   "classFeature:improved brutal strike|barbarian|xphb|13|xphb": [
     // The save waits as long as it must, the Opportunity Attacks only until the next turn.
     { ...blow("staggering", "Staggering Blow", "No Opportunity Attacks.", TWO_BLOWS), steps: [gives(one, effect, { kind: "effect", variant: "save" })],
@@ -93,7 +93,7 @@ export const barbarian: ClassUses = {
     steps: [saves("wis", some, effect)], effect: { duration: minutes(1), ...impose("frightened"), ...repeat("wis") },
   }],
   "subclassFeature:power of the wilds|barbarian|xphb|wild heart|xphb|14|xphb": [whileRaging("power", "Power of the Wilds", { variants: [
-    { key: "falcon", name: "Falcon", rules: remind("Without armor: a Fly Speed equal to the Speed.") },
+    { key: "falcon", name: "Falcon", rules: change({ ...grantSpeed("fly", "walk"), when: "without armor" }) },
     { key: "lion", name: "Lion", rules: remind("Enemies within 5 feet have Disadvantage on attack rolls against anybody but you and other Barbarians with an active Lion.") },
     { key: "ram", name: "Ram", rules: remind("Your melee hits can knock a Large or smaller creature Prone.") },
   ] })],
@@ -111,8 +111,8 @@ export const barbarian: ClassUses = {
   "subclassFeature:rage of the gods|barbarian|xphb|zealot|xphb|14|xphb": [{
     key: "divine-form", name: "Rage of the Gods", cost: { pool: "rage-of-the-gods", amount: 1 }, note: "As you start to rage.",
     steps: [gives(self, effect)],
-    effect: { duration: minutes(1), ...defend({ resist: ["necrotic", "psychic", "radiant"] }), reminders: [
-      { context: "active", text: "A Fly Speed equal to the Speed, with hovering. Ends at 0 Hit Points." },
+    effect: { duration: minutes(1), ...defend({ resist: ["necrotic", "psychic", "radiant"] }, grantSpeed("fly", "walk", true)), reminders: [
+      { context: "active", text: "Ends at 0 Hit Points." },
       { context: "active", text: "Reaction and one Rage: somebody within 30 feet who would drop to 0 Hit Points has as many as your Barbarian level instead." }] },
   }],
 
@@ -153,7 +153,7 @@ export const barbarian: ClassUses = {
   }],
   "subclassFeature:tundra|barbarian|phb|storm herald|xge|14|xge": [{
     key: "raging-tundra", name: "Raging Storm: Tundra", note: "Whenever your Storm Aura takes effect. Somebody in it whom you see.",
-    steps: [saves("str", one, effect)], effect: { duration: YOUR_TURN, ...remind("Speed 0.") },
+    steps: [saves("str", one, effect)], effect: { duration: YOUR_TURN, ...change(speedLimit(0)) },
   }],
   "subclassFeature:zealous presence|barbarian|phb|zealot|xge|10|xge": [zealousPresence("Others within 60 feet who hear you.")],
 

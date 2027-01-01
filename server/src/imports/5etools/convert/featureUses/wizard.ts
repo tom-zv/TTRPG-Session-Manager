@@ -1,15 +1,15 @@
+import { speedLimit, ac, allBut, change, defend, impose, manual, minutes, next, remind, pace } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { Amount, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { ac, allBut, change, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
 import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
 const onSelf: UseStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };
 const gains = (kind: "heal" | "tempHp", amount: Amount | "byHand") => ({ on: "always", kind, amount }) as const;
 
-const bladesong = (text: string, note: string): FeatureUse => ({
+const bladesong = (walk: boolean, text: string, note: string): FeatureUse => ({
   key: "bladesong", name: "Bladesong", timing: "bonus action", cost: { pool: "bladesong", amount: 1 }, note, steps: [onSelf],
-  effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...change(ac({ of: "int", atLeast: 1 })), ...remind(text) },
+  effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...change(ac({ of: "int", atLeast: 1 }), pace(10, walk ? "walk" : undefined)), ...remind(text) },
 });
 const thirdEye = (timing: "action" | "bonus action", until: string, sights: [key: string, name: string, text: string][], ends: Pick<NonNullable<FeatureUse["effect"]>, "endsWhen"> = {}): FeatureUse => ({
   key: "third-eye", name: "The Third Eye", timing, cost: { pool: "the-third-eye", amount: 1 }, steps: [onSelf],
@@ -36,11 +36,11 @@ export const wizard: ClassUses = {
     ["invisible", "See Invisibility", "You see what is invisible within 10 feet and in line of sight."],
   ], { endsWhen: ["sourceIncapacitated"] })],
 
-  "subclassFeature:bladesong|wizard|xphb|bladesinger|frhof|3|frhof": [bladesong(
-    "Speed is 10 feet higher. Advantage on Acrobatics checks. Attack and damage rolls with weapons you are proficient with can use Intelligence. Constitution saves for Concentration add your Intelligence modifier. Ends in armor, with a Shield or on a two-handed weapon attack.",
+  "subclassFeature:bladesong|wizard|xphb|bladesinger|frhof|3|frhof": [bladesong(false,
+    "Advantage on Acrobatics checks. Attack and damage rolls with weapons you are proficient with can use Intelligence. Constitution saves for Concentration add your Intelligence modifier. Ends in armor, with a Shield or on a two-handed weapon attack.",
     "Without armor and Shield.")],
-  "subclassFeature:bladesong|wizard|phb|bladesinging|tce|2|tce": [bladesong(
-    "Your Intelligence modifier, at least 1, adds to Constitution saves for Concentration. Walking speed is 10 feet higher. Advantage on Acrobatics checks. Ends in medium or heavy armor, with a shield or on a two-handed weapon attack.",
+  "subclassFeature:bladesong|wizard|phb|bladesinging|tce|2|tce": [bladesong(true,
+    "Your Intelligence modifier, at least 1, adds to Constitution saves for Concentration. Advantage on Acrobatics checks. Ends in medium or heavy armor, with a shield or on a two-handed weapon attack.",
     "Without medium or heavy armor and without a shield.")],
 
   "subclassFeature:durable summons|wizard|xphb|conjurer|au|6|au": [{
@@ -52,12 +52,12 @@ export const wizard: ClassUses = {
   "subclassFeature:hypnotic presence|wizard|xphb|enchanter|au|3|au": [{
     key: "hypnotic", name: "Hypnotic Presence", timing: "action", cost: { pool: "hypnotic-presence", amount: 1 }, note: "One creature you see within 10 feet that sees or hears you.",
     steps: [{ targets: one, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }],
-    effect: { duration: minutes(1), ...ENTHRALLED, ...remind("Speed is 0. Ends on any damage, beyond 10 feet from the Wizard, or when it neither sees nor hears the Wizard.") },
+    effect: { duration: minutes(1), ...ENTHRALLED, ...change(speedLimit(0, "charmed")), ...remind("Ends on any damage, beyond 10 feet from the Wizard, or when it neither sees nor hears the Wizard.") },
   }],
   "subclassFeature:hypnotic gaze|wizard|phb|enchantment|phb|2|phb": [{
     key: "hypnotic", name: "Hypnotic Gaze", timing: "action", note: "One creature you see within 5 feet that sees or hears you, once until your next Long Rest. To keep it up on a later turn, use this again on it and mark the save as failed.",
     steps: [{ targets: one, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }],
-    effect: { duration: next("source", "end"), ...ENTHRALLED, ...remind("Speed is 0. Ends on any damage, when the Wizard moves more than 5 feet away, or when it neither sees nor hears the Wizard.") },
+    effect: { duration: next("source", "end"), ...ENTHRALLED, ...change(speedLimit(0, "charmed")), ...remind("Ends on any damage, when the Wizard moves more than 5 feet away, or when it neither sees nor hears the Wizard.") },
   }],
 
   "subclassFeature:harvest undead|wizard|xphb|necromancer|au|10|au": [{
@@ -105,7 +105,7 @@ export const wizard: ClassUses = {
   "subclassFeature:momentary stasis|wizard|phb|chronurgy|egw|6|egw": [{
     key: "stasis", name: "Momentary Stasis", timing: "action", cost: { pool: "momentary-stasis", amount: 1 }, note: "One creature you see within 60 feet, Large or smaller.",
     steps: [{ targets: one, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "effect" }] }],
-    effect: { duration: next("source", "end"), ...impose("incapacitated"), ...remind("Speed is 0. Ends on any damage.") },
+    effect: { duration: next("source", "end"), ...impose("incapacitated"), ...change(speedLimit(0)), ...remind("Ends on any damage.") },
   }],
   "subclassFeature:violent attraction|wizard|phb|graviturgy|egw|10|egw": [
     { key: "attraction-hit", name: "Violent Attraction: weapon", timing: "reaction", cost: { pool: "violent-attraction", amount: 1 }, note: "Another creature you see within 60 feet hits with a weapon. Its target takes more damage of the weapon's type.",

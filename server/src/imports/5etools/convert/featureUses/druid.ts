@@ -1,6 +1,6 @@
+import { change, defend, extra, minutes, remind, WEAPON_DAMAGE, grantSpeed } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { change, defend, extra, minutes, remind, WEAPON_DAMAGE } from "../effectRules.js";
 import { LEVEL, one, type ClassUses } from "./shared.js";
 
 type DruidEffect = NonNullable<FeatureUse["effect"]>;
@@ -12,10 +12,10 @@ const onSelf: UseStep = { targets: { who: "self" }, test: null, results: [{ on: 
 const spray = (later: "bonusAction" | "trigger"): UseStep => ({ when: ["cast", later], targets: one, test: { kind: "save", ability: "con" },
   results: [{ on: "landed", kind: "damage", damageTypes: ["cold"], amount: { printed: true } }] });
 const PUSH = "One creature you see in the spray saves at once, if you like. Large or smaller, it is also pushed up to 15 feet on a failure. End an earlier spray.";
-const STORMBORN = defend({ resist: ["cold", "lightning", "thunder"] });
+const STORMBORN = defend({ resist: ["cold", "lightning", "thunder"] }, grantSpeed("fly", "walk"));
 const seaEffect = (text: string, more: Pick<DruidEffect, "changes"> = {}): DruidEffect =>
   ({ duration: minutes(10), ...more, endsWhen: ["sourceIncapacitated"], ...remind(text) });
-const GIFT = "10-foot spray and a Fly Speed equal to the bearer's Speed. On later turns the bearer's Bonus Action strikes a creature it sees in its spray.";
+const GIFT = "10-foot spray. On later turns the bearer's Bonus Action strikes a creature it sees in its spray.";
 
 // ── Circle of the Stars ──
 type Sign = "archer" | "chalice" | "dragon";
@@ -44,7 +44,7 @@ const twinkling = (older: boolean, full: boolean): FeatureUse => ({
   note: "At the start of your turn in Starry Form. Choose the running form as what ends. Its 10 minutes go on, so this may end sooner than it says.",
   steps: [{ ...onSelf, results: [{ on: "always", kind: "end" }, ...onSelf.results] }, SIGNS.archer.step!(false), SIGNS.chalice.step!(false)],
   effect: { duration: minutes(10), ...(full && defend({ resist: WEAPON_DAMAGE })), ...endOfStars(older),
-    variants: (Object.keys(SIGNS) as Sign[]).map(sign => ({ key: sign, name: SIGNS[sign].name, rules: remind(SIGNS[sign].text) })) },
+    variants: (Object.keys(SIGNS) as Sign[]).map(sign => ({ key: sign, name: SIGNS[sign].name, rules: { ...remind(SIGNS[sign].text), ...(sign === "dragon" && defend(full ? { resist: WEAPON_DAMAGE } : {}, grantSpeed("fly", 20, true))) } })) },
 });
 
 // ── Circle of the Shepherd ──
@@ -73,7 +73,7 @@ export const druid: ClassUses = {
   }],
   "subclassFeature:stormborn|druid|xphb|sea|xphb|10|xphb": [{
     key: "sea-10", name: "Wrath of the Sea", timing: "bonus action", ...wildShape(1), replaces: "sea", note: PUSH, steps: [onSelf, spray("bonusAction")],
-    effect: seaEffect("10-foot spray around you and a Fly Speed equal to your Speed. On later turns a Bonus Action strikes a creature you see in it.", STORMBORN),
+    effect: seaEffect("10-foot spray around you. On later turns a Bonus Action strikes a creature you see in it.", STORMBORN),
   }],
   // The other bearer strikes with its own Bonus Action, so that step takes nothing from the Druid's turn.
   "subclassFeature:oceanic gift|druid|xphb|sea|xphb|14|xphb": [

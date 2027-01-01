@@ -1,3 +1,4 @@
+import { itemSpeeds } from "./itemSpeeds.js";
 import {
   ITEM_LIMITS,
   ITEM_RARITIES,
@@ -947,7 +948,7 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
       : passiveReview ? passiveReview(effect) : effect);
     return reviewed ? [reviewed] : [];
   });
-  return [...passive, ...itemHits.get(key) ?? [], ...itemRolls.get(key) ?? [], ...itemMaximums.get(key) ?? []].map(effect => wielder ? { ...effect, wielder } : effect);
+  return [...passive, ...itemHits.get(key) ?? [], ...itemRolls.get(key) ?? [], ...itemSpeeds.get(key) ?? [], ...itemMaximums.get(key) ?? []].map(effect => wielder ? { ...effect, wielder } : effect);
 }
 
 // "{#itemEntry Armor of Resistance|DMG}" -> the template's entries, with {{item.resist}} filled from the item.

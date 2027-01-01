@@ -1,4 +1,4 @@
-import { cover, rollBonus, ac, allBut, ANY_DAMAGE, change, defend, extra, growing, impose, manual, maximum, MELEE, minutes, next, remind, repeat, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
+import { pace, grantSpeed, speedLimit, scaleSpeed, cover, rollBonus, ac, allBut, ANY_DAMAGE, change, defend, extra, growing, impose, manual, maximum, MELEE, minutes, next, remind, repeat, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
 import {
   affected, always, area, attack, creatures, damage, dice, effect, halved, heal, held, humanoids, on, only, OUTSIDERS, released, save, self, SKILLS, SUMMON_GONE, tempHp,
   type SpellRule,
@@ -135,7 +135,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: manual, ...impose("prone"), ...remind("Clear when standing. Loose earth or stone in the area is Difficult Terrain until cleared.") },
     },
     "Earthbind": {
-      effect: { duration: minutes(1), ...remind("Fly Speed 0. If airborne, it descends safely 60 feet a round.") },
+      effect: { duration: minutes(1), ...change({ kind: "atMost", to: "speed", amount: 0, only: { modes: ["fly"] } }), ...remind("If airborne, it descends safely 60 feet a round.") },
     },
     "Elemental Bane": {
       // The extra damage comes with the first hit of that type each turn.
@@ -181,7 +181,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
     "Guardian of Nature": {
       effect: { duration: minutes(1) },
       variants: [
-        { name: "Primal Beast", rules: { ...change(extra("1d6", "force", { with: ["meleeWeapon"], reach: "melee" })), ...remind("Walking Speed +10 feet, Darkvision 120 feet and Advantage on Strength attack rolls.") } },
+        { name: "Primal Beast", rules: { ...change(pace(10, "walk"), extra("1d6", "force", { with: ["meleeWeapon"], reach: "melee" })), ...remind("Darkvision 120 feet and Advantage on Strength attack rolls.") } },
         { name: "Great Tree", rules: { ...remind("Add 10 Temporary HP at the cast. Advantage on Constitution saves and on Dexterity and Wisdom attack rolls. While you stand on the ground, 15 feet around you is Difficult Terrain for enemies.") } },
       ],
     },
@@ -249,7 +249,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       },
       effect: { duration: minutes(10), ...defend({ immune: ["cold"], resist: ["fire"] }), ...remind("Icy ground within 10 feet is Difficult Terrain for others. An action sends a 15-foot cone.") },
       variants: [
-        { name: "Slowed", rules: { duration: next("source", "start"), ...own, ...defend(), ...remind("Speed halved.") } },
+        { name: "Slowed", rules: { duration: next("source", "start"), ...own, ...change(scaleSpeed(0.5)) } },
       ],
     },
     "Investiture of Stone": {
@@ -274,7 +274,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["action"], save(area, "con", halved(dice(2, 10), "bludgeoning")))],
       },
-      effect: { duration: minutes(10), afterwards: "The caster falls if still aloft.", ...remind("Ranged weapon attacks against you have Disadvantage. Fly Speed 60 feet. An action whirls a 15-foot cube within 60 feet; failure also pushes a Large or smaller creature 10 feet.") },
+      effect: { duration: minutes(10), afterwards: "The caster falls if still aloft.", ...change(grantSpeed("fly", 60)), ...remind("Ranged weapon attacks against you have Disadvantage. An action whirls a 15-foot cube within 60 feet; failure also pushes a Large or smaller creature 10 feet.") },
     },
     "Life Transference": {
       // Twice the damage the caster takes.
@@ -596,7 +596,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       ],
     },
     "Zephyr Strike": {
-      effect: { duration: minutes(1), ...change(extra("1d8", "force", { with: WEAPON, when: "on that one attack" })), ...remind("Your movement provokes no Opportunity Attacks. Once, on your turn: Advantage on one weapon attack, and walking Speed +30 feet until the turn ends either way.") },
+      effect: { duration: minutes(1), ...change({ ...pace(30, "walk"), when: "on the turn of the chosen attack" }, extra("1d8", "force", { with: WEAPON, when: "on that one attack" })), ...remind("Your movement provokes no Opportunity Attacks. Once, on your turn: Advantage on one weapon attack.") },
     },
   },
 
@@ -652,8 +652,8 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
     "Tasha's Otherworldly Guise": {
       effect: { duration: minutes(1) },
       variants: [
-        { name: "Lower Planes", rules: { ...defend({ immune: ["fire", "poison"], conditionImmune: ["poisoned"] }, ac(2)), ...remind("Fly Speed 40 feet; weapon attacks are magical and can use the spellcasting modifier. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack.") } },
-        { name: "Upper Planes", rules: { ...defend({ immune: ["necrotic", "radiant"], conditionImmune: ["charmed"] }, ac(2)), ...remind("Fly Speed 40 feet; weapon attacks are magical and can use the spellcasting modifier. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack.") } },
+        { name: "Lower Planes", rules: { ...defend({ immune: ["fire", "poison"], conditionImmune: ["poisoned"] }, ac(2), grantSpeed("fly", 40)), ...remind("Weapon attacks are magical and can use the spellcasting modifier. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack.") } },
+        { name: "Upper Planes", rules: { ...defend({ immune: ["necrotic", "radiant"], conditionImmune: ["charmed"] }, ac(2), grantSpeed("fly", 40)), ...remind("Weapon attacks are magical and can use the spellcasting modifier. Attack twice with the Attack action on your turn, unless a feature already gives more than one attack.") } },
       ],
     },
   },
@@ -689,7 +689,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       bySlot: [{ from: 4, duration: minutes(1440) }, { from: 6, duration: manual }],
     },
     "Magnify Gravity": {
-      effect: { duration: next("target", "end"), ...remind("Speed halved. Until the caster's next turn starts, lifting or moving a loose object in the sphere takes a Strength check against the spell DC.") },
+      effect: { duration: next("target", "end"), ...change(scaleSpeed(0.5)), ...remind("Until the caster's next turn starts, lifting or moving a loose object in the sphere takes a Strength check against the spell DC.") },
     },
     "Ravenous Void": {
       // The pull is felt within 100 feet, the damage only inside.
@@ -749,7 +749,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [save(creatures(1), "con", halved(dice(10, 12), "necrotic"))],
         to: [save(creatures(1), "con", halved(dice(10, 12), "necrotic"), effect("landed"))],
       },
-      effect: { duration: manual, ...remind("Aged, with 30 days to live: Disadvantage on attack rolls, checks and saves, walking Speed halved. Only Wish or a level 9 Greater Restoration undoes it.") },
+      effect: { duration: manual, ...change(scaleSpeed(0.5, "walk")), ...remind("Aged, with 30 days to live: Disadvantage on attack rolls, checks and saves. Only Wish or a level 9 Greater Restoration undoes it.") },
     },
     "Wristpocket": {
       effect: { duration: minutes(60), ...remind("One object of up to 5 pounds. An action brings it back to your hand or stores it again. It lands at your feet at the end.") },
@@ -797,7 +797,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["trigger"], always(area, damage("always", dice(1, 6, 1), "fire")))],
       },
-      effect: { duration: minutes(1), ...remind("Speed +20 feet, plus 5 per slot level above 3, and no Opportunity Attacks. Passing within 5 feet burns a creature or loose object, at most once per turn.") },
+      effect: { duration: minutes(1), ...change(pace(growing("slot", [3, 20], [4, 25], [5, 30], [6, 35], [7, 40], [8, 45], [9, 50]))), ...remind("No Opportunity Attacks. Passing within 5 feet burns a creature or loose object, at most once per turn.") },
     },
     "Draconic Transformation": {
       steps: {
@@ -805,7 +805,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["cast", "bonusAction"], save(area, "dex", halved(dice(6, 8), "force")))],
       },
-      effect: { duration: minutes(1), ...remind("Blindsight 30 feet and Fly Speed 60 feet. The 60-foot cone comes at the cast and by a Bonus Action later.") },
+      effect: { duration: minutes(1), ...change(grantSpeed("fly", 60)), ...remind("Blindsight 30 feet. The 60-foot cone comes at the cast and by a Bonus Action later.") },
     },
     "Fizban's Platinum Shield": {
       effect: { duration: minutes(1), ...defend({ resist: ["acid", "cold", "fire", "lightning", "poison"] }, ...cover(2)), ...remind("Half Cover; on Dexterity saves for half damage, none on a success and half on a failure. A Bonus Action passes the field to somebody else, at most 60 feet from it.") },
@@ -831,7 +831,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       note: "Roll 1d4 and fill in that one: 1 Wisdom save or Charmed, 2 Dexterity save or Blinded, 3 Wisdom save or giggling, 4 Difficult Terrain without a save.",
     },
     "Rime's Binding Ice": {
-      effect: { duration: minutes(1), ...remind("Speed 0. An action, its own or somebody's in reach, breaks the ice.") },
+      effect: { duration: minutes(1), ...change(speedLimit(0)), ...remind("An action, its own or somebody's in reach, breaks the ice.") },
     },
   },
 
@@ -847,7 +847,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["casterTurnEnd"], always(self, damage("always", dice(1, 8), "force")))],
       },
-      effect: { duration: minutes(1), ...remind("Walking Speed +10 feet, no Opportunity Attacks, and you move through creatures' spaces freely. Ending a turn in one puts you back in your last free space and deals the damage.") },
+      effect: { duration: minutes(1), ...change(pace(10, "walk")), ...remind("No Opportunity Attacks, and you move through creatures' spaces freely. Ending a turn in one puts you back in your last free space and deals the damage.") },
     },
     "Silvery Barbs": {
       // The one who is encouraged, not the one who rerolls.
@@ -1001,7 +1001,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...remind("60 feet around you; designated creatures are unaffected. Others can't regain HP there and are tested at most once per turn, also when it moves onto them. As a Circle spell it lasts 10 minutes and a failure adds 1 Exhaustion level.") },
       variants: [
         prone,
-        { name: "Slowed", rules: { ...whileHeld, ...remind("Speed halved. The spell names no end, so the table says when it clears.") } },
+        { name: "Slowed", rules: { ...whileHeld, ...change(scaleSpeed(0.5)), ...remind("The spell names no end, so the table says when it clears.") } },
       ],
     },
     "Doomtide": {
@@ -1048,8 +1048,8 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["cast", "casterTurnStart"], save(area, "dex", halved(dice(2, 6), ...ELEMENTS), effect("landed", "knocked-prone")))],
       },
-      effect: { duration: minutes(1), ...remind("Record your Resistance: Acid, Cold, Fire, Lightning or Thunder. Fly Speed 30 feet and hover. The burst reaches 15 feet and its type is chosen each time. As a Circle spell it lasts 10 minutes, for more creatures.") },
-      variants: [prone],
+      effect: { duration: minutes(1), ...change(grantSpeed("fly", 30, true)), ...remind("Record your Resistance: Acid, Cold, Fire, Lightning or Thunder. The burst reaches 15 feet and its type is chosen each time. As a Circle spell it lasts 10 minutes, for more creatures.") },
+      variants: [{ ...prone, rules: { ...prone.rules, ...change() } }],
     },
     "Spellfire Storm": {
       // Whoever casts a spell inside may lose it.
@@ -1073,13 +1073,13 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
           on(["action"], attack("ranged", damage("landed", dice(1, 6, 1), "force"), effect("landed", "venom"))),
         ],
       },
-      effect: { duration: minutes(60), endsWithoutTempHp: true, ...remind("Climb Speed equal to Speed. A Magic action bites within 50 feet.") },
+      effect: { duration: minutes(60), endsWithoutTempHp: true, ...change(grantSpeed("climb", "walk")), ...remind("A Magic action bites within 50 feet.") },
       variants: [
-        { name: "Venom", rules: { duration: next("source", "start"), conditions: [{ name: "poisoned" }, { name: "incapacitated", dependsOn: "poisoned" }], ...remind("Incapacitated while Poisoned.") } },
+        { name: "Venom", rules: { ...change(), duration: next("source", "start"), conditions: [{ name: "poisoned" }, { name: "incapacitated", dependsOn: "poisoned" }], ...remind("Incapacitated while Poisoned.") } },
       ],
     },
     "Wardaway": {
-      effect: { duration: next("source", "start"), ...remind("Speed halved, and on its next turn only one of action and Bonus Action.") },
+      effect: { duration: next("source", "start"), ...change(scaleSpeed(0.5)), ...remind("On its next turn only one of action and Bonus Action.") },
       note: "Constructs and Undead succeed at once.",
     },
   },
@@ -1122,7 +1122,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(10), ...remind("60-foot radius. Again when a creature enters or ends a turn there, at most once per turn.") },
       variants: [
         { name: "Dizzying Elongation", rules: { duration: manual, ...own, ...remind("The sphere is Difficult Terrain for it. Clear at the end of its turn.") } },
-        { name: "Shortened Space", rules: { duration: next("target", "end"), ...own, ...remind("Speed +20 feet.") } },
+        { name: "Shortened Space", rules: { duration: next("target", "end"), ...own, ...change(pace(20)) } },
       ],
       note: "For each creature choose the save or the extra Speed.",
     },
@@ -1153,7 +1153,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       note: "You regain half the damage dealt.",
     },
     "Entrancing Mirrors": {
-      effect: { duration: minutes(1), ...impose("stunned"), ...repeat("int"), ...remind("Speed halved while Stunned.") },
+      effect: { duration: minutes(1), ...impose("stunned"), ...repeat("int"), ...change({ kind: "times", to: "speed", by: 0.5, while: "stunned" }) },
     },
     "Fractured Awareness": {
       effect: { duration: minutes(1), ...repeat("int"), ...remind("Disadvantage on D20 Tests.") },
@@ -1248,7 +1248,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       note: "One target in all: a creature that saves, or an Undead that gains Temporary HP. If a Humanoid dies of it, add the effect to yourself.",
     },
     "Power Word Pain": {
-      effect: { duration: minutes(1), ...impose("charmed"), ...repeat("con"), ...remind("Speed at most 10 feet and Disadvantage on D20 Tests other than Constitution saves. Casting a spell needs a Constitution save, or the action is wasted, but not the slot.") },
+      effect: { duration: minutes(1), ...impose("charmed"), ...repeat("con"), ...change(speedLimit(10)), ...remind("Disadvantage on D20 Tests other than Constitution saves. Casting a spell needs a Constitution save, or the action is wasted, but not the slot.") },
     },
     "Reweave Fate": {
       note: "If the new roll succeeds, add 6d10 Temporary HP.",
@@ -1299,7 +1299,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       ],
     },
     "Uncertain Footing": {
-      effect: { duration: minutes(1), ...repeat("int"), ...remind("Speed halved and no Dash.") },
+      effect: { duration: minutes(1), ...repeat("int"), ...change(scaleSpeed(0.5)), ...remind("No Dash.") },
     },
     "Vision of Elapsing Eons": {
       effect: { duration: minutes(1), ...impose("paralyzed"), ...repeat("int", "end", "endRecipient", "manual"), ...remind("Each failed repeat adds 1 Exhaustion level. Somebody within 5 feet can shake it free with an action.") },
@@ -1344,16 +1344,16 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
 
   WoW: {
     "Apotheosis": {
-      effect: { duration: minutes(1), ...defend({ resist: [...WEAPON_DAMAGE, "radiant"] }), ...remind("Fly Speed 90 feet. Slot spells that heal or deal Radiant damage work 2 slot levels higher, at most 9.") },
+      effect: { duration: minutes(1), ...defend({ resist: [...WEAPON_DAMAGE, "radiant"] }, grantSpeed("fly", 90)), ...remind("Slot spells that heal or deal Radiant damage work 2 slot levels higher, at most 9.") },
     },
     "Arcane Pulse": {
-      effect: { duration: next("source", "end"), ...remind("Speed -10 feet.") },
+      effect: { duration: next("source", "end"), ...change(pace(-10)) },
     },
     "Azure Strike": {
-      effect: { duration: next("target", "end"), ...remind("Speed -10 feet.") },
+      effect: { duration: next("target", "end"), ...change(pace(-10)) },
     },
     "Azure Sweep": {
-      effect: { duration: minutes(1), ...remind("Speed -20 feet.") },
+      effect: { duration: minutes(1), ...change(pace(-20)) },
     },
     "Blistering Scales": {
       steps: {
@@ -1374,13 +1374,13 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
           on(["trigger"], always(affected, damage("always", dice(1, 10), "force"))),
         ],
       },
-      effect: { duration: minutes(1), ...remind("Fly Speed 60 feet with hover, no Opportunity Attacks. Moving within 5 feet of a creature can curse it, at most once per turn. The next damage a cursed creature takes adds the Force damage and ends the curse.") },
+      effect: { duration: minutes(1), ...change(grantSpeed("fly", 60, true)), ...remind("No Opportunity Attacks. Moving within 5 feet of a creature can curse it, at most once per turn. The next damage a cursed creature takes adds the Force damage and ends the curse.") },
       variants: [
-        { name: "Cursed", rules: { duration: next("source", "start"), ...own, ...remind("The next damage it takes adds the Force damage. Then clear it.") } },
+        { name: "Cursed", rules: { ...change(), duration: next("source", "start"), ...own, ...remind("The next damage it takes adds the Force damage. Then clear it.") } },
       ],
     },
     "Chains of Ice": {
-      effect: { duration: next("target", "end"), ...remind("Speed halved.") },
+      effect: { duration: next("target", "end"), ...change(scaleSpeed(0.5)) },
     },
     "Combustion": {
       effect: { duration: minutes(1), ...defend({ immune: ["fire"] }), ...remind("Advantage on spell attack rolls, Bright Light 20 feet and Dim 10 more. Your turn end burns chosen creatures within 5 feet.") },
@@ -1419,7 +1419,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [held, on(["trigger"], always(area, heal(dice(5, 4))))],
       },
-      effect: { duration: minutes(1), ...remind("Fly Speed 60 feet with hover, no Opportunity Attacks. Moving within 5 feet of a creature can heal it, at most once per turn.") },
+      effect: { duration: minutes(1), ...change(grantSpeed("fly", 60, true)), ...remind("No Opportunity Attacks. Moving within 5 feet of a creature can heal it, at most once per turn.") },
     },
     "Ebon Might": {
       steps: {
@@ -1489,7 +1489,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [save(creatures(1), "dex", halved(dice(2, 6, 1), "fire"))],
         to: [held, on(["trigger"], save(area, "dex", halved(dice(2, 6, 1), "fire")))],
       },
-      effect: { duration: manual, ...remind("Speed +30 feet and no Opportunity Attacks. Passing within 5 feet tests a creature or loose object, once per turn. Clear at this turn's end.") },
+      effect: { duration: manual, ...change(pace(30)), ...remind("No Opportunity Attacks. Passing within 5 feet tests a creature or loose object, once per turn. Clear at this turn's end.") },
     },
     "Feral Prowl": {
       steps: {
@@ -1531,7 +1531,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       ],
     },
     "Frostscythe": {
-      effect: { duration: minutes(1), ...remind("Speed -10 feet.") },
+      effect: { duration: minutes(1), ...change(pace(-10)) },
     },
     "Guided Prayer": {
       steps: {
@@ -1647,7 +1647,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [save(area, "con", halved(dice(6, 6, 1), "cold"))],
         to: [save(area, "con", halved(dice(6, 6, 1), "cold"), effect("always"))],
       },
-      effect: { duration: next("target", "end"), ...remind("Speed 10 feet.") },
+      effect: { duration: next("target", "end"), ...change(speedLimit(10)) },
     },
     "Roar of Ursoc": {
       effect: { duration: next("source", "start"), ...remind("In a Wild Shape form without spending a use. Whoever starts a turn within 5 feet attacks anybody but you with Disadvantage.") },
@@ -1678,7 +1678,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: next("source", "end") },
       variants: [
         { name: "Restrained", rules: { ...impose("restrained") } },
-        { name: "Slowed", rules: { ...remind("Speed -10 feet.") } },
+        { name: "Slowed", rules: { ...change(pace(-10)) } },
       ],
       note: "A failure also pulls up to 10 feet toward the sigil.",
     },
@@ -1738,7 +1738,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
         from: [held],
         to: [always(self, tempHp({ flat: { base: 10 } }), effect("always"))],
       },
-      effect: { duration: minutes(1), ...defend({ conditionImmune: ["paralyzed", "restrained"] }, ac(2), rollBonus("dc", 1, { only: { purpose: "druid" } })), ...remind("Large, Speed 10 feet that nothing reduces and Difficult Terrain doesn't slow. A slot spell that heals adds 1d8 per creature on the turn it is cast. Druid spell attacks have Advantage.") },
+      effect: { duration: minutes(1), ...defend({ conditionImmune: ["paralyzed", "restrained"] }, ac(2), rollBonus("dc", 1, { only: { purpose: "druid" } }), speedLimit(10)), ...remind("Large, Speed that nothing reduces and Difficult Terrain doesn't slow. A slot spell that heals adds 1d8 per creature on the turn it is cast. Druid spell attacks have Advantage.") },
     },
     "Upheaval": {
       // The ground stays difficult.
@@ -1766,7 +1766,7 @@ export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
       effect: { duration: minutes(1), ...remind("Invisible while in Dim Light or Darkness. A Bonus Action hurls a bolt within 60 feet.") },
     },
     "Wrath": {
-      effect: { duration: next("source", "end"), ...remind("Speed -10 feet.") },
+      effect: { duration: next("source", "end"), ...change(pace(-10)) },
     },
   },
 };

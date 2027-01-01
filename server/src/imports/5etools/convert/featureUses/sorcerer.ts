@@ -1,7 +1,7 @@
+import { grantSpeed, speedLimit, ac, allBut, change, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules } from "shared/domain/dnd5e/useRules.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { ac, allBut, change, defend, impose, manual, minutes, next, remind } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { bond, one, type ClassUses } from "./shared.js";
 
@@ -22,8 +22,8 @@ const REVELATION: FeatureUse[] = [{
   note: "One change for each Sorcery Point. Take this again for another in the same Bonus Action. They end together.",
   steps: [gives(self, effect)],
   effect: { duration: minutes(10), variants: [
-    adaptation("aquatic", "Aquatic Adaptation", "Breathes underwater. Swim Speed of twice the Speed."),
-    adaptation("flight", "Glistening Flight", "Fly Speed equal to the Speed, and can hover."),
+    { key: "aquatic", name: "Aquatic Adaptation", rules: { ...change(grantSpeed("swim", "walk x2")), ...remind("Breathes underwater.") } },
+    { key: "flight", name: "Glistening Flight", rules: change(grantSpeed("fly", "walk", true)) },
     adaptation("sight", "See the Invisible", "Sees Invisible creatures within 60 feet that have no Total Cover."),
     adaptation("worm", "Wormlike Movement", "Fits through gaps 1 inch wide. 5 feet of movement end a grapple or a nonmagical restraint."),
   ] },
@@ -141,7 +141,7 @@ export const sorcerer: ClassUses = {
   "subclassFeature:trance of order|sorcerer|phb|clockwork soul|tce|14|tce": TRANCE,
   "subclassFeature:dragon wings|sorcerer|xphb|draconic|xphb|14|xphb": [{
     key: "wings", name: "Dragon Wings", timing: "bonus action", cost: { pool: "dragon-wings", amount: 1 }, note: "3 Sorcery Points give the use back.",
-    steps: [gives(self, effect)], effect: { duration: minutes(60), ...remind("Fly Speed 60 feet, until dismissed.") },
+    steps: [gives(self, effect)], effect: { duration: minutes(60), ...change(grantSpeed("fly", 60)), ...remind("Until dismissed.") },
   }],
   "subclassFeature:wild magic surge|sorcerer|xphb|wild magic|xphb|3|xphb": [
     { key: "surge", name: "Wild Magic Surge", note: "What the row you rolled leaves on you. What it leaves on others is a use of its own. Rows that are not here are done at once or by hand. 57 to 60: the spell takes no concentration, so put its effect on by hand: Effect, \"No source\", \"Apply without concentration\".",
@@ -211,7 +211,7 @@ export const sorcerer: ClassUses = {
   "subclassFeature:wind soul|sorcerer|phb|storm|xge|18|xge": [{
     key: "wind", name: "Wind Soul: share flight", timing: "action", cost: { pool: "wind-soul", amount: 1 },
     note: "Up to 3 plus your Charisma modifier creatures within 30 feet. Your own flying speed drops to 30 feet meanwhile.",
-    steps: [gives(some, effect)], effect: { duration: minutes(60), ...remind("Fly Speed 30 feet.") },
+    steps: [gives(some, effect)], effect: { duration: minutes(60), ...change(grantSpeed("fly", 30)) },
   }],
 
   "subclassFeature:spellfire burst|sorcerer|xphb|spellfire|frhof|3|frhof": spellfire(false),
@@ -219,7 +219,7 @@ export const sorcerer: ClassUses = {
   "subclassFeature:crown of spellfire|sorcerer|xphb|spellfire|frhof|18|frhof": [{
     key: "crown", name: "Crown of Spellfire", cost: { pool: "crown-of-spellfire", amount: 1 }, note: "As you use Innate Sorcery. 5 Sorcery Points give the use back.",
     steps: [gives(self, effect)],
-    effect: { duration: minutes(1), ...remind("Fly Speed 60 feet, can hover. A save for half damage: none on a success, half on a failure. Once per turn when hit, roll up to your Charisma modifier of Hit Point Dice and take that much less.") },
+    effect: { duration: minutes(1), ...change(grantSpeed("fly", 60, true)), ...remind("A save for half damage: none on a success, half on a failure. Once per turn when hit, roll up to your Charisma modifier of Hit Point Dice and take that much less.") },
   }],
 
   "subclassFeature:clockwork cavalcade|sorcerer|xphb|clockwork|xphb|18|xphb": CAVALCADE,
@@ -233,7 +233,7 @@ export const sorcerer: ClassUses = {
       steps: [saves("dex", some, { kind: "damage", damageTypes: ["necrotic"], amount: { dice: { base: 3, sides: 10 } } }, { kind: "effect", variant: "slowed" }),
         gives(self, { kind: "effect", variant: "hidden" })],
       effect: { duration: next("source", "end"), variants: [
-        { key: "slowed", name: "Speed 0", rules: { duration: next("target", "end"), ...remind("Speed 0.") } },
+        { key: "slowed", name: "Speed 0", rules: { duration: next("target", "end"), ...change(speedLimit(0)) } },
         { key: "hidden", name: "Invisible", rules: { duration: next("source", "end"), ...impose("invisible"), ...remind("Ends at once after an attack roll or a spell cast.") } },
       ] } }),
     lunar("crescent-moon", "Crescent Moon", { note: "You and a willing creature within 5 feet, which you can bring as you teleport up to 60 feet. 5 Sorcery Points give the use back.",

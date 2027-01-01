@@ -1,7 +1,7 @@
+import { rollBonus, allBut, change, defend, grappleEndings, impose, manual, minutes, next, remind, repeat, toHit, WEAPON_DAMAGE, grantSpeed, speedLimit, scaleSpeed } from "../effectRules.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { Amount, UseAbility, UseResult, UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { rollBonus, allBut, change, defend, grappleEndings, impose, manual, minutes, next, remind, repeat, toHit, WEAPON_DAMAGE } from "../effectRules.js";
 import { channel, HALF_LEVEL, one, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
@@ -36,7 +36,8 @@ const mendsTen: UseStep = { ...always({ who: "self" }, { on: "always", kind: "he
 const transform = (timing: "action" | "bonus action", note?: string) =>
   (key: string, name: string, count: number, text: string, more: { steps?: UseStep[]; effect?: Partial<Effect>; note?: string } = {}): FeatureUse => ({
     key, name, ...own(key, timing), ...((more.note ?? note) && { note: more.note ?? note }), steps: [onSelf, ...more.steps ?? []],
-    effect: { duration: minutes(count), ...remind(text), ...more.effect },
+    effect: { duration: minutes(count), ...remind(text), ...more.effect,
+      ...((key === "avenging-angel" || key === "noble-scion") && change(grantSpeed("fly", 60, timing === "bonus action" ? true : undefined))) },
   });
 const form = transform("bonus action", "A level 5 spell slot gives a spent use back: mark both on the sheet.");
 const olderForm = transform("action");
@@ -120,12 +121,12 @@ export const paladin: ClassUses = {
     note: "Somebody you see within 60 feet. Fiends and undead have disadvantage on the save. Nothing happens to one immune to fear.",
     steps: [save(one, "wis", { on: "landed", kind: "effect", variant: "frightened" }, { on: "resisted", kind: "effect", variant: "slowed" })],
     effect: { duration: minutes(1), variants: [
-      { key: "frightened", name: "Frightened", rules: { ...impose("frightened"), reminders: [{ context: "active", text: "Speed 0, whatever would raise it." }, DAMAGE_ENDS] } },
-      { key: "slowed", name: "Slowed", rules: { reminders: [{ context: "active", text: "Half speed." }, DAMAGE_ENDS] } }] } }],
+      { key: "frightened", name: "Frightened", rules: { ...impose("frightened"), ...change(speedLimit(0)), reminders: [DAMAGE_ENDS] } },
+      { key: "slowed", name: "Slowed", rules: { ...change(scaleSpeed(0.5)), reminders: [DAMAGE_ENDS] } }] } }],
   "subclassFeature:avenging angel|paladin|xphb|vengeance|xphb|20|xphb": [form("avenging-angel", "Avenging Angel", 10,
-    "You fly 60 feet and can hover. An enemy that starts its turn in your Aura of Protection makes the save.", angel(["targetTurnStart"]))],
+    "An enemy that starts its turn in your Aura of Protection makes the save.", angel(["targetTurnStart"]))],
   "subclassFeature:avenging angel|paladin|phb|vengeance|phb|20|phb": [olderForm("avenging-angel", "Avenging Angel", 60,
-    "You fly 60 feet. An enemy makes the save the first time in a battle that it comes within 30 feet or starts its turn there.", angel(["enters", "targetTurnStart"]))],
+    "An enemy makes the save the first time in a battle that it comes within 30 feet or starts its turn there.", angel(["enters", "targetTurnStart"]))],
 
   // Each is one way to use the oath's Channel Divinity on a Divine Smite.
   "subclassFeature:dao's crush|paladin|xphb|noble genies|frhof|3|frhof": [{ key: "crush", name: "Dao's Crush", cost, note: "On the target of your Divine Smite.", steps: [always(one, leaves)],
@@ -140,7 +141,7 @@ export const paladin: ClassUses = {
   "subclassFeature:elemental rebuke|paladin|xphb|noble genies|frhof|15|frhof": [{ key: "rebuke", name: "Elemental Rebuke: the attacker", note: "Together with the Reaction, which pays for it.",
     steps: [save(one, "dex", { on: "landed", kind: "damage", damageTypes: ["acid", "cold", "fire", "lightning", "thunder"], amount: printed, half: true })] }],
   "subclassFeature:noble scion|paladin|xphb|noble genies|frhof|20|frhof": [form("noble-scion", "Noble Scion", 10,
-    "You fly 60 feet and can hover. When you or an ally in your Aura of Protection fails a D20 Test, your Reaction makes it succeed.")],
+    "When you or an ally in your Aura of Protection fails a D20 Test, your Reaction makes it succeed.")],
 
   "subclassFeature:beacon of light|paladin|xphb|holy|wow|3|wow": [{ key: "beacon", name: "Beacon of Light", ...channel, note: "An ally within 60 feet.", steps: [always(one, leaves)],
     effect: { duration: minutes(1), ...remind("Whenever the Paladin heals somebody else with a spell or Lay on Hands, this one regains half as much.") } }],

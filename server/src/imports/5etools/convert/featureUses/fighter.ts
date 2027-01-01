@@ -1,6 +1,6 @@
+import { speedLimit, rollBonus, cover, ac, allBut, change, defend, extra, growing, HANDS, impose, manual, MELEE, minutes, next, remind, repeat, WEAPON_DAMAGE, pace } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { rollBonus, cover, ac, allBut, change, defend, extra, growing, HANDS, impose, manual, MELEE, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
 
@@ -78,7 +78,7 @@ const hurts = (type: string) => ({ on: "always", kind: "damage", damageTypes: [t
 /** The hit's own extra damage, which no save lessens, and what a failed save adds. */
 const pierced = (type: string, ability: "str" | "con" | "wis" | "cha"): UseStep =>
   ({ targets: one, test: { kind: "save", ability }, results: [hurts(type), { on: "landed", ...effect }] });
-const banished: Effect = { duration: next("target", "end"), ...impose("incapacitated"), ...remind("Banished, Speed 0. Comes back to its space or the nearest free one when this ends.") };
+const banished: Effect = { duration: next("target", "end"), ...impose("incapacitated"), ...change(speedLimit(0)), ...remind("Banished. Comes back to its space or the nearest free one when this ends.") };
 const beguiled: Effect = { duration: YOUR_TURN, ...impose("charmed"), ...remind("Ends if the one who charms it attacks it, damages it or makes it roll a save.") };
 const CHARMER = "Choose who charms it:";
 
@@ -154,7 +154,7 @@ export const fighter: ClassUses = {
     effect: { duration: minutes(10), ...change(rollBonus("check", 2, { only: { abilities: ["str", "con"] } }), rollBonus("save", 2, { only: { abilities: ["str", "con"] } })) } })],
   "optionalFeature:hill rune|tce": [rune("hill-rune", "Hill Rune", { timing: "bonus action", effect: { duration: minutes(1), ...defend({ resist: WEAPON_DAMAGE }) } })],
   "optionalFeature:stone rune|tce": [rune("stone-rune", "Stone Rune", { timing: "reaction", note: "When a creature you see ends its turn within 30 feet.",
-    effect: { duration: minutes(1), conditions: [{ name: "charmed" }, { name: "incapacitated", dependsOn: "charmed" }], ...repeat("wis"), ...remind("Speed 0 while Charmed.") } }, [saves("wis", one, effect)])],
+    effect: { duration: minutes(1), conditions: [{ name: "charmed" }, { name: "incapacitated", dependsOn: "charmed" }], ...repeat("wis"), ...change(speedLimit(0, "charmed")) } }, [saves("wis", one, effect)])],
   "optionalFeature:storm rune|tce": [rune("storm-rune", "Storm Rune", { timing: "bonus action", effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"],
     ...remind("Reaction: an attack roll, save or ability check of yours, or of somebody you see within 60 feet, gets Advantage or Disadvantage.") } })],
 
@@ -189,8 +189,8 @@ export const fighter: ClassUses = {
   "optionalFeature:grasping arrow|xge": [arrow("grasping", "Grasping Arrow", [
     { targets: one, test: null, results: [hurts("poison"), { on: "always", ...effect }] },
     { when: ["trigger"], ...gives({ who: "affected" }, { kind: "damage", damageTypes: ["slashing"], amount: printed }) },
-  ], { effect: { duration: minutes(1), reminders: [
-    { context: "active", text: "Speed 10 feet lower. The first time on each turn that it moves without teleporting it takes the Slashing damage. Ends when the archer uses this option again." },
+  ], { effect: { duration: minutes(1), ...change(pace(-10)), reminders: [
+    { context: "active", text: "The first time on each turn that it moves without teleporting it takes the Slashing damage. Ends when the archer uses this option again." },
     { context: "active", text: "An action of it or of anybody who reaches it: Strength (Athletics) against the Arcane Shot DC to end this." }] } })],
   "optionalFeature:shadow arrow|xge": [arrow("shadow", "Shadow Arrow", [pierced("psychic", "wis")], { effect: { duration: YOUR_TURN, ...remind("Sees nothing farther than 5 feet away.") } })],
   "optionalFeature:banishing shot|au": [shot("banishing", "Banishing Shot", [pierced("psychic", "cha")], { effect: banished })],

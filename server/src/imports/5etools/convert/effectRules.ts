@@ -1,6 +1,6 @@
 import type { EffectDuration, EffectEnding, EffectRules, EffectSave } from "shared/DTO/effects/types.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, type ArmorAdd, type AttackKind, type DefenseChange, type GrowingAmount, type HitAmount, type HitChange, type HitPointChange, type RollChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
+import { DAMAGE_TYPE_NAMES, DEFENSE_MODES, type SpeedChange, type Movement, type ArmorAdd, type AttackKind, type DefenseChange, type GrowingAmount, type HitAmount, type HitChange, type HitPointChange, type RollChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
 
 export function minutes(count: number): EffectDuration {
   return { kind: "minutes", count, anchor: "source", boundary: "start" };
@@ -80,3 +80,17 @@ export function whileConcentrating(): Pick<EffectRules, "endsWhen"> {
 
 /** A grapple held by a creature ends when it dies or becomes incapacitated (the Grappled condition rule). */
 export const grappleEndings: EffectEnding[] = ["sourceDead", "sourceIncapacitated"];
+
+export const pace = (amount: number | GrowingAmount, mode?: Movement): SpeedChange =>
+  ({ kind: "add", to: "speed", amount, ...(mode && { only: { modes: [mode] } }) });
+export const grantSpeed = (mode: Movement, amount: number | "walk" | "walk x2", hover?: true): SpeedChange =>
+  ({ kind: "gives", to: "speed", mode, amount, ...(hover && { hover }) });
+export const scaleSpeed = (by: 0.5 | 2, mode?: Movement): SpeedChange =>
+  ({ kind: "times", to: "speed", by, ...(mode && { only: { modes: [mode] } }) });
+export const speedLimit = (amount: number, condition?: "charmed" | "stunned"): SpeedChange =>
+  ({ kind: "atMost", to: "speed", amount, ...(condition && { while: condition }) });
+export const gaseous: SpeedChange[] = [
+  grantSpeed("fly", 10, true),
+  { kind: "atMost", to: "speed", amount: 10, only: { modes: ["fly"] } },
+  { kind: "atMost", to: "speed", amount: 0, only: { modes: ["walk", "climb", "swim", "burrow"] } },
+];

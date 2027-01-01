@@ -1,5 +1,5 @@
+import { pace, grantSpeed, speedLimit, ac, ANY_DAMAGE, change, extra, grappleEndings, impose, manual, minutes, next, remind } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
-import { ac, ANY_DAMAGE, change, extra, grappleEndings, impose, manual, minutes, next, remind } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -7,21 +7,21 @@ import { one, type ClassUses } from "./shared.js";
 
 const YOUR_TURN = next("source", "start");
 const PROFICIENCY = { plus: [{ of: "proficiency" as const }] };
-const onHit = (key: string, name: string, note: string, text: string, limit?: "turn"): FeatureUse => ({
-  key, name, note, ...(limit && { limit }), steps: [gives(one, effect)], effect: { duration: YOUR_TURN, ...remind(text) },
+const onHit = (key: string, name: string, note: string, text: string | number, limit?: "turn"): FeatureUse => ({
+  key, name, note, ...(limit && { limit }), steps: [gives(one, effect)], effect: { duration: YOUR_TURN, ...(typeof text === "number" ? change(pace(text)) : remind(text)) },
 });
 
 const revelation = (key: string, name: string, type: string, text: string): FeatureUse => ({
   key, name: `Celestial Revelation: ${name}`, timing: "bonus action", cost: { pool: "celestial-revelation", amount: 1 }, note: "From character level 3.",
   steps: [gives(self, effect)],
-  effect: { duration: minutes(1), ...change(extra({ of: "proficiency" }, type.toLowerCase(), { with: ANY_DAMAGE, when: "once on each of your turns" })), ...remind(`${text}Ends when dismissed.`) },
+  effect: { duration: minutes(1), ...change(...key === "wings" ? [grantSpeed("fly", "walk")] : [], extra({ of: "proficiency" }, type.toLowerCase(), { with: ANY_DAMAGE, when: "once on each of your turns" })), ...remind(`${text}Ends when dismissed.`) },
 });
 const shroud = revelation("shroud", "Necrotic Shroud", "Necrotic", "");
 const radiance = revelation("radiance", "Inner Radiance", "Radiant", "Bright Light for 10 feet. ");
 
 const largeForm: FeatureUse = {
   key: "large-form", name: "Large Form", timing: "bonus action", cost: { pool: "large-form", amount: 1 }, note: "From character level 5, with room for it.",
-  steps: [gives(self, effect)], effect: { duration: minutes(10), ...remind("Large. Advantage on Strength checks. Speed 10 feet higher. Ends when dismissed.") },
+  steps: [gives(self, effect)], effect: { duration: minutes(10), ...change(pace(10)), ...remind("Large. Advantage on Strength checks. Ends when dismissed.") },
 };
 
 export const origins: ClassUses = {
@@ -54,19 +54,19 @@ export const origins: ClassUses = {
   }],
   "feat:sentinel|xphb": [{
     key: "halt", name: "Halt", note: "The creature you hit with an Opportunity Attack.",
-    steps: [gives(one, effect)], effect: { duration: manual, ...remind("Speed 0. Ends with this turn.") },
+    steps: [gives(one, effect)], effect: { duration: manual, ...change(speedLimit(0)), ...remind("Ends with this turn.") },
   }],
   "feat:shield master|xphb": [{
     key: "bash", name: "Shield Bash", limit: "turn", note: "The creature within 5 feet that you hit with a Melee weapon. In place of falling you can push it 5 feet away.",
     steps: [saves("str", one, { ...effect, if: "you make it fall" })], effect: { duration: manual, ...impose("prone") },
   }],
   "feat:slasher|xphb": [
-    onHit("hamstring", "Hamstring", "On a hit with Slashing damage.", "Speed 10 feet lower.", "turn"),
+    onHit("hamstring", "Hamstring", "On a hit with Slashing damage.", -10, "turn"),
     onHit("critical", "Slasher: Critical Hit", "On a Critical Hit with Slashing damage.", "Disadvantage on attack rolls."),
   ],
 
   "species:aasimar|xphb": [
-    revelation("wings", "Heavenly Wings", "Radiant", "Fly Speed equal to the Speed. "),
+    revelation("wings", "Heavenly Wings", "Radiant", ""),
     { ...radiance, steps: [...radiance.steps, { when: ["casterTurnEnd"], targets: some, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: PROFICIENCY }] }],
       note: `${radiance.note} At the end of your turns it burns every creature within 10 feet of you.` },
     { ...shroud, steps: [gives(self, effect), saves("cha", some, { ...effect, variant: "fear" })], note: `${shroud.note} The save is for creatures within 10 feet that are no allies.`,
@@ -74,7 +74,7 @@ export const origins: ClassUses = {
   ],
   "species:dragonborn|xphb": [{
     key: "flight", name: "Draconic Flight", timing: "bonus action", cost: { pool: "draconic-flight", amount: 1 }, note: "From character level 5.",
-    steps: [gives(self, effect)], effect: { duration: minutes(10), endsWhen: ["sourceIncapacitated"], ...remind("Fly Speed equal to the Speed. Ends when dismissed.") },
+    steps: [gives(self, effect)], effect: { duration: minutes(10), endsWhen: ["sourceIncapacitated"], ...change(grantSpeed("fly", "walk")), ...remind("Ends when dismissed.") },
   }],
   "species:dwarf|xphb": [{
     key: "stonecunning", name: "Stonecunning", timing: "bonus action", cost: { pool: "stonecunning", amount: 1 },
@@ -83,7 +83,7 @@ export const origins: ClassUses = {
   "species:goliath|xphb": [largeForm],
   "lineage:goliath; frost giant ancestry|goliath|xphb|xphb": [largeForm, {
     key: "chill", name: "Frost's Chill", cost: { pool: "giant-ancestry", amount: 1 }, note: "The creature you hit and damaged.",
-    steps: [gives(one, { kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 1, sides: 6 } } }, effect)], effect: { duration: YOUR_TURN, ...remind("Speed 10 feet lower.") },
+    steps: [gives(one, { kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 1, sides: 6 } } }, effect)], effect: { duration: YOUR_TURN, ...change(pace(-10)) },
   }],
   "lineage:goliath; hill giant ancestry|goliath|xphb|xphb": [largeForm, {
     key: "tumble", name: "Hill's Tumble", cost: { pool: "giant-ancestry", amount: 1 }, note: "The Large or smaller creature you hit and damaged.",

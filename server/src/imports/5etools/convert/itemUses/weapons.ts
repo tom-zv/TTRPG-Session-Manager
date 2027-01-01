@@ -1,5 +1,5 @@
+import { ac, change, manual, minutes, next, remind, repeat, speedLimit } from "../effectRules.js";
 import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
-import { ac, change, manual, minutes, next, remind, repeat } from "../effectRules.js";
 import { affected, always, area, attack, creatures, damage, dice, effect, halved, held, on, only, save, self, tempHp } from "../spellRule.js";
 import { action, asSpell, bonusAction, charges, dawn, day, forced, hour, lasts, part, runs, target, use, usesOne, type ItemUses } from "./shared.js";
 
@@ -23,8 +23,8 @@ export const weapons: ItemUses = {
   "named:blackrazor|xdmg": [
     use("Haste", { note: `The sword decides when, at the start of your turn. ${dawn}`,
       steps: [held, on(["ends"], always(affected, effect("always", "lethargy")))], effect: { ...asSpell("Haste", {
-        ...remind("Speed doubled, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. The sword can end it only at the end of one of your turns.") }),
-      variants: [part("Lethargy", { duration: next("target", "end"), extraAction: false, ...change(), conditions: [{ name: "incapacitated" }], ...remind("Speed zero.") })] } }),
+        ...remind("Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. The sword can end it only at the end of one of your turns.") }),
+      variants: [part("Lethargy", { duration: next("target", "end"), extraAction: false, ...change(speedLimit(0)), conditions: [{ name: "incapacitated" }] })] } }),
     use("Devour Soul", { note: "After it brings a creature other than a Construct or an Undead to 0 Hit Points: as many as that creature's Hit Point maximum.", steps: [always(self, tempHp("byHand"))] }),
   ],
   "named:dagger of venom|xdmg": [use("Coat the blade", { ...bonusAction, dc: 15, note: dawn, steps: [held, on(["trigger"], save(target, "con", damage("landed", dice(2, 10), "poison"), effect("landed", "poisoned")))],

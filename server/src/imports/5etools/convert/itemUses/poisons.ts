@@ -1,7 +1,7 @@
+import { manual, minutes, remind, repeat, change, scaleSpeed } from "../effectRules.js";
 import type { LastingEffect, UseResult } from "shared/domain/dnd5e/useRules.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { EffectDuration } from "shared/DTO/effects/types.js";
-import { manual, minutes, remind, repeat } from "../effectRules.js";
 import { affected, always, damage, dice, effect, halved, on, save } from "../spellRule.js";
 import { day, forced, hour, lasts, part, target, use, usesOne, type ItemUses } from "./shared.js";
 
@@ -34,7 +34,7 @@ export const poisons: ItemUses = {
   ], effect: poisoned(manual, "Saves every 24 hours, and after seven successes the poison ends. Its damage can't be healed before then.") })],
   "named:purple worm poison|xdmg": venom(21, 10),
   "named:serpent venom|xdmg": venom(11, 3),
-  "named:torpor|xdmg": [{ ...poison(15, poisoned(manual, "Speed halved."))[0], note: "Roll 4d6 for the hours it lasts." }],
+  "named:torpor|xdmg": [{ ...poison(15, { ...poisoned(manual), ...change(scaleSpeed(0.5)) })[0], note: "Roll 4d6 for the hours it lasts." }],
   "named:truth serum|xdmg": poison(11, poisoned(hour, "Can't knowingly tell a lie.")),
   "named:wyvern poison|xdmg": venom(14, 7),
 };

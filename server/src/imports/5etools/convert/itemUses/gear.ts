@@ -1,5 +1,5 @@
+import { manual, minutes, next, remind, change, speedLimit } from "../effectRules.js";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
-import { manual, minutes, next, remind } from "../effectRules.js";
 import { affected, always, area, creatures, damage, dice, effect, halved, held, heal, on, only, save, self } from "../spellRule.js";
 import { action, bonusAction, charges, dawn, forced, hour, lasts, part, plus, runs, target, use, usesOne, type ItemUses } from "./shared.js";
 
@@ -27,7 +27,7 @@ export const gear: ItemUses = {
   "named:caltrops|xphb": [use("Spread", { ...action, dc: 15, steps: [held,
     on(["enters"], save(area, "dex", damage("landed", { flat: { base: 1 } }, "piercing"), effect("landed", "stopped")))],
   effect: { ...lasts(manual, "A 5-foot square. Saves on entering it for the first time on a turn. Picking them up takes 10 minutes."),
-    variants: [part("Stopped", lasts(next("target", "start"), "Speed 0."))] } })],
+    variants: [part("Stopped", { duration: next("target", "start"), ...change(speedLimit(0)) })] } })],
   "named:basic poison|xphb": [use("Coat a weapon", { ...bonusAction, ...usesOne, steps: [held, on(["trigger"], always(target, damage("always", dice(1, 4), "poison")))],
     effect: lasts(minutes(1), "One weapon or up to three pieces of ammunition. Deals its poison once, with Piercing or Slashing damage, and is spent.") })],
   "named:candle|xphb": light("Bright Light 5 feet and Dim Light 5 more.", usesOne),
@@ -47,7 +47,7 @@ export const gear: ItemUses = {
   "named:hunting trap|xphb": [use("Set the trap", { ...action, dc: 13, steps: [held,
     on(["trigger"], save(target, "dex", damage("landed", dice(1, 4), "piercing"), effect("landed", "stopped"), effect("landed", "tether")))],
   effect: { ...lasts(manual, "Armed until a creature steps on it."), variants: [
-    part("Stopped", lasts(next("target", "start"), "Speed 0.")),
+    part("Stopped", { duration: next("target", "start"), ...change(speedLimit(0)) }),
     part("Tether", lasts(manual, "Movement limited by the chain, typically 3 feet. Action DC 13 Strength (Athletics) by the victim or a creature in reach; each failure deals 1 Piercing.")),
   ] } })],
   "named:net|xphb": [use("Throw", { dc: "dex", note: "Replaces one attack of the Attack action, at a creature within 15 feet. Huge or larger succeeds automatically.",

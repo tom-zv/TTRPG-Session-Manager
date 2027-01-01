@@ -1,7 +1,7 @@
+import { pace, grantSpeed, speedLimit, scaleSpeed, gaseous, rollBonus, ac, allBut, ANY_DAMAGE, change, defend, enchanted, extra, growing, HANDS, impose, manual, maximum, MELEE, minutes, next, remind, repeat, toHit, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
 import { isDeepStrictEqual } from "node:util";
 import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { rollBonus, ac, allBut, ANY_DAMAGE, change, defend, enchanted, extra, growing, HANDS, impose, manual, maximum, MELEE, minutes, next, remind, repeat, toHit, WEAPON, WEAPON_DAMAGE, whileConcentrating } from "./effectRules.js";
 import { OTHER_SPELL_RULES } from "./otherSpellRules.js";
 import { asString } from "./primitives.js";
 import { deriveSpellCast } from "./spell-cast.js";
@@ -30,7 +30,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
   "Alter Self": {
     effect: { duration: minutes(60) },
     variants: [
-      { name: "Aquatic Adaptation", rules: { ...remind("Breathes underwater and has a Swim Speed equal to Speed. A Magic action switches option.") } },
+      { name: "Aquatic Adaptation", rules: { ...change(grantSpeed("swim", "walk")), ...remind("Breathes underwater. A Magic action switches option.") } },
       { name: "Change Appearance", rules: { ...remind("Record the new appearance. A Magic action changes it again or switches option.") } },
       { name: "Natural Weapons", rules: { ...remind("Unarmed Strikes with the growth deal 1d6 damage (claws Slashing, fangs or horns Piercing, hooves Bludgeoning) and use the spellcasting ability for attack and damage. A Magic action switches option.") } },
     ],
@@ -644,7 +644,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...remind("Falls 60 feet per round and takes no damage from landing. The spell ends for each creature as it lands.") },
   },
   "Feign Death": {
-    effect: { duration: minutes(60), ...impose("blinded", "incapacitated"), ...defend({ resist: allBut("psychic"), conditionImmune: ["poisoned"] }), ...remind("Appears dead. Speed 0.") },
+    effect: { duration: minutes(60), ...impose("blinded", "incapacitated"), ...defend({ resist: allBut("psychic"), conditionImmune: ["poisoned"] }, speedLimit(0)), ...remind("Appears dead.") },
   },
   "Find Familiar": {
     effect: { duration: manual, ...remind("Record form and link. The familiar rolls its own Initiative and can't attack. Recasting changes its form instead of adding one. At 0 HP it disappears until recast.") },
@@ -693,13 +693,13 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     },
     effect: { duration: minutes(1), ...impose("restrained"), ...repeat("con", "end", "manual", "manual"), ...remind("Count three successes or failures. At three failures switch to stone for remaining duration and check permanence.") },
     variants: [
-      { name: "Initial success", rules: { duration: next("source", "start"), concentration: false, conditions: [], saves: [], ...remind("Speed zero.") } },
+      { name: "Initial success", rules: { duration: next("source", "start"), concentration: false, conditions: [], saves: [], ...change(speedLimit(0)) } },
       { name: "Stone", rules: { ...impose("petrified"), saves: [], ...remind("Petrified. If Concentration lasts the full duration, switch to Permanent stone.") } },
       { name: "Permanent stone", rules: { duration: manual, concentration: false, ...impose("petrified"), saves: [], ...remind("Petrified until Greater Restoration or similar magic ends it.") } },
     ],
   },
   "Fly": {
-    effect: { duration: minutes(10), afterwards: "It falls if it is still aloft.", ...remind("Fly Speed 60 feet and can hover.") },
+    effect: { duration: minutes(10), afterwards: "It falls if it is still aloft.", ...change(grantSpeed("fly", 60, true)) },
   },
   "Fog Cloud": {
     effect: { duration: minutes(60), ...remind("Add twenty feet of radius per extra slot level. Check wind dispersal.") },
@@ -738,7 +738,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Freedom of Movement": {
-    effect: { duration: minutes(60), ...remind("Ignores Difficult Terrain; magic can't reduce Speed, Paralyze or Restrain. Swim Speed equals Speed. 5 feet of movement escapes nonmagical restraints or a grapple.") },
+    effect: { duration: minutes(60), ...change(grantSpeed("swim", "walk")), ...remind("Ignores Difficult Terrain; magic can't reduce Speed, Paralyze or Restrain. 5 feet of movement escapes nonmagical restraints or a grapple.") },
   },
   "Friends": {
     steps: {
@@ -752,7 +752,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Gaseous Form": {
-    effect: { duration: minutes(60), ...defend({ resist: WEAPON_DAMAGE, conditionImmune: ["prone"] }), ...remind("Only movement is a 10-foot hovering Fly Speed. Can't talk, handle objects, attack or cast. Advantage on Strength, Dexterity and Constitution saves. Ends for a target at 0 HP or by its Magic action.") },
+    effect: { duration: minutes(60), ...defend({ resist: WEAPON_DAMAGE, conditionImmune: ["prone"] }, ...gaseous), ...remind("Can't talk, handle objects, attack or cast. Advantage on Strength, Dexterity and Constitution saves. Ends for a target at 0 HP or by its Magic action.") },
   },
   "Gate": {
     effect: { duration: minutes(1), ...remind("Travel only through the front of the portal; a traveller appears in the nearest unoccupied space on the other plane.") },
@@ -880,9 +880,9 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [always(creatures(1), effect("always"))],
       to: [always(creatures(1), effect("always")), on(["ends"], always(affected, effect("always", "lethargy")))],
     },
-    effect: { duration: minutes(1), extraAction: true, ...change(ac(2)), ...remind("Speed doubled, Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. When the spell ends, apply Lethargy.") },
+    effect: { duration: minutes(1), extraAction: true, ...change(scaleSpeed(2), ac(2)), ...remind("Advantage on Dexterity saves and an extra action each turn: one attack only, Dash, Disengage, Hide or Utilize. When the spell ends, apply Lethargy.") },
     variants: [
-      { name: "Lethargy", rules: { duration: next("target", "end"), concentration: false, extraAction: false, ...change(), ...impose("incapacitated"), ...remind("Speed zero.") } },
+      { name: "Lethargy", rules: { duration: next("target", "end"), concentration: false, extraAction: false, ...change(speedLimit(0)), ...impose("incapacitated") } },
     ],
   },
   "Heat Metal": {
@@ -968,7 +968,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     bySlot: [{ from: 3, duration: minutes(480) }, { from: 5, duration: minutes(1440) }],
   },
   "Hypnotic Pattern": {
-    effect: { duration: minutes(1), conditions: [{ name: "charmed" }, { name: "incapacitated", dependsOn: "charmed" }], ...remind("Speed 0 while Charmed. Ends for a creature that takes damage or that someone uses an action to shake.") },
+    effect: { duration: minutes(1), conditions: [{ name: "charmed" }, { name: "incapacitated", dependsOn: "charmed" }], ...change(speedLimit(0, "charmed")), ...remind("Ends for a creature that takes damage or that someone uses an action to shake.") },
   },
   "Ice Storm": {
     // The ground stays difficult.
@@ -1048,7 +1048,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(10), ...remind("Know the direction to the object within 1,000 feet. Fails through lead.") },
   },
   "Longstrider": {
-    effect: { duration: minutes(60), ...remind("Speed +10 feet.") },
+    effect: { duration: minutes(60), ...change(pace(10)) },
   },
   "Mage Armor": {
     effect: { duration: minutes(480), ...change({ kind: "base", to: "ac", base: 13, abilities: ["dex"], needs: "noArmor" }), ...remind("Ends if the target dons armor.") },
@@ -1250,7 +1250,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     },
     effect: { duration: manual, ...impose("stunned"), ...repeat("con"), ...remind("Lasts until a save ends it.") },
     variants: [
-      { name: "Above 150 HP", rules: { duration: next("source", "start"), conditions: [], saves: [], ...remind("Speed zero.") } },
+      { name: "Above 150 HP", rules: { duration: next("source", "start"), conditions: [], saves: [], ...change(speedLimit(0)) } },
     ],
   },
   "Prayer of Healing": {
@@ -1353,7 +1353,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Ray of Frost": {
-    effect: { duration: next("source", "start"), ...remind("Reduce speed by ten.") },
+    effect: { duration: next("source", "start"), ...change(pace(-10)) },
   },
   "Ray of Sickness": {
     effect: { duration: next("source", "end"), ...impose("poisoned") },
@@ -1499,7 +1499,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     ],
   },
   "Slow": {
-    effect: { duration: minutes(1), ...repeat("wis"), ...change(ac(-2), rollBonus("save", -2, { only: { abilities: ["dex"] } })), ...remind("Speed halved, no Reactions, an action or a Bonus Action but not both, only one attack when taking the Attack action, 25% chance a Somatic spell fails.") },
+    effect: { duration: minutes(1), ...repeat("wis"), ...change(scaleSpeed(0.5), ac(-2), rollBonus("save", -2, { only: { abilities: ["dex"] } })), ...remind("No Reactions, an action or a Bonus Action but not both, only one attack when taking the Attack action, 25% chance a Somatic spell fails.") },
   },
   "Sorcerous Burst": {
     note: "Each 8 adds another d8, up to your spellcasting modifier in all.",
@@ -1519,7 +1519,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(10), ...remind("Choose terrain change and track plant assistance.") },
   },
   "Spider Climb": {
-    effect: { duration: minutes(60), ...remind("Climb Speed equal to Speed, on walls and ceilings with hands free.") },
+    effect: { duration: minutes(60), ...change(grantSpeed("climb", "walk")), ...remind("Climb on walls and ceilings with hands free.") },
   },
   "Spike Growth": {
     effect: { duration: minutes(10), ...remind("20-foot radius, Difficult Terrain: the damage counts for every 5 feet moved into or within it. Unseen casting: Search with Perception or Survival against the spell DC to spot it.") },
@@ -1815,10 +1815,10 @@ export const SPELL_RULES: Record<string, SpellRule> = {
       from: [always(creatures(11), effect("always"))],
       to: [held, always(creatures(10), effect("always")), on(["trigger"], always(affected, effect("always", "transformation")))],
     },
-    effect: { duration: minutes(480), ...remind("You and up to ten: Fly Speed 300 feet, hover, immune to Prone, Resistance to Bludgeoning, Piercing and Slashing; only Dash or a Magic action to revert. Track transformations per traveler."), afterwards: "Every traveler who still flies as a cloud descends, companions too: add Descent to each." },
+    effect: { duration: minutes(480), ...change(grantSpeed("fly", 300, true)), ...remind("You and up to ten: immune to Prone, Resistance to Bludgeoning, Piercing and Slashing; only Dash or a Magic action to revert. Track transformations per traveler."), afterwards: "Every traveler who still flies as a cloud descends, companions too: add Descent to each." },
     variants: [
-      { name: "Transformation", rules: { duration: minutes(1), ...impose("stunned"), ...remind("Reverting from cloud takes this minute Stunned. Returning to cloud also takes a Magic action and a minute, with no stun. The spell's own expiry is unchanged.") } },
-      { name: "Descent", rules: { duration: minutes(1), ...remind("It descends 60 feet a round and lands safely; still aloft after 1 minute, it falls.") } },
+      { name: "Transformation", rules: { ...change(), duration: minutes(1), ...impose("stunned"), ...remind("Reverting from cloud takes this minute Stunned. Returning to cloud also takes a Magic action and a minute, with no stun. The spell's own expiry is unchanged.") } },
+      { name: "Descent", rules: { ...change(), duration: minutes(1), ...remind("It descends 60 feet a round and lands safely; still aloft after 1 minute, it falls.") } },
     ],
   },
   "Wind Wall": {

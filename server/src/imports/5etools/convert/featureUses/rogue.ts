@@ -1,6 +1,6 @@
+import { rollBonus, ac, change, impose, minutes, next, remind, repeat, toHit, grantSpeed } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseAbility, UseResult } from "shared/domain/dnd5e/useRules.js";
-import { rollBonus, ac, change, impose, minutes, next, remind, repeat, toHit } from "../effectRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
 import { one, type ClassUses } from "./shared.js";
 
@@ -26,8 +26,8 @@ const ghostWalk = (ends: string): FeatureUse => ({
   key: "ghost-walk", name: "Ghost Walk", timing: "bonus action", cost: { pool: "ghost-walk", amount: 1 },
   note: "Once it is spent, a destroyed soul trinket pays: choose that it is already marked.",
   steps: [gives(self, effect)],
-  effect: { duration: minutes(10), reminders: [
-    { context: "active", text: `Attack rolls against you have Disadvantage. Fly Speed 10 feet with hovering. Creatures and objects are Difficult Terrain to you. ${ends}` },
+  effect: { duration: minutes(10), ...change(grantSpeed("fly", 10, true)), reminders: [
+    { context: "active", text: `Attack rolls against you have Disadvantage. Creatures and objects are Difficult Terrain to you. ${ends}` },
     { context: "end", text: "Inside a creature or an object now: 1d10 Force damage." }] },
 });
 const wails = (key: string, count: number, note: string, more: Pick<FeatureUse, "replaces"> = {}): FeatureUse => ({

@@ -12,12 +12,12 @@ function doneBy(effect: Elixir, level: number, int: number): { result: UseResult
       ...(typeof does === "string" ? { reminders: [{ context: "active", text: does }] } : { changes: does }) } satisfies LastingEffect });
   switch (effect) {
     case "Healing": return { result: { on: "always", kind: "heal", amount: { dice: { base: tier + 2, sides: 8 }, ...(int > 0 && { flat: { base: int } }) } } };
-    case "Swiftness": return leaves(60, `Speed +${10 + 5 * tier} feet.`);
+    case "Swiftness": return leaves(60, [{ kind: "add", to: "speed", amount: 10 + 5 * tier }]);
     case "Resilience": return leaves([10, 60, 480][tier], [{ kind: "add", to: "ac", amount: 1 }]);
     case "Boldness": return leaves([1, 10, 60][tier], [
       { kind: "add", to: "attack", amount: { count: 1, sides: 4 } }, { kind: "add", to: "save", amount: { count: 1, sides: 4 } },
     ]);
-    case "Flight": return leaves(10, `Fly Speed ${10 + 10 * tier} feet.`);
+    case "Flight": return leaves(10, [{ kind: "gives", to: "speed", mode: "fly", amount: 10 + 10 * tier }]);
   }
 }
 
