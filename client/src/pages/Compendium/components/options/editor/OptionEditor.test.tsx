@@ -792,13 +792,15 @@ describe("Option editor URL", () => {
   });
 });
 
-test("a conditional use names the tactic in the editor", async () => {
+test("a conditional use names the tactic and the required cast in the editor", async () => {
   const warden = runeWarden();
   await open(`/compendium?option=${WARDEN}&edit=1`, {}, { ...warden, metadata: { ...warden.metadata,
     groups: [{ id: "style", label: "Style", alternatives: [{ id: "guard", label: "Guard" }, { id: "blade", label: "Blade" }] }],
-    uses: [{ key: "defense", name: "Defense", branch: { groupId: "style", alternativeId: "guard" }, steps: [] }],
+    uses: [{ key: "defense", name: "Defense", branch: { groupId: "style", alternativeId: "guard" }, steps: [] },
+      { key: "haunt", name: "Haunt", onCast: "huntersMark", steps: [] }],
   } });
   expect(group("Defense").getByText("Only with Guard")).toBeVisible();
+  expect(group("Haunt").getByText("Only when casting Hunter's Mark")).toBeVisible();
 });
 
 test("a feature's own changes are read, edited with the answer they belong to, and added for both rolls", async () => {

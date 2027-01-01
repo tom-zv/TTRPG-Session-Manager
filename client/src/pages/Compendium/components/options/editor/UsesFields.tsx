@@ -9,7 +9,7 @@ import { optionHost } from "./model/changeHosts.js";
 import { entryLens, lensField, newEntryKey, parseWhole, ruleFields, textField, withField } from "./model/optionFields.js";
 import { isFilledValue, type OptionDraft, type OptionModes } from "./model/optionDraft.js";
 import { useOptionEdit } from "./OptionEditContext.js";
-import { answerText } from "../answerText.js";
+import { requirementsForUse } from "../answerText.js";
 import styles from "./OptionEditor.module.css";
 
 const TIMINGS = [{ value: "", label: "none of its own" }, { value: "action", label: "action" }, { value: "bonus action", label: "bonus action" }, { value: "reaction", label: "reaction" }];
@@ -109,7 +109,6 @@ function UseFields({ use }: { use: FeatureUse }) {
       commit: change => commit(latest => ({ uses: latest.uses?.map(entry => entry.key === key ? place(entry, change(entry)) : entry) })),
     };
   }, [use, id, key, name, draft.kind, commit]);
-  const answer = answerText(use, draft);
   const missing = missingNumbers(draft, use);
   const pools = draft.resources?.map(resource => ({ value: resource.key, label: resource.label }));
   const others = draft.uses?.filter(entry => entry.key !== key).map(entry => ({ value: entry.key, label: entry.name }));
@@ -117,7 +116,7 @@ function UseFields({ use }: { use: FeatureUse }) {
     <div className={styles.entry} role="group" aria-label={name}>
       <div className={styles.entryHead}>
         <strong><LiveSpecField spec={textField(lens, "name", { id: `${id}.name`, label: "Use name" }, { required: true, max: LIMITS.name })} alsoTargets={[id]} /></strong>
-        {answer && <span className={styles.hint}>Only with {answer}</span>}
+        {requirementsForUse(use, draft).map(text => <span key={text} className={styles.hint}>{text}</span>)}
         <RemoveLiveEntry label={`Remove use ${name}`} focusId="uses" onRemove={() => commit(({ uses: stored }) => {
           const rest = stored?.filter(entry => entry.key !== key);
           return { uses: rest?.length ? rest : undefined };

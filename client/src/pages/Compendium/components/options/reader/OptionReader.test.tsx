@@ -377,12 +377,14 @@ test("a spell list is read only once opened, and is grouped by level", async () 
   expect(catalog.calls.spellSearches.every(query => query.listOptionId === 1)).toBe(true);
 });
 
-test("a conditional use names the tactic in the reader", async () => {
+test("a conditional use names the tactic and the required cast in the reader", async () => {
   renderPage([option(50, "classFeature", "Tactics", {
     metadata: {
       groups: [{ id: "style", label: "Style", alternatives: [{ id: "guard", label: "Guard" }, { id: "blade", label: "Blade" }] }],
-      uses: [{ key: "defense", name: "Defense", branch: { groupId: "style", alternativeId: "guard" }, steps: [] }],
+      uses: [{ key: "defense", name: "Defense", branch: { groupId: "style", alternativeId: "guard" }, steps: [] },
+        { key: "haunt", name: "Haunt", onCast: "huntersMark", steps: [] }],
     },
   })]);
   expect(await screen.findByRole("region", { name: "Defense" })).toHaveTextContent("Only with Guard");
+  expect(screen.getByRole("region", { name: "Haunt" })).toHaveTextContent("Only when casting Hunter's Mark");
 });
