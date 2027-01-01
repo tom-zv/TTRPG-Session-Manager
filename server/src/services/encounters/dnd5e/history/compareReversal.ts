@@ -288,6 +288,12 @@ export function compareReversal({ before, after, targets, history, viewer, profi
     outcomes.push(...compareReminders(before, after));
     outcomes.push(...compareSettings(before, after));
   }
+  for (const { sheetUse, isEffective } of targets) {
+    const payment = sheetUse?.artificer?.charge;
+    if (sheetUse && payment && "used" in payment) {
+      add("item", sheetUse.instanceId, !isEffective, isEffective, payment.used.name);
+    }
+  }
   for (const { instanceId, label, before: was, after: is, kept } of pools) add(kept ? "keptResource" : "resource", instanceId, was, is, label);
   outcomes.push(...compareTurn(rosterState(before), rosterState(after), outcomes, id => inSight(id) ? name(id) : null, viewer.isGm).map(row =>
     row.kind === "turn" && viewer.isGm ? { ...row, ...(turnName(before) && { subject: turnName(before) }), ...(turnName(after) && { turn: turnName(after) }),

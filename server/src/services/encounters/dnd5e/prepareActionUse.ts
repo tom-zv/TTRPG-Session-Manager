@@ -136,6 +136,26 @@ async function readImmunities(db: PoolConnection, state: DnD5eEncounterState, vi
 /** Whom a request names. */
 const namedTargets = ({ rows, added }: UseIntent) => [...new Set([...rows, ...added].map(row => row.target.instanceId))];
 
+/** Compare only amounts the player supplied. A save, another target or a GM-only ruling says nothing about them. */
+function amountsChanged(sent: UseIntent, applied: UseIntent) {
+  if (sent.totals.some(total => applied.totals.find(t => t.step === total.step && t.result === total.result)?.amount !== total.amount)) return true;
+  const rows = [...applied.rows];
+  for (const row of sent.rows) {
+    const index = rows.findIndex(r => r.step === row.step && r.target.instanceId === row.target.instanceId);
+    const next = index < 0 ? undefined : rows.splice(index, 1)[0];
+    if (row.results?.some(r => r.amount !== undefined && next?.results?.find(n => n.result === r.result)?.amount !== r.amount)
+      || row.extra?.some((extra, i) => next?.extra?.[i]?.amount !== extra.amount)) return true;
+  }
+  const added = [...applied.added];
+  return sent.added.some(row => {
+    if (!("amount" in row)) return false;
+    const index = added.findIndex(r => r.kind === row.kind && r.target.instanceId === row.target.instanceId);
+    if (index < 0) return true;
+    const [next] = added.splice(index, 1);
+    return "amount" in next && next.amount !== row.amount;
+  });
+}
+
 function labelOf({ name, owner, rules, castLevel, level }: BoundUse, { effect, payment, source }: UseIntent) {
   const variant = effect?.kind === "own" ? rules.effect?.variants?.find(row => row.key === effect.variant)?.name : undefined;
   const later = source.kind === "laterStep" && momentName(source.moment, owner?.kind);
@@ -173,7 +193,8 @@ export async function prepareActionUse(
       makesDeathSaves: id => usesDeathSaves(profiles.get(id)!), nameOf: id => names.get(id)!.name,
       record: {
         request, label: labelOf(use, intent), steps: [], targets: [...new Set(targets)], ...useObservations(use, steps, intent, viewer.isGm),
-        ...(approval && { approval: { requestedBy: approval.requesterId, targets: namedTargets(approval.submitted), label: labelOf(use, approval.submitted) } }),
+        ...(approval && { approval: { requestedBy: approval.requesterId, targets: namedTargets(approval.submitted), label: labelOf(use, approval.submitted),
+          ...(amountsChanged(approval.submitted, intent) && { amountsChanged: true as const }) } }),
       },
     };
   };

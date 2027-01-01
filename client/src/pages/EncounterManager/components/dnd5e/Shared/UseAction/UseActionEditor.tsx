@@ -6,6 +6,7 @@ import type { ItemRecord } from "shared/domain/encounters/dnd5e/inventory.js";
 import { carriedSpell, carriedUses } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
+import { useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { useSpell } from "src/pages/Compendium/api/query/useSpellQueries.js";
 import { useSpellResolver } from "src/pages/Compendium/hooks/useSpellResolver.js";
 import { usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
@@ -121,6 +122,7 @@ function Choices({ sheet, ...props }: ActorProps & { sheet?: PcSheet }) {
   const { actor, targets, board } = props;
   const use = targets.draft!.use ?? newDraft();
   const { pick } = use;
+  const links = useEffectSuggestions(board.viewer, !pick && !sheet && board.viewer.isGm ? actor.templateId : undefined, actor.controllerRevision, 0);
   const back = use.proposal ? undefined : () => targets.editUse({ ...newDraft(), actor: use.actor });
   if (pick?.kind === "spell" && sheet) return <SpellUse key={`${pick.sourceId}:${pick.entryId}`} {...props} sheet={sheet} pick={pick} back={back}
     spellId={sheet.calculated.spells.find(row => row.sourceId === pick.sourceId && row.id === pick.entryId)?.spellId} />;
@@ -139,8 +141,15 @@ function Choices({ sheet, ...props }: ActorProps & { sheet?: PcSheet }) {
   return <Notice {...props}>
     <div className={s.heading}><h3>{memberLabel(actor, board.viewer.isGm)}</h3>
       <Button variant="ghost" size="sm" onClick={() => targets.editUse(newDraft())}>Change</Button></div>
-    <UsePicker entries={entriesOf(actor, sheet)} choose={chosen => targets.editUse({ ...use, pick: chosen,
-      actor: { instanceId: actor.instanceId, templateId: actor.templateId, controllerRevision: actor.controllerRevision ?? 0 } })} />
+    <UsePicker entries={[...entriesOf(actor, board, sheet), ...(links.isFetchedAfterMount ? links.data ?? [] : [])
+      .filter(({ effect }) => effect.kind === "library").map(link => ({ pick: link, name: link.effect.preset.name, detail: "Effect" }))]}
+      choose={chosen => {
+        if ("effect" in chosen) {
+          board.setEditor({ source: actor.instanceId, search: "", pick: { installed: chosen.effect, moved: true, overrides: {} } });
+          targets.chooseEffect(actor.instanceId);
+        } else targets.editUse({ ...use, pick: chosen,
+          actor: { instanceId: actor.instanceId, templateId: actor.templateId, controllerRevision: actor.controllerRevision ?? 0 } });
+      }} />
   </Notice>;
 }
 

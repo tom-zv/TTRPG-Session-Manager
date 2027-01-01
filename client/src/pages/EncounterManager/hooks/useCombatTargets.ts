@@ -539,7 +539,9 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   // The caster is offered for what their effect does, also from the Grave.
   const caster = draft?.link && gm?.graves.find(({ source }) => sameCredit(source, creditOf(draft.link!.from)));
   const seenGm = gm && caster ? { ...gm, options: [...gm.options, caster] } : gm;
-  const source = draft?.source ?? actionSource;
+  // A mixed hit keeps credit for the other targets. A hit only on the automatic source starts unattributed.
+  const selfHit = draft?.action === "damage" && ids.length === 1 && draft.guard === ids[0];
+  const source = selfHit ? { kind: "unknown" as const } : draft?.source ?? actionSource;
   const sourceKey = source.kind === "group" ? `group-${source.groupId}`
     : source.kind === "combatant" ? String(source.instanceId) : source.kind;
   const sourceOption = seenGm?.options.find(option => option.key === sourceKey);
@@ -582,10 +584,12 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     scope: `${scope}/${phase}`, phase, members: members ?? [], selected, ids, draft, missing,
     /** The missing recipients, as they were when the targets were last chosen. */
     departed: missing.flatMap(id => draft?.people?.get(id) ?? []),
-    version: seen.version, seen, actions, actionSource: source, guardedDamageTargetId: draft ? draft.guard : guardedDamageTargetId,
+    version: seen.version, seen, actions, actionSource: source, guardedDamageTargetId: selfHit ? undefined : draft ? draft.guard : guardedDamageTargetId,
     toggle, replace, begin, beginPrinted, beginUse, restoreUses, submit, handOff, buried,
     /** What the draft was filled in on, unless it has changed since. */
     pinUse: (from: ActionDraft, use: ActionDraft) => change(latest => latest.use === from ? { use, ids: chosenIn(use, latest.ids) } : undefined, "all"),
+    chooseEffect: (instanceId: number) => change(() => ({ action: "effect", use: undefined,
+      source: { kind: "combatant", instanceId }, dirty: true }), "all"),
     editUse: (use: ActionDraft) => change(({ ids: now }) => ({ use, ids: chosenIn(use, now), dirty: true, blocked: false }), "all"),
     /** What the server said of a use that got no reply. */
     noteReceipt: (useId: string, receipt: NonNullable<ActionDraft["receipt"]>) =>

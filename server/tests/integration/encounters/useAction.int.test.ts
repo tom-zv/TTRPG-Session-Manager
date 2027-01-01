@@ -176,6 +176,7 @@ test("a request waits for the GM, comes back without their answers, and is appli
 
   // The caster reads what they sent. The save, the extra target and the damage are not theirs to read, nor anybody else's.
   expect(await t.receipt(useId)).toMatchObject({ saved: true, operationId: operation });
+  expect(await t.receipt(useId)).not.toHaveProperty("amountsChanged");
   expect(await t.entry(operation)).toMatchObject({ summary: "burst · level 3", results: [], affected: [{ instanceId: CAPTAIN }], correction: null });
   expect(await t.entry(operation, t.sam)).toMatchObject({ summary: "Action", results: [], affected: [{ instanceId: CAPTAIN }] });
   expect(await t.undo(operation, true)).toBe(true);
@@ -191,7 +192,8 @@ test("an Undo that an answered request stands in the way of does not say so to t
   await t.propose({ kind: "send", useId, revision: 0, controllerRevision, turn: null, intent }).expect(200);
   // Orin takes nothing at all, and the heal is still what the GM judged the whole by.
   const operation = await t.accept({ ...burst, proposalRevision: 1, saveDc: 11, defenses: t.plain([0, CAPTAIN], [0, ORIN]),
-    intent: { ...intent, rows: [t.row(CAPTAIN, "resisted"), t.row(ORIN, "resisted", { results: [{ result: 0, applies: false }] })] } }, t.table);
+    intent: { ...intent, totals: [{ step: 0, result: 0, amount: 6 }], rows: [t.row(CAPTAIN, "resisted"), t.row(ORIN, "resisted", { results: [{ result: 0, applies: false }] })] } }, t.table);
+  expect(await t.receipt(useId)).toEqual({ saved: true, operationId: operation, version: expect.any(Number), isEffective: true, amountsChanged: true });
   expect((await t.entry(heal))!.correction).toEqual({ ok: false, reason: "unavailable" });
   expect((await t.entry(heal, t.gm))!.correction).toMatchObject({ ok: false, reason: "dependency", blockerId: operation });
 });

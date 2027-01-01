@@ -715,7 +715,7 @@ const DesktopEncounter = ({ controller, prepTools, effectBoard, visitName, onLib
                               {!isHistory && isRunning && <OpenMySheet board={effectBoard} controller={controller} member={selectedEntity} />}
                             </>
                             : gmBoard && selectedEntity
-                            ? !quickSheetShown && <CreatureReader key={selectedEntity.instanceId} entity={selectedEntity} turnMarks={<TurnMarks controller={controller} member={selectedEntity} />}
+                            ? !quickSheetShown && <CreatureReader choosingUse={targets?.draft?.action === "use"} key={selectedEntity.instanceId} entity={selectedEntity} turnMarks={<TurnMarks controller={controller} member={selectedEntity} />}
                               onOpenDamage={targets && isRunning ? hit => targets.beginPrinted(selectedEntity.instanceId, hit) : undefined}
                               onUse={targets && isRunning && !selectedEntity.inGrave && !selectedEntity.inReserve ? pick => effectBoard.openUse({
                                 // The copy that is read acts, on turn or not, and a queued next source stays queued.

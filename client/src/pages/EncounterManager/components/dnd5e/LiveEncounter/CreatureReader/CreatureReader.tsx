@@ -8,9 +8,10 @@ import type { UsePick } from "../../Shared/UseAction/useDraft.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
+import { renderSpellLink } from "src/pages/Compendium/components/spells/SpellLink.js";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
 import { InspectionConditions } from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
-import { EntrySections, type EntryAnnotator } from "../../Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
+import { EntrySections, SpellLinks, type EntryAnnotator } from "../../Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
 import type { PrintedHit } from "../../Shared/printedDamage.js";
 import { actionLabel, numberedAction } from "./actionNumbers.js";
 import { rollDie } from "../../Shared/dice.js";
@@ -34,8 +35,8 @@ const details = new Set(["Skills", "Gear", "Senses", "Languages", "Proficiency B
  * `onOpenDamage` turns the numbers of the creature's actions into controls, and `onUse` gives each action or trait that can be
  * worked out, and each block of spells, its Use by the name. A block of several spells leaves the choice to the picker. Only the GM's running board passes them.
  */
-export function CreatureReader({ entity, turnMarks, onOpenDamage, onUse }: {
-  entity: DnD5eEntity; turnMarks?: ReactNode; onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick?: UsePick) => void;
+export function CreatureReader({ entity, choosingUse, turnMarks, onOpenDamage, onUse }: {
+  entity: DnD5eEntity; choosingUse?: boolean; turnMarks?: ReactNode; onOpenDamage?: (hit: PrintedHit) => void; onUse?: (pick?: UsePick) => void;
 }) {
   const pc = entity.role === "pc";
   const roles = chosen(entity.catalog?.roles);
@@ -63,7 +64,9 @@ export function CreatureReader({ entity, turnMarks, onOpenDamage, onUse }: {
       </div>
       {turnMarks && <div className={styles.turn}>{turnMarks}</div>}
       <InspectionConditions />
-      {!pc && <StatBlock entity={entity} revealing={revealing} onOpenDamage={onOpenDamage} onUse={onUse} onRoll={roll} />}
+      {!pc && <SpellLinks.Provider value={choosingUse ? undefined : renderSpellLink}>
+        <StatBlock entity={entity} revealing={revealing} onOpenDamage={onOpenDamage} onUse={onUse} onRoll={roll} />
+      </SpellLinks.Provider>}
       {!pc && onOpenDamage && <output className={styles.strip}>{rolled && <AttackResult {...rolled} />}</output>}
     </div>
   );

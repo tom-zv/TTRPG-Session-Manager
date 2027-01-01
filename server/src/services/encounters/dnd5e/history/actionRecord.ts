@@ -112,7 +112,7 @@ export interface NewAction extends ActionRun, EncounterOperation {
     label: string;
     /** The player whose request the GM applied, whom that request named and what it asked for. The rest of the use is never
      * told to players. */
-    approval?: { requestedBy: number; targets: number[]; label: string };
+    approval?: { requestedBy: number; targets: number[]; label: string; amountsChanged?: true };
     /** Everyone the use touched or tested. */
     targets: number[];
     /** Offered temporary HP, whether they took it or kept their own. */

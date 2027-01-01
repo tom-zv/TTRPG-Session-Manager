@@ -8,6 +8,7 @@ import { isUnchosen, variantsOf } from "shared/domain/encounters/dnd5e/useAction
 import type { UsePayment } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
+import { titleCase } from "../Effects/effectText.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { AddedResults } from "./AddedResults.js";
 import { InDrawer, Panel } from "./Panel.js";
@@ -139,7 +140,7 @@ export function UseForm(props: FormProps & { back?: () => void }) {
   // The drawer closes, Cancel starts over, and a third way out would be one too many.
   const inDrawer = useContext(InDrawer);
   const { targets, actor, use, proposal, reviewing, sending, blocked, pending, steps, bound, isGm, spent } = form;
-  const name = bound?.name ?? proposal?.name ?? "Use a spell or ability";
+  const name = bound?.owner?.kind === "spell" ? titleCase(bound.name) : bound?.name ?? proposal?.name ?? "Use a spell or ability";
   const above = [memberLabel(actor, isGm), bound && (bound.level ? `Level ${bound.castLevel}` : bound.owner?.kind === "spell" ? "Cantrip" : undefined)].filter(Boolean).join(" · ");
   const aside = !targets.held && !use.returning && <Button variant="ghost" size="sm" onClick={() => targets.dismiss(undefined, true)}>Set aside</Button>;
   if (reviewing && use.returning) return <Panel title={`Return ${name}`} above={above} close={targets.cancel} footer={<div className={s.actions}>

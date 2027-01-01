@@ -54,6 +54,9 @@ test("a potion on somebody else is used up, marks the bonus action, and one Undo
   const drink = await t.useItem("drink", { rows: [t.row(ORIN)], totals: [{ step: 0, result: 0, amount: 7 }] });
   const operation = await t.accept(drink);
   expect([(await t.member(ORIN)).currentHp, await t.bag()]).toEqual([12, [["Red Draught", 2], ...FULL.slice(1)]]);
+  expect((await t.entry(operation, t.gm))!.correction).toMatchObject({ outcomes: expect.arrayContaining([
+    expect.objectContaining({ kind: "item", subject: "Red Draught", after: true }),
+  ]) });
   expect(await t.apply(drink)).toEqual({ success: true, recovered: true });
   // The other player reads what it healed. What Lin carries stays unnamed, as a feature's name does.
   const read = await t.historyText(t.sam, { mine: 0 });

@@ -138,10 +138,15 @@ export function fireball(changes: Partial<ActionProposal> = {}, intent: Partial<
 }
 
 /** The board they join. With `held`, Neris already concentrates on that spell for the Orc, cast at level 4, or with `ended` has just lost it. `turn`: whose it is. She has every condition of `conditions`, and spent `spent` since her turn began, or with `thisTurn` in the one being played. `onSheet`: a condition her sheet brought. */
-export function board(held?: string, tempHp = 0, { conditions = [], buried = [], nextId, turn = PC, ended = false, spent = {}, thisTurn = false, onSheet, drained = [] }: { /** What the Orc used of its stat block, or a mark and what it went on. */ drained?: (string | [string, string])[]; onSheet?: string; thisTurn?: boolean; ended?: boolean; spent?: Record<string, string>; conditions?: StandardCondition[]; buried?: number[]; nextId?: number; turn?: number } = {}) {
+export function board(held?: string, tempHp = 0, { raging, conditions = [], buried = [], nextId, turn = PC, ended = false, spent = {}, thisTurn = false, onSheet, drained = [] }: { /** What the Orc used of its stat block, or a mark and what it went on. */ drained?: (string | [string, string])[]; raging?: number; onSheet?: string; thisTurn?: boolean; ended?: boolean; spent?: Record<string, string>; conditions?: StandardCondition[]; buried?: number[]; nextId?: number; turn?: number } = {}) {
   const encounterState = state(3, { id: 7, version: 41, currentTurn: turn - PC, initiativeOrder: [PC, GOBLIN, ORC], nextInstanceId: 6,
     entityStates: [entity({ ...copy(PC), maxHp: 40, currentHp: 33, tempHp }), entity({ ...copy(GOBLIN), maxHp: 40, currentHp: 40 }),
       entity({ ...copy(ORC), maxHp: 40, currentHp: buried.includes(ORC) ? 0 : 40, inGrave: buried.includes(ORC) })] });
+  if (raging !== undefined) {
+    const roster = rosterState(encounterState);
+    encounterState.effects = changeEffects(normalizeEffects(roster), roster, { type: "apply", source: raging,
+      targets: [{ instanceId: raging }], preset: { name: "Rage", endsWhen: ["sourceIncapacitated"] } })!;
+  }
   if (onSheet) encounterState.effects = seedEffectCarry(normalizeEffects(rosterState(encounterState)), PC, [{ id: onSheet as never, name: onSheet }]);
   if (held) {
     const roster = rosterState(encounterState);

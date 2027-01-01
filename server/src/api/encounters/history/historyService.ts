@@ -562,7 +562,9 @@ async function getUseReceipt(scope: Scope, runId: string, useId: string): Promis
     const action = await actionModel.findUse({ encounterId, runId }, useId, corePool);
     if (!action || (action.actorUserId !== user.id && action.actionUse?.approval?.requestedBy !== user.id)) return { saved: false };
     const { operationId, version, isEffective } = action;
-    return { saved: true, operationId, version, isEffective };
+    const approval = action.actionUse?.approval;
+    return { saved: true, operationId, version, isEffective,
+      ...(approval?.requestedBy === user.id && approval.amountsChanged && { amountsChanged: true }) };
   });
 }
 

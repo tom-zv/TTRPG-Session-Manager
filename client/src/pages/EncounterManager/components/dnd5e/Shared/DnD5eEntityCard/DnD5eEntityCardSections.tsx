@@ -1,4 +1,5 @@
 import { ArmorValue } from "src/pages/Compendium/components/ArmorCard/ArmorCard.js";
+import { capitalize } from "src/utils/text.js";
 import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
 import React, { createContext, useContext, useMemo } from "react";
 import type {
@@ -406,7 +407,7 @@ const SpellListLine: React.FC<SpellListLineProps> = ({ label, spells }) => {
         <React.Fragment key={`${index}-${spell.name}`}>
           {index > 0 && ", "}
           <span className={styles.spellListSpells}>
-            {linked ? <SpellLink name={spell.name} source={spell.source} spellId={spell.spellId} note={spell.note} /> : spell.name}
+            {linked ? <SpellLink name={spell.name} source={spell.source} spellId={spell.spellId} note={spell.note}>{capitalize(spell.name)}</SpellLink> : capitalize(spell.name)}
           </span>
           {spell.note && <span className={styles.spellNote}> ({spell.note})</span>}
         </React.Fragment>

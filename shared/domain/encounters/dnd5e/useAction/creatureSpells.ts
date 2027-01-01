@@ -75,6 +75,11 @@ export interface UseCounter {
   capacity: number;
 }
 
+/** The counter of the list itself, before a higher slot is chosen in the form. */
+export function listedCounter(row: ListedSpell) {
+  return creaturePayments(row, row.level?.level ?? 1)[0]?.counter;
+}
+
 export interface CreaturePayment {
   casting: PcCastingPayment;
   label: string;

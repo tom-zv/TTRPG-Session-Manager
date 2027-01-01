@@ -289,14 +289,35 @@ test("targets picked on the board first are those of the creature's action", asy
   await waitFor(() => expect(used()).toMatchObject([{ intent: { actor: copy(GOBLIN), payment: { kind: "none" }, rows: [{ target: copy(ORC), outcome: "landed" }] } }]));
 });
 
-test("the creature whose stat block is open casts, off its turn, from the list of its spells", async () => {
-  board(undefined, 0, { drained: [counterKind("Spellcasting · Level 3 slot"), counterKind("Spellcasting · Level 3 slot")] });
+test("a linked effect in Use opens the effect review with the creature as source", async () => {
+  const effect = { kind: "library", id: 42, revision: 3, preset: { name: "Mill Rot" } };
+  server.use(
+    http.get("/api/dnd5e/effects", () => json([effect])),
+    http.get("/api/dnd5e/effects/suggestions/203", () => json([{ effect, matchedSources: [], snapshot: { saves: [] } }])),
+  );
   const { user } = open("gm");
   await user.click(await screen.findByRole("button", { name: "Orc" }));
   await user.click(await screen.findByRole("button", { name: "Use Spellcasting" }));
-  await user.click(await screen.findByRole("button", { name: /^Fireball.*Spellcasting · Level 3/ }));
+  await user.click(await screen.findByRole("button", { name: /Mill Rot.*Effect/ }));
+  expect(await screen.findByRole("heading", { name: "Mill Rot" })).toBeVisible();
+  expect(screen.getByLabelText("Effect source")).toHaveDisplayValue("Orc");
+});
+
+test("the creature whose stat block is open casts, off its turn, from the list of its spells", async () => {
+  const { source } = fireball().intent;
+  if (source.kind !== "spell" || !source.spell) throw new Error("Missing spell");
+  const spell = { id: source.spell.id, name: "Fireball", aliases: [], source: "TEST" };
+  server.use(http.get("/api/dnd5e/spells", () => json({ spells: [spell] })));
+  board(undefined, 0, { drained: [counterKind("Spellcasting · Level 3 slot"), counterKind("Spellcasting · Level 3 slot")] });
+  const { user } = open("gm");
+  await user.click(await screen.findByRole("button", { name: "Orc" }));
+  expect((await screen.findAllByRole("button", { name: "Fireball" })).length).toBeGreaterThan(0);
+  await user.click(await screen.findByRole("button", { name: "Use Spellcasting" }));
+  await user.click(await screen.findByRole("button", { name: /^Fireball.*Spellcasting · Level 3 · 0 left/ }));
   const form = await formOf("Fireball");
   expect(form.getByText("Orc · Level 3")).toBeVisible();
+  // A shorter form can uncover the stat block under a stationary pointer.
+  expect(screen.queryByRole("button", { name: "Fireball" })).toBeNull();
   // Nothing is left of it, which is said and stops nobody.
   expect(form.getByText("Level 3 slot · 0 left")).toBeVisible();
   expect(form.getByText("Level 3 slot: none left")).toBeVisible();
@@ -363,7 +384,7 @@ test("one tap gives back what the creature used, and the board's Use starts from
   board(undefined, 0, { drained: [counterKind("Old Staff · 1/day")] });
   const { user } = open("gm");
   await user.click(await screen.findByRole("button", { name: "Orc" }));
-  await user.click(await screen.findByRole("button", { name: "Give back Old Staff · 1/day, 1 used" }));
+  await user.click(await screen.findByRole("button", { name: "Give back Old Staff · 1/day, 1 of 1 used" }));
   await waitFor(() => expect(requests().flatMap(row => row.requestedEvents)).toMatchObject([{ type: "setSpend", values: { targetId: ORC, kind: counterKind("Old Staff · 1/day"), used: false, seen: { start: 0, count: 1 } } }]));
   // Neris is on turn, and the Orc is read.
   await user.keyboard("{Control>}");
@@ -424,12 +445,12 @@ test.each(["conflict", "lost reply"])("Apply wins a race with Withdraw (%s) and 
       table.proposals = [];
       return failure === "conflict" ? new Response(null, { status: 409 }) : Response.error();
     }),
-    http.get(`/api/dnd5e/encounters/7/history/${RUN}/uses/${useId}`, () => json({ saved: true, operationId: "fireball", version: 42, isEffective: true })),
+    http.get(`/api/dnd5e/encounters/7/history/${RUN}/uses/${useId}`, () => json({ saved: true, operationId: "fireball", version: 42, isEffective: true, amountsChanged: true })),
   );
   const { user } = open("desktop");
   await user.click(await screen.findByRole("button", { name: "View Fireball" }));
   await user.click(await screen.findByRole("button", { name: "Withdraw" }));
-  expect(await screen.findByText(/· Applied/)).toBeVisible();
+  expect(await screen.findByText(/· Applied · GM adjusted amounts/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
 });
 
@@ -650,7 +671,7 @@ const block = (name: string, changes: object) => server.use(http.post("/api/dnd5
 
 test("the save after a hit starts with whoever was hit, and what nobody ticked is said beside Apply and not among what it leaves", async () => {
   block("Goblin", { actions: [claw, { name: "Multiattack", description: "It makes two Claw attacks.", actionType: "action" }] });
-  board(undefined, 0, { turn: GOBLIN });
+  board(undefined, 0, { turn: GOBLIN, raging: ORC });
   const { user } = open("gm");
   await user.click(await screen.findByRole("button", { name: "Goblin" }));
   await user.click(await screen.findByRole("button", { name: "Use Claw" }));
@@ -664,6 +685,7 @@ test("the save after a hit starts with whoever was hit, and what nobody ticked i
   await user.click(save.getByRole("checkbox", { name: /Paralyzed, if/ }));
   expect(form.queryByText(/^Without/)).toBeNull();
   expect(form.getByText("Claw", { selector: "strong" }).parentElement).toHaveTextContent("Paralyzed");
+  expect(save.getByText(/Paralyzed · Ends Rage/)).toBeVisible();
   // The GM can name somebody else, and that stays.
   await choose(user, save, "Orc", pc.name);
   expect(save.queryByRole("group", { name: "Orc" })).toBeNull();

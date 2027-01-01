@@ -89,8 +89,8 @@ export const fighter: ClassUses = {
   "classFeature:second wind|fighter|xphb|1|xphb": [secondWind],
   "classFeature:second wind|fighter|phb|1|phb": [secondWind],
   "classFeature:second wind|warrior sidekick|tce|2|tce": [secondWind],
-  "classFeature:action surge|fighter|xphb|2|xphb": [actionSurge("On your turn, and once a turn. Not for the Magic action.")],
-  "classFeature:action surge|fighter|phb|2|phb": [actionSurge("On your turn, and once a turn.")],
+  "classFeature:action surge|fighter|xphb|2|xphb": [actionSurge("Take one more action, once on your turn. Not for the Magic action.")],
+  "classFeature:action surge|fighter|phb|2|phb": [actionSurge("Take one more action, once on your turn.")],
 
   "subclassFeature:survivor|fighter|xphb|champion|xphb|18|xphb": [rally],
   "subclassFeature:survivor|fighter|phb|champion|phb|18|phb": [rally],

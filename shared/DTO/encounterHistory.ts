@@ -52,6 +52,7 @@ export type OutcomeKind =
   /** What is left of a pool on a character's sheet, which `subject` names. Only for those who may read that sheet. */
   | "resource"
   /** For the GM. A pool that a rewind or its Redo leaves alone: what is left of it on both sides, null once it is gone from the sheet. */
+  | "item"
   | "keptResource"
   /** Whether it is spent (`subject` says what: an action, bonus action or reaction), held, active, asked for or owed. True on both sides means that it reads differently.
    * An effect that a turn ended, or that is back with it, is `active` or `ended`. */
@@ -191,4 +192,4 @@ export interface HistoryAction {
 /** The submitter can check a lost acknowledgement without opening private history. */
 export type ActionUseReceipt =
   | { saved: false }
-  | { saved: true; operationId: string; version: number; isEffective: boolean };
+  | { saved: true; operationId: string; version: number; isEffective: boolean; amountsChanged?: true };

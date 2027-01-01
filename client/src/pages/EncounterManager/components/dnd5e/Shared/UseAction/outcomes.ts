@@ -1,12 +1,13 @@
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { LIFE_NAMES } from "shared/domain/dnd5e/useRulesText.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
-import { activeConditions, keptOff, recipientEffect, spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { activeConditions, endings, keptOff, recipientEffect, spellRiders } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { defenseSources } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { ownConditions } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { damageRulingChoices, resolveDamage } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcConditions.js";
 import { effectOf, type BoundUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { EffectPick, TypedAmount } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -141,6 +142,11 @@ export function outcomeOf(rows: readonly ResolvedRow[], member: DnD5eEntity, { b
         ? (member.conditionImmunities ?? []).map(rule => ({ name: rule.conditionName, note: rule.conditionNote })) : [], preset);
       const left = conditions.map(row => row.name).filter(name => immune || !suppress.includes(name));
       parts.push(`${immune ? "Immune to " : ""}${left.length ? list.format(left.map(titleCase)) : preset?.name ?? use.name}`);
+      if (isGm && !immune && left.some(name => isIncapacitatingCondition({ name }))) {
+        const stopped = board.effects?.applications.filter(app => app.source === member.instanceId
+          && app.recipients.some(row => endings(app, row).includes("sourceIncapacitated")));
+        if (stopped?.length) parts.push(`Ends ${list.format(unique(stopped.map(app => shownEffectName(board.viewer, board.members, app))))}`);
+      }
     }
     const names = [...unique(ends.flatMap(end => end.conditions ?? [])).map(titleCase),
       ...endOptions(board, member.instanceId).filter(({ pick }) => ends.some(end => !end.conditions && end.applicationId === pick.applicationId && end.recipientId === pick.recipientId)).map(({ name }) => name)];

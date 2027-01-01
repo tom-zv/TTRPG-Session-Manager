@@ -87,7 +87,11 @@ const isEffect = (effect: LastingEffect | Record<string, PartRules>): effect is 
 /** `effect`: what it leaves, or by name the parts of it, of which a result or the GM picks one. */
 export const use = (steps: UseStep[], effect?: LastingEffect | Record<string, PartRules>, note?: string): ActionUse => ({
   steps,
-  ...(effect && { effect: isEffect(effect) ? effect : { duration: manual, variants: Object.entries(effect).map(([name, rules]) => ({ key: keyOf(name), name, rules })) } }),
+  ...(effect && { effect: isEffect(effect) ? effect : { duration: manual, variants: Object.entries(effect).map(([name, rules]) => ({
+    key: keyOf(name), name: name === "Success immunity" ? "Immunity" : name,
+    rules: name === "Success immunity" && rules.reminders
+      ? { ...rules, reminders: rules.reminders.map(row => ({ ...row, context: "apply" as const })) } : rules,
+  })) } }),
   ...(note !== undefined && { note }),
 });
 /** A creature that comes back after its death: how is the GM's to know, so the effect says nothing of it. */

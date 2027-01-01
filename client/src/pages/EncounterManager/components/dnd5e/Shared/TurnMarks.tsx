@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { listedCounter, listedSpells } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { flipSpend, spendLabel, spendSeen, spendStatus, TURN_KINDS, usedCounters, type SpendMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { LiveEncounterController } from "../LiveEncounter/useLiveEncounterController.js";
 import { reactionRestriction } from "./Reactions/reactionRestriction.js";
@@ -16,6 +17,7 @@ export function TurnMarks({ controller, member }: { controller: LiveEncounterCon
   const restriction = reactionRestriction(encounter.effects, member.instanceId);
   // Only the GM's board has them. One tap gives one back, as after a rest or a recharge.
   const used = usedCounters(encounter, member);
+  const counters = used.length ? listedSpells(member).map(listedCounter) : [];
   const locked = !mayMark || pending || !!marking || uses.locked || targets?.paused;
   const send = (mark: SpendMark) => {
     setPending(true);
@@ -44,10 +46,14 @@ export function TurnMarks({ controller, member }: { controller: LiveEncounterCon
         : <span role="status">No answer. Reading the board again…</span>)}
     </div>
     {used.length > 0 && <div role="group" aria-label="Used from the stat block" className={styles.marks}>
-      {used.map(({ kind, count }) => <button key={kind} type="button" className={styles.mark} disabled={locked}
-        aria-label={`Give back ${spendLabel(kind)}, ${count} used`} title="Give one back"
-        onClick={event => { if (event.detail < 2 && actions) send({ targetId: member.instanceId, kind, used: false, seen: spendSeen(encounter, member, kind) }); }}>
-        {spendLabel(kind)}<small> {count} used</small></button>)}
+      {used.map(({ kind, count }) => {
+        const total = counters.find(counter => counter?.kind === kind)?.capacity;
+        const amount = total === undefined ? count : `${count} of ${total}`;
+        return <button key={kind} type="button" className={styles.mark} disabled={locked}
+          aria-label={`Give back ${spendLabel(kind)}, ${amount} used`} title="Give one back"
+          onClick={event => { if (event.detail < 2 && actions) send({ targetId: member.instanceId, kind, used: false, seen: spendSeen(encounter, member, kind) }); }}>
+          {spendLabel(kind)}<small> {amount} used</small></button>;
+      })}
     </div>}
   </>;
 }

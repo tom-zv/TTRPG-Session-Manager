@@ -40,7 +40,7 @@ export function PlayerProposals({ controller, board }: { controller: LiveEncount
       </div>;
     })}
     {applied && <div key={applied.useId} className={styles.request} role="status">
-      <span><strong>{applied.name}</strong> · Applied</span>
+      <span><strong>{applied.name}</strong> · Applied{applied.amountsChanged && " · GM adjusted amounts"}</span>
       <Button size="sm" variant="ghost" onClick={() => { dismiss(); controller.showActivity(); }}>Activity</Button>
       <Button size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
     </div>}
@@ -52,7 +52,12 @@ export function PlayerProposals({ controller, board }: { controller: LiveEncount
  * Only the latest keeps a line. A fight's worth of them would push the board and the sheet off a phone, and Activity lists them all. */
 function useApplied({ encounterId, runId }: ProposalBoard, own: ActionProposal[], fresh: boolean) {
   const seen = useRef(new Map<string, ActionProposal>());
-  const [applied, setApplied] = useState<ActionProposal>();
+  const [applied, setApplied] = useState<{ useId: string; name: string; amountsChanged?: true }>();
+  useEffect(() => {
+    if (!applied) return;
+    const timer = window.setTimeout(() => setApplied(undefined), 8000);
+    return () => window.clearTimeout(timer);
+  }, [applied]);
   const run = useRef(runId);
   /** Kept after a dismissal: receipts can arrive out of order, and an older one never takes the line back. */
   const latest = useRef(-1);
@@ -71,7 +76,7 @@ function useApplied({ encounterId, runId }: ProposalBoard, own: ActionProposal[]
       void getUseReceipt(encounterId, runId, useId).then(receipt => {
         if (!receipt.saved || !receipt.isEffective || run.current !== runId || receipt.version <= latest.current) return;
         latest.current = receipt.version;
-        setApplied(row);
+        setApplied({ useId, name: row.name, amountsChanged: receipt.amountsChanged });
       }, () => {});
     }
     for (const row of own) seen.current.set(row.useId, row);

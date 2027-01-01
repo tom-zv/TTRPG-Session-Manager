@@ -184,6 +184,17 @@ test("modified clicks intercept embedded actions, and typing or a tray owns its 
   expect(requests()).toHaveLength(0);
 });
 
+test("automatic damage on the acting creature alone starts and stays unattributed", async () => {
+  const snapshot = fight();
+  snapshot.currentTurn = 0;
+  const user = await board(snapshot);
+  button("Seren").focus();
+  await user.keyboard("d3");
+  expect(button("Source · Unattributed")).toBeVisible();
+  await user.click(await ready());
+  expect(request()).toMatchObject(reviewed([0], "3", { kind: "unknown" }));
+});
+
 test("cancel and apply restore the original three picks and focus, guarding only automatic self-damage", async () => {
   const snapshot = fight();
   snapshot.currentTurn = 0;
