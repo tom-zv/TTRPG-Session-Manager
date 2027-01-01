@@ -1,4 +1,3 @@
-import type { EffectPreset } from "shared/DTO/effects/types.js";
 import type { PcBuild, PcConflictReason, PcPlayState, PcPoolId, PcPoolView, PcRevisions, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { WinterWalker } from "shared/DTO/pcSheets/winterWalker.js";
 import { beastFeature, winterBranch, type BeastPrintings } from "./pcBeastAwards.js";
@@ -102,14 +101,3 @@ export function payHaunt(play: PcPlayState, pools: readonly PcPoolView[], haunt:
   setPoolSpent(spent, pool, pcPoolUsed(spent, pool) + 1);
   return { ...play, spent };
 }
-
-/** Applied after the mark, so that it is bound to that very casting: a move keeps it, and every end of the spell ends it. */
-export const hauntEffect: EffectPreset = {
-  name: "Frozen Haunt", concentration: false, duration: { kind: "manual" }, endsWhen: ["sourceConcentrationEnds"],
-  reminders: [
-    { context: "apply", text: "Each creature of your choice within 15 feet takes 2d4 Cold damage now." },
-    { context: "start", text: "Each creature of your choice within 15 feet takes 2d4 Cold damage." },
-    { context: "active", text: "Immune to Cold damage and to the Grappled, Prone and Restrained conditions. Creatures and objects are Difficult Terrain to you." },
-    { context: "end", text: "Ending your turn inside a creature or an object deals 1d10 Force damage to you." },
-  ],
-};

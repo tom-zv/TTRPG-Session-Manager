@@ -252,6 +252,11 @@ async function tryAll(app: Awaited<ReturnType<typeof importedClass>>, uses: read
       const own = await usesOf(sheet, key).catch((error: Error) => { failed[key] = error.message; return []; });
       for (const held of own) {
         try {
+          if (held.use.onCast) {
+            // pcWinterWalker.int exercises the cast, its payment and the active form together.
+            expect(offeredUses(sheet).some(main => main.use === held.use)).toBe(false);
+            continue;
+          }
           const mains = held.use.with === undefined ? [held] : offeredUses(sheet).filter(main => extrasOf(sheet, main).some(extra => extra.feature.id === held.feature.id && extra.use.key === held.use.key));
           if (!mains.length) throw new Error(`not opened: the character has no use ${held.use.with} to choose it with`);
           for (const main of mains) await useAndUndo(t, main, main === held ? [] : [held]);

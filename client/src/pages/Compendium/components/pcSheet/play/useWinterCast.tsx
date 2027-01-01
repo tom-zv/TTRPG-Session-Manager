@@ -65,7 +65,7 @@ export function useWinterCast(spell: PcSpellView | undefined, onBoard: boolean, 
         {formLost && <span role="alert">{haunt ? "That payment" : "Frozen Haunt"} is no longer available. Choose again.</span>}
         {haunt && !payments.length && <span>Used until a Long Rest. Needs a level 4+ slot.</span>}
         {form && <span>Creatures of your choice within 15 feet take 2d4 Cold damage now and at the start of each of your later turns.
-          {onBoard ? " The form ends with the spell." : " The form is not shown. It ends with the spell."}</span>}
+          {onBoard ? " Open Frozen Haunt on the board and choose When triggered for the first damage. The cast pays for the form. It ends with the spell." : " The form is not shown. It ends with the spell."}</span>}
       </label>}
     </div>,
   };

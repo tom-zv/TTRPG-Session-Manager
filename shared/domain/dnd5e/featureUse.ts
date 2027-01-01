@@ -14,6 +14,8 @@ export interface FeatureUse extends UseRules {
   name: string;
   /** Only available while this answer is selected on the feature. */
   branch?: PcCatalogBranch;
+  /** This form starts only as part of the named cast, which also pays for it. */
+  onCast?: "huntersMark";
   timing?: Exclude<PcTiming, "other">;
   /** Absent: it costs nothing. An extra never does: the use it goes with pays. */
   cost?: UseCost;
@@ -92,7 +94,7 @@ const extraAlone: Check = (value, path) => {
 
 const use = object({
   key: useKey, name: useText(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
-  branch: optional(object({ groupId: useKey, alternativeId: useKey })),
+  onCast: optional(oneOf("huntersMark")), branch: optional(object({ groupId: useKey, alternativeId: useKey })),
   cost: optional(cost), limit: optional(oneOf("turn")), limitName: optional(useText(FEATURE_USE_LIMITS.name)), replaces: optional(useKey), with: optional(useKey),
   concentration: optional(oneOf(true)), endsConcentration: optional(oneOf(true)), ...fields,
 }, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...pricedContent(value, path),

@@ -3,7 +3,8 @@ import type { EffectChange } from "shared/domain/encounters/dnd5e/combat/applica
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { pcIncapacitated } from "shared/domain/encounters/dnd5e/pcConditions.js";
-import { hauntEffect, winterCast } from "shared/domain/encounters/dnd5e/pcWinterWalker.js";
+import { castForm } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { winterCast } from "shared/domain/encounters/dnd5e/pcWinterWalker.js";
 import { markCopy, markEffect } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { FOE_SLAYER_LEVEL, hasFoeSlayer } from "shared/domain/encounters/dnd5e/pcRangerFocus.js";
 import { slotMark, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -12,7 +13,7 @@ import { itemPayment } from "./itemPayments.js";
 import { publicRecall, reactionCast } from "./pcReactionCast.js";
 import { reactionPayment, type PaidReaction } from "./pcReactionUse.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
-import { readRangerPrintings, type PcSheetRow } from "./pcSheetModel.js";
+import { readPcCatalogLinks, readRangerPrintings, type PcSheetRow } from "./pcSheetModel.js";
 import { commandOnLockedSheet } from "./pcSheetService.js";
 
 type CastRequest = Extract<DnD5eEncounterEvent, { type: "useCast" }>["values"];
@@ -63,8 +64,17 @@ export async function payForCast(
   // An operation has to change the board. The sheet's own cast pays for one that does not.
   if (!events.length) throw new Error("This cast changes nothing on the board. Review it and try again.");
   // The board shows the form beside the spell it lasts for, so without a mark there it stays at the table.
-  const form: EffectChange | undefined = quarryId !== undefined && command.kind === "cast" && command.winter?.haunt !== undefined
-    ? { type: "apply", source: targetId, preset: hauntEffect, targets: [{ instanceId: targetId }] } : undefined;
+  let form: EffectChange | undefined;
+  if (quarryId !== undefined && command.kind === "cast" && command.winter?.haunt !== undefined) {
+    // The award owns the free counter even if a slot paid this time. A second copy cannot supply the form.
+    const pool = input.build.pools.find(row => row.id === input.winterWalker?.haunt);
+    const id = pool?.source.catalogId;
+    const feature = pool && input.build.features.find(row => row.source.catalogId === id && row.poolIds?.includes(pool.id));
+    const option = id && (await readPcCatalogLinks(db, [id], viewer)).rows[0];
+    const rules = feature && option && option.uses && castForm(input, feature, { id: option.id, revision: option.revision, uses: option.uses }, "huntersMark");
+    if (!rules) throw new Error("Frozen Haunt is unavailable. Check its catalog entry or cast without the form.");
+    form = { type: "apply", source: targetId, ...rules, targets: [{ instanceId: targetId }] };
+  }
   const { pools, costs } = command.kind === "cast" ? reactionPayment(result, command.payment, command.winter?.haunt) : reactionPayment(result);
   if (charge && command.payment.kind === "charges") costs.push({ kind: "pool", label: "Charge", amount: command.payment.amount });
   const cast = row.play ? reactionCast(input.play, row.play, input.revisions.build) : undefined;

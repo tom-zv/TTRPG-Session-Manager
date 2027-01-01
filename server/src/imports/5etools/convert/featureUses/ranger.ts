@@ -159,9 +159,9 @@ export const ranger: ClassUses = {
     steps: [saves("wis", one, effect)], effect: { duration: next("source", "end"), ...impose("stunned"), ...change(speedLimit(0, "stunned")) },
   }],
   "subclassFeature:frozen haunt|ranger|xphb|winter walker|frhof|15|frhof": [{
-    key: "frozen-haunt", name: "Frozen Haunt", cost: { pool: "frozen-haunt", amount: 1 },
-    note: "With a cast of Hunter's Mark. Cast that first, so that the form ends with it. The Cold damage is for those you choose within 15 feet. A level 4+ slot buys another use: mark it paid.",
-    steps: [gives(self, effect), { when: ["cast", "casterTurnStart"], ...gives(some, { kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 2, sides: 4 } } }) }],
+    key: "frozen-haunt", name: "Frozen Haunt", onCast: "huntersMark", cost: { pool: "frozen-haunt", amount: 1 },
+    note: "Choose creatures within 15 feet. Use the trigger once on adopting the form and the turn start on each later turn. The cast already paid for the form.",
+    steps: [gives(self, effect), { when: ["trigger", "casterTurnStart"], ...gives(some, { kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 2, sides: 4 } } }) }],
     effect: {
       duration: manual, ...whileConcentrating(), ...defend({ immune: ["cold"], conditionImmune: ["grappled", "prone", "restrained"] }),
       ...remind("Moves through creatures and objects as Difficult Terrain. Ending a turn inside one deals 1d10 Force damage."),

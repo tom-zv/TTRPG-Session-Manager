@@ -2,12 +2,16 @@ import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import type { EncounterHistory, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { WinterCasting } from "shared/DTO/pcSheets/winterWalker.js";
+import { defensesNow } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
+import { offeredUses } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { castOf, printedSpell, useEvent } from "../../support/useIntent.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import campaignService from "src/api/campaigns/campaignService.js";
+import { encounterRequest } from "../../fixtures/encounters.js";
+import { emitWithAck } from "../../support/socket.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
 import { createPlayer } from "../../support/factories.js";
 import { asToken } from "../../support/http.js";
@@ -89,6 +93,41 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
     expect(await t.now()).toMatchObject({ tempHp: 18, marks: [applied(t.goblin, 480)], spent: [["Favored Enemy", 1], ["Level 3 spell slots", 2]] });
   });
 
+  test("the cast alone starts Frozen Haunt and its two damage moments spend nothing more", async () => {
+    const app = await winterHunt();
+    const t = await table(app);
+    const sheet = await app.read();
+    expect(offeredUses(sheet).map(row => row.use.key)).not.toContain("frozen-haunt");
+    const command = withRoll(await t.free(), 6, { haunt: await haunt(app) });
+    const { version } = await t.stored();
+    const request = encounterRequest([{ type: "useCast", values: { targetId: 0, command, quarryId: t.goblin, spends: await t.takes() } }],
+      { encounterId: t.encounterId, baseVersion: version });
+    const send = () => emitWithAck(t.owner.socket, "encounter:request", request);
+    expect(await send()).toEqual({ success: true });
+    const applied = await t.now();
+    expect(await send()).toEqual({ success: true }); // Lost reply, identical operation.
+    expect(await t.now()).toEqual(applied);
+    expect((await t.stored()).version).toBe(version + 1);
+    await t.refused(() => t.cast(command, t.goblin, {}, version));
+    const [quarry, form] = await t.marks();
+    expect(form).toMatchObject({ boundTo: quarry.id, active: { owner: { kind: "feature", key: "frozen-haunt" } } });
+    const defenses = defensesNow(sheet.calculated.defenses, await t.effects(), 0);
+    expect(defenses.immune.map(row => row.value)).toContain("cold");
+    expect(defenses.conditionImmune.map(row => row.value)).toEqual(expect.arrayContaining(["grappled", "prone", "restrained"]));
+    const ogre = async () => (await t.stored()).entityStates.find(row => row.instanceId === t.ogre)!;
+    const target = { instanceId: t.ogre, templateId: (await ogre()).templateId };
+    for (const moment of ["trigger", "casterTurnStart"] as const) {
+      const event = await useEvent(t.encounterId, { instanceId: 0, templateId: app.id }, {
+        source: { kind: "laterStep", applicationId: form.id, moment }, payment: { kind: "none" },
+        rows: [{ step: 1, target }], totals: [{ step: 1, result: 0, amount: 3 }],
+      }, { defenses: [{ step: 1, facts: { targetId: target.instanceId, status: "known", defenses: [] } }] });
+      const hp = (await ogre()).currentHp!;
+      expect(await t.send([event], undefined, true)).toEqual({ success: true });
+      expect((await ogre()).currentHp).toBe(hp - 3);
+      expect(await t.now()).toEqual({ tempHp: 23, marks: [quarry, form], spent: [["Favored Enemy", 1], [HAUNT, 1]] });
+    }
+  });
+
   test("a reviewed hit takes the temporary HP first, and each Undo and Redo returns exactly its own part", async () => {
     const app = await winterHunt();
     const t = await table(app);
@@ -105,6 +144,7 @@ describe.skipIf(!existsSync(pinnedData))("a Winter Walker casts Hunter's Mark", 
       .query({ campaignId: app.campaign.id, sourceId: t.goblin, targetIds: "0" }).expect(200)).body as DamagePreview;
     const [{ recipient, facts }] = draft.recipients;
     if (!draft.source || facts.status !== "known") throw new Error("Expected known defenses");
+    expect(facts.defenses).toContainEqual(expect.objectContaining({ kind: "immunity", damageType: "cold" }));
     const values: DamageRequest = { encounterId: t.encounterId, runId: draft.runId, source: draft.source, mode: "resolved", amount: 25, expression: "25",
       actionSource: { kind: "combatant", instanceId: t.goblin }, recipients: [{ recipient, facts, share: "full" }] };
     const { currentHp } = (await t.stored()).entityStates[0];

@@ -215,7 +215,7 @@ export function heldUses({ build, featureCatalog }: HeldSheet): HeldUse[] {
 
 /** What can be chosen by itself, each with the feature whose earlier version it takes the place of. */
 export function offeredUses(sheet: HeldSheet): (HeldUse & { inPlaceOf?: PcFeature })[] {
-  return heldUses(sheet).filter(({ use }) => use.with === undefined).map(held => {
+  return heldUses(sheet).filter(({ use }) => !use.onCast && use.with === undefined).map(held => {
     const earlier = held.use.replaces === undefined ? undefined : activeFeatures(sheet.build).find(feature => {
       const id = feature.source.catalogId;
       return feature.classId === held.feature.classId && id !== undefined && !!sheet.featureCatalog?.[id]?.uses?.some(use => use.key === held.use.replaces && chosenUse(feature, use));
@@ -268,11 +268,24 @@ function readUse(sheet: PcSheet, { featureId, use: key, option: read }: Omit<Use
   return { ok: true, feature, use, print, needs, owner, rules: withNumbers(use, { dice: print.dice, number }) } as const;
 }
 
+/** A form already authorized and paid for by the cast. Freeze its rules on this effect for the later steps. */
+export function castForm(sheet: PcSheet, feature: PcFeature, option: UsesOption, cast: NonNullable<FeatureUse["onCast"]>) {
+  const use = option.uses?.find(row => row.onCast === cast);
+  if (!use) return;
+  const main = readUse(sheet, { featureId: feature.id, use: use.key, option: { id: option.id, revision: option.revision } }, [option]);
+  if (!main.ok) return;
+  const preset = effectOf(main);
+  const active = activeUse({ owner: main.owner, name: use.name, rules: main.rules, command: null, spends: null,
+    level: 0, castLevel: 0, characterLevel: sheet.calculated.level, modifier: 0, concentration: false });
+  return preset && active && { preset, active };
+}
+
 function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseIntent, options: readonly UsesOption[]): Binding {
   const { payment } = intent, { with: chosen = [] } = source;
   const main = readUse(sheet, source, options);
   if (!main.ok) return main;
   const { use, print, owner } = main;
+  if (use.onCast) return refuse("Choose this form when casting Hunter’s Mark on the encounter sheet.");
   if (use.with !== undefined) return refuse(`${use.name} goes with another use. Choose it there.`);
   const rules: WholeRules = { ...main.rules, ...(use.cost?.per?.hp && { paidByContent: true }) }, parts: ExtraPart[] = [];
   const numbers = { dc: print.dc, attack: print.attack };
