@@ -853,8 +853,9 @@ test("a resistance from effects halves once, is refused when it ended after the 
 test("a surge of Wild Magic halves or doubles what its Sorcerer takes, and Undo gives back just that", async () => {
   const t = await table(), metadata: PcCatalogMetadata = {};
   featureUseGrants("subclassFeature:wild magic surge|sorcerer|xphb|wild magic|xphb|3|xphb", metadata);
-  const surge = metadata.uses!.find(({ key }) => key === "surge")!;
   for (const [variant, damageType, taken] of [["33-36", "poison", 5], ["37-40", "poison", 20], ["93-96", "piercing", 20], ["93-96", "poison", 10]] as const) {
+    // What a row leaves on others too is a use of its own.
+    const surge = metadata.uses!.find(({ effect }) => effect?.variants?.some(({ key }) => key === variant))!;
     const preset = leftPreset({ name: surge.name, category: "Feature", concentration: false }, surge.effect, variant)!;
     await t.gm.send({ type: "effect", values: { type: "apply", source: MIRA, targets: [{ instanceId: MIRA }], preset } });
     expect(await t.submit(t.gm, t.request(await t.review(t.host, SCOUT, roll("10", { amount: 10, damageType }), { [MIRA]: {} })))).toEqual({ success: true });

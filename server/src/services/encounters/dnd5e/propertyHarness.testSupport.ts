@@ -56,10 +56,10 @@ export function runBatches(runs: number) {
   }));
 }
 
-/** Allocation counters only grow, so undo is expected to leave them ahead of the start. */
+/** Allocation counters and the names of who left only grow, so undo is expected to leave them ahead of the start. */
 export function withoutWatermarks(state: DnD5eEncounterState) {
-  const { version, nextInstanceId, turnGeneration, roster, effects, ...rest } = structuredClone(state);
-  void version; void nextInstanceId; void turnGeneration;
+  const { version, nextInstanceId, turnGeneration, formerNames, roster, effects, ...rest } = structuredClone(state);
+  void version; void nextInstanceId; void turnGeneration; void formerNames;
   const { nextGroupId, lastCopyNumber, ...board } = roster ?? {} as NonNullable<typeof roster>;
   void nextGroupId; void lastCopyNumber;
   const { nextId, ...slice } = effects ?? {} as NonNullable<typeof effects>;
