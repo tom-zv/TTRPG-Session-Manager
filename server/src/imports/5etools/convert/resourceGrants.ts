@@ -130,6 +130,12 @@ const channelDivinity = (...from: Array<[level: number, value: number]>): PcCata
 // returns them. PHB pp. 66-67 print Wild Shape in prose: twice between rests, and any number of times from Archdruid (20). It is
 // the class's, as the circles of other books pay with it.
 const PRINTED_CLASS_POOLS: Readonly<Record<string, PrintedClassPool>> = {
+  // WoW: the Soul Fragments of the only Demon Hunter subclass, printed on the class so that the features beside them find the counter.
+  // The Wisdom modifier. The fragment more at levels 13 and 17 is added by hand.
+  "class:demon hunter|wow": {
+    resource: counter("soul-fragments", "Soul Fragments", { kind: "formula", by: "proficiency", factor: 0, ability: "wis", minimum: 1 }),
+    progression: ["classFeature:demon hunter subclass|demon hunter|wow|3|wow"], nested: [],
+  },
   "class:cleric|phb": {
     resource: channelDivinity([2, 1], [6, 2], [18, 3]),
     progression: [2, 6, 18].map(level => `classFeature:channel divinity|cleric|phb|${level}|phb`), nested: [],

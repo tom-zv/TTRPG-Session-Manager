@@ -95,7 +95,7 @@ const PRINTED: Readonly<Record<string, string[]>> = {
   "subclassFeature:clairvoyant combatant|warlock|xphb|great old one|xphb|6|xphb": ["spell DC cha"],
   "classFeature:channel divinity: turn undead|cleric|phb|2|phb": ["spell DC wis"],
   "classFeature:death coil|death knight|wow|1|wow": ["(cha)d8@1", "spell DC cha"],
-  "subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow": ["1d12@3 2d12@15 +wis"],
+  "subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow": ["1d12@3 2d12@15 +wis", "spell DC wis"],
   "classFeature:sear undead|cleric|xphb|5|xphb": ["(wis)d8@5"],
   "subclassFeature:wrath of the sea|druid|xphb|sea|xphb|3|xphb": ["(wis)d6@3", "spell DC wis"],
   "subclassFeature:archer|druid|xphb|stars|xphb|3|xphb": [...WIS_STARS, "Attack wis"],

@@ -172,7 +172,7 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "classFeature:improved death coil|death knight|wow|14|wow": [spellDc("cha")],
   "subclassFeature:runic mastery|death knight|wow|ebon blade|wow|15|wow": [spellDc("cha")],
   // Soul Shatter (15) raises Soul Cleave.
-  "subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow": [byClass(12, [[3, 1], [15, 2]], { plus: "wis" })],
+  "subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow": [byClass(12, [[3, 1], [15, 2]], { plus: "wis" }), spellDc("wis")],
   "classFeature:sear undead|cleric|xphb|5|xphb": [byClass(8, [[5, 1]], { count: "wis" })],
   "subclassFeature:land's aid|druid|xphb|land|xphb|3|xphb": [spellDc("wis")],
   "subclassFeature:wrath of the sea|druid|xphb|sea|xphb|3|xphb": seaSpray(3),

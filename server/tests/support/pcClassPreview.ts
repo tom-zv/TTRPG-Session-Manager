@@ -37,7 +37,7 @@ export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>
   const held = (sheet: PcSheet) => sheet.build.features.map(feature => feature.name);
   const featureOf = (sheet: PcSheet, name: string) => sheet.build.features.find(feature => feature.name === name)!;
   /** The save of what the client's preview sends for these options, each answered as given. */
-  const take = async (items: Item[], answers: Answers = [], build?: (held: PcBuild) => PcBuild, token?: string) => {
+  const take = async (items: Item[], answers: Answers = [], build?: (held: PcBuild) => PcBuild, token?: string, more: object = {}) => {
     const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
       previewAcquire: (base: object, items: object[], answers: object, catalog: object) => Preview };
     const sheet = await made.read();
@@ -65,7 +65,7 @@ export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>
     const editing = items.find(item => item.editChoices);
     const submitted = editing ? { ...next, features: next.features.map(feature => feature.id === editing.featureId
       ? { ...feature, choices: answers.find(([option]) => option.id === editing.option.id)![1] } : feature) } : next;
-    const response = await made.save({ expectedRevision: sheet.revisions.build, build: submitted, acquire }, token);
+    const response = await made.save({ expectedRevision: sheet.revisions.build, build: submitted, acquire, ...more }, token);
     if (response.status !== 200) throw new Error(JSON.stringify(response.body));
     return made.read();
   };
@@ -75,7 +75,10 @@ export async function classWorld(classes: () => ReturnType<typeof pinnedClasses>
     const request = made.levelTo(sheet, klass, to);
     const classes = request.build.classes.map(entry => subclass && !entry.subclass
       ? { ...entry, subclass: { name: subclass.name, catalogId: subclass.id, choices: [] } } : entry);
-    return take([{ option: klass }, ...(subclass ? [{ option: subclass }] : [])], answers, () => ({ ...request.build, classes }));
+    // A Demon Hunter starts at level 3, so a new character needs the GM's word once.
+    const early = klass.name === 'Demon Hunter' && !sheet.build.classes.some(entry => entry.origin.catalogId === klass.id);
+    return take([{ option: klass }, ...(subclass ? [{ option: subclass }] : [])], answers, () => ({ ...request.build, classes }), undefined,
+      early ? { earlyDemonHunter: true } : {});
   };
   const open = (sheet: PcSheet, option: PcCatalogOptionDetail, featureId?: PcFeature['id']) =>
     pcAcquireChoices(option, { build: sheet.build, entity: sheet.entity, classId: ID, featureId, characterLevel: sheet.build.classes[0]?.level ?? 1 })

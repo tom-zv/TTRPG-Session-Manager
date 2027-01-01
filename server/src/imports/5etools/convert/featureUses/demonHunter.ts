@@ -1,0 +1,18 @@
+import { next, remind } from "../effectRules.js";
+import { effect, gives, saves, self, some } from "./martial.js";
+import { one, type ClassUses } from "./shared.js";
+
+// The Warcraft Demon Hunter's own. What it takes from the Ranger is in `ranger.ts`.
+
+export const demonHunter: ClassUses = {
+  "subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow": [{
+    key: "soul-cleave", name: "Soul Cleave", cost: { pool: "soul-fragments", amount: 1 }, limit: "turn",
+    note: "In place of one attack: every creature within 10 feet. The HP you regain: only if one of them failed.",
+    steps: [saves("dex", some, { kind: "damage", damageTypes: ["psychic"], amount: { printed: true } }),
+      gives(self, { kind: "heal", amount: { plus: [{ of: "wis" }] } })],
+  }],
+  "subclassFeature:torment|demon hunter|wow|demon hunter|wow|7|wow": [{
+    key: "aura-of-pain", name: "Torment: Aura of Pain", limit: "turn", note: "When you hit a creature under your Hunter's Mark. In place of Chaos Strike's damage.",
+    steps: [gives(one, effect)], effect: { duration: next("source", "end"), ...remind("Subtracts 1d4 from its next saving throw.") },
+  }],
+};
