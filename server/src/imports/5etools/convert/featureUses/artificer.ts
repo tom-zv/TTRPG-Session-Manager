@@ -1,7 +1,7 @@
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
 import { minutes, next, remind } from "../effectRules.js";
-import { LEVEL, one, type ClassUses } from "./shared.js";
+import { LEVEL, one, spend, type ClassUses } from "./shared.js";
 
 /** As many as the note says. */
 const some: UseTargets = { who: "creatures", count: null };
@@ -55,6 +55,10 @@ const JOLT: FeatureUse = {
 };
 
 export const artificer: ClassUses = {
+  "subclassFeature:guardian|artificer|tce|armorer|tce|15|tce": [
+    spend("guardian", "Guardian", "guardian", "reaction", "At the end of a visible creature’s turn within 30 feet, Huge or smaller. Pull it on a failed Strength save and attack if close enough."),
+  ],
+
   "subclassFeature:dreadnaught|artificer|efa|armorer|efa|3|efa": [{
     key: "giant", name: "Giant Stature", timing: "bonus action", cost: { pool: "giant-stature", amount: 1 },
     steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],

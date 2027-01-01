@@ -68,7 +68,32 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
   test("Ethereal Step is over at the end of the current turn", () => {
     const card = byKey.get("subclassFeature:ethereal step|ranger|phb|horizon walker|xge|7|xge")!.content;
     expect(card.sections[0].text).toMatch(/Bonus Action.*end of (this|the current) turn.*manually/i);
-    expect(card.metadata.uses).toBeUndefined();
+    expect(card.metadata.uses).toMatchObject([{ timing: "bonus action", cost: { pool: "ethereal-step" } }]);
+  });
+
+  test("a class feature with a counter and a reaction can pay it as a reaction", () => {
+    const exceptions = new Set([
+      // Existing sheet reactions handle their own eligibility and payment.
+      "Perfected Armor", "Runic Mastery", "Redirect Attack", "Glorious Defense", "Rebuke the Violent", "Draconic Disciple",
+      "Elemental Rebuke", // The sheet pays, then the use deals damage.
+      "Deflect Attacks", // The sheet marks the reaction. Only a later redirect costs Focus.
+      "Perfected Bond", // Requires a present drake.
+      "One with the Word", // The Wizard panel sets spells aside as part of the payment.
+      "Flash of Genius", // Artificer reaction on EFA. The older TCE card is outside the model.
+      // The counter pays for activation or a different benefit. The later reaction is free.
+      "Storm Rune", "Spirit Totem", "Living Legend", "Noble Scion", "Mobile Flourish", "Spirits from Beyond",
+      // Alternative spell payments are recorded manually.
+      "Double Jump", "Disrupt", "Death's Master",
+    ]);
+    const missing = rows.filter(({ kind, key, name, content: { metadata, sections } }) =>
+      (kind === "classFeature" || kind === "subclassFeature" || kind === "optionalFeature") && !key.includes("|uathemysticclass|")
+      && (metadata.resources?.length || metadata.consumes?.length || metadata.uses?.some(use => use.cost)
+        || sections.some(({ text }) => /expend (?:one|a) use of (?:your )?Bardic Inspiration/i.test(text)))
+      && sections.some(({ text }) => /\b(?:take a|use your|as a|using your) reaction\b/i.test(text))
+      // The revised Spell Thief pays only on a successful theft, after its free reaction.
+      && !metadata.uses?.some(use => use.timing === "reaction" && (use.cost || key === "subclassFeature:spell thief|rogue|xphb|arcane trickster|xphb|17|xphb"))
+      && !exceptions.has(name));
+    expect(missing.map(row => row.key)).toEqual([]);
   });
 
   test("each is on a real record, valid, paid by a counter of the feature or its class, and rests on numbers its card shows", () => {

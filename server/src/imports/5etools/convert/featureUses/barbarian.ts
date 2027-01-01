@@ -1,7 +1,7 @@
 import { speedLimit, allBut, change, defend, extra, growing, HANDS, impose, manual, minutes, next, remind, repeat, WEAPON_DAMAGE, pace, grantSpeed } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
+import { HALF_LEVEL, LEVEL, one, spend, type ClassUses } from "./shared.js";
 
 /** The Rage Damage column of both printings. */
 export const RAGE_DAMAGE: [level: number, bonus: number][] = [[1, 2], [9, 3], [16, 4]];
@@ -108,13 +108,16 @@ export const barbarian: ClassUses = {
     note: "One die. For more dice on the same Bonus Action use it again.", steps: [gives(self, { kind: "heal", amount: { printed: true } })],
   }],
   "subclassFeature:zealous presence|barbarian|xphb|zealot|xphb|10|xphb": [zealousPresence("Others within 60 feet.")],
-  "subclassFeature:rage of the gods|barbarian|xphb|zealot|xphb|14|xphb": [{
-    key: "divine-form", name: "Rage of the Gods", cost: { pool: "rage-of-the-gods", amount: 1 }, note: "As you start to rage.",
-    steps: [gives(self, effect)],
-    effect: { duration: minutes(1), ...defend({ resist: ["necrotic", "psychic", "radiant"] }, grantSpeed("fly", "walk", true)), reminders: [
-      { context: "active", text: "Ends at 0 Hit Points." },
-      { context: "active", text: "Reaction and one Rage: somebody within 30 feet who would drop to 0 Hit Points has as many as your Barbarian level instead." }] },
-  }],
+  "subclassFeature:rage of the gods|barbarian|xphb|zealot|xphb|14|xphb": [
+    spend("rage-of-the-gods-rescue", "Rage of the Gods: Rescue", "rages", "reaction", "In divine form, a creature within 30 feet that would drop to 0 HP has HP equal to your Barbarian level instead."),
+    {
+      key: "divine-form", name: "Rage of the Gods", cost: { pool: "rage-of-the-gods", amount: 1 }, note: "As you start to rage.",
+      steps: [gives(self, effect)],
+      effect: { duration: minutes(1), ...defend({ resist: ["necrotic", "psychic", "radiant"] }, grantSpeed("fly", "walk", true)), reminders: [
+        { context: "active", text: "Ends at 0 Hit Points." },
+        { context: "active", text: "Reaction and one Rage: somebody within 30 feet who would drop to 0 Hit Points has as many as your Barbarian level instead." }] },
+    },
+  ],
 
   "subclassFeature:frenzy|barbarian|phb|berserker|phb|3|phb": [whileRaging("frenzy", "Frenzy",
     remind("Bonus Action on each later turn: one melee weapon attack. When the Rage ends, one level of Exhaustion."))],

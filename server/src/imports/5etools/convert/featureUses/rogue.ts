@@ -2,7 +2,7 @@ import { rollBonus, ac, change, impose, minutes, next, remind, repeat, toHit, gr
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseAbility, UseResult } from "shared/domain/dnd5e/useRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { one, type ClassUses } from "./shared.js";
+import { one, spend, type ClassUses } from "./shared.js";
 
 type Lasting = NonNullable<FeatureUse["effect"]>;
 /** An effect of a Cunning Strike on whoever took the Sneak Attack. `dice`: what it takes off that damage, which goes into the attack. */
@@ -42,6 +42,16 @@ const theft = { name: "Spell Thief: Steal", steps: [gives(one, effect)],
   effect: { duration: minutes(480), ...remind("Cannot cast the stolen spell. The Rogue has it instead.") } } satisfies Partial<FeatureUse>;
 
 export const rogue: ClassUses = {
+  "subclassFeature:bloodthirst|rogue|xphb|scion of the three|frhof|3|frhof": [
+    spend("bloodthirst", "Bloodthirst", "bloodthirst", "reaction", "When damage leaves a visible enemy within 30 feet Bloodied and alive, teleport beside it and make a melee attack."),
+  ],
+  "subclassFeature:psychic teleportation|rogue|phb|soulknife|tce|9|tce": [
+    spend("psychic-teleportation", "Psychic Teleportation", "psionic-energy-dice", "bonus action", "Throw a Psychic Blade to a visible empty space within ten times the die roll in feet and teleport there."),
+  ],
+  "subclassFeature:psychic teleportation|rogue|xphb|soulknife|xphb|9|xphb": [
+    spend("psychic-teleportation", "Psychic Teleportation", "psionic-energy-dice", "bonus action", "Throw a Psychic Blade to a visible empty space within ten times the die roll in feet and teleport there."),
+  ],
+
   "classFeature:poison (cost: 1d6)|rogue|xphb|5|xphb": [strike("poison", "Poison", 1, "con", { duration: minutes(1), ...impose("poisoned"), ...repeat("con") }, KIT)],
   "classFeature:daze (cost: 2d6)|rogue|xphb|14|xphb": [strike("daze", "Daze", 2, "con",
     { duration: next("target", "end"), ...remind("On its turn only one of these: move, an action or a Bonus Action.") })],

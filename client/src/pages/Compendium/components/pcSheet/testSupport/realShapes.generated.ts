@@ -442,7 +442,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       "amount": 1
      },
      "name": "Bardic Inspiration",
-     "note": "Somebody else within 60 feet who sees or hears you. One die each.",
+     "note": "Somebody else within 60 feet who sees or hears you. One die each. With Spirits from Beyond you may also channel a random spirit for free.",
      "steps": [
       {
        "test": null,
@@ -5572,7 +5572,21 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "text": "You learn to use your wit to supernaturally distract, confuse, and otherwise sap the confidence and competence of others. When a creature that you can see within 60 feet of yourself makes a damage roll or succeeds on an ability check or attack roll, you can take a Reaction to expend one use of your Bardic Inspiration; roll your Bardic Inspiration die, and subtract the number rolled from the creature's roll, reducing the damage or potentially turning the success into a failure."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "uses": [
+    {
+     "key": "cutting",
+     "cost": {
+      "pool": "bardic-inspiration",
+      "amount": 1
+     },
+     "name": "Cutting Words",
+     "note": "Subtract the die from damage or a successful check or attack by a creature you see within 60 feet.",
+     "steps": [],
+     "timing": "reaction"
+    }
+   ]
+  },
   "choices": [],
   "references": [
    {
@@ -6763,7 +6777,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
        "amount": 1
       },
       "name": "Bardic Inspiration",
-      "note": "Somebody else within 60 feet who sees or hears you. One die each.",
+      "note": "Somebody else within 60 feet who sees or hears you. One die each. With Spirits from Beyond you may also channel a random spirit for free.",
       "steps": [
        {
         "test": null,

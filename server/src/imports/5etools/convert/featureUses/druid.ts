@@ -1,7 +1,7 @@
 import { change, defend, extra, minutes, remind, WEAPON_DAMAGE, grantSpeed } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { LEVEL, one, type ClassUses } from "./shared.js";
+import { LEVEL, one, spend, type ClassUses } from "./shared.js";
 
 type DruidEffect = NonNullable<FeatureUse["effect"]>;
 const wildShape = (amount: number) => ({ cost: { pool: "wild-shape", amount } });
@@ -56,6 +56,16 @@ const totem = (key: string, name: string, text: string, steps: UseStep[], note =
 });
 
 export const druid: ClassUses = {
+  "subclassFeature:fungal infestation|druid|phb|spores|tce|6|tce": [
+    spend("fungal-infestation", "Fungal Infestation", "fungal-infestation", "reaction", "Animate a Small or Medium Beast or Humanoid that dies within 10 feet as a zombie with 1 HP."),
+  ],
+  "subclassFeature:cosmic omen|druid|phb|stars|tce|6|tce": [
+    spend("cosmic-omen", "Cosmic Omen", "cosmic-omen", "reaction", "Before a check, save or attack you see within 30 feet, add 1d6 for Weal or subtract 1d6 for Woe."),
+  ],
+  "subclassFeature:cosmic omen|druid|xphb|stars|xphb|6|xphb": [
+    spend("cosmic-omen", "Cosmic Omen", "cosmic-omen", "reaction", "Before a check, save or attack you see within 30 feet, add 1d6 for Weal or subtract 1d6 for Woe."),
+  ],
+
   "subclassFeature:land's aid|druid|xphb|land|xphb|3|xphb": [{
     key: "lands-aid", name: "Land's Aid", timing: "action", ...wildShape(1), note: "A 10-foot sphere within 60 feet. Those you choose in it save, and one creature in it is healed.",
     steps: [

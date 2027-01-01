@@ -2,7 +2,7 @@ import { speedLimit, ac, allBut, change, defend, impose, manual, minutes, next, 
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { Amount, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
+import { HALF_LEVEL, LEVEL, one, spend, type ClassUses } from "./shared.js";
 
 const onSelf: UseStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };
 const gains = (kind: "heal" | "tempHp", amount: Amount | "byHand") => ({ on: "always", kind, amount }) as const;
@@ -24,6 +24,22 @@ const panacea = (amount: "full" | "byHand", conditions: StandardCondition[], not
 });
 
 export const wizard: ClassUses = {
+  "subclassFeature:chronal shift|wizard|phb|chronurgy|egw|2|egw": [
+    spend("chronal-shift", "Chronal Shift", "chronal-shift", "reaction", "After seeing the outcome of a check, attack or save by you or someone you see within 30 feet, require a reroll and keep it."),
+  ],
+  "subclassFeature:instinctive charm|wizard|xphb|enchanter|au|10|au": [
+    spend("instinctive-charm", "Instinctive Charm", "instinctive-charm", "reaction", "An attacker you see within 30 feet that hits you must save on Wisdom. On failure it misses and redirects the roll if possible."),
+  ],
+  "subclassFeature:illusory self|wizard|xphb|illusionist|xphb|10|xphb": [
+    spend("illusory-self", "Illusory Self", "illusory-self", "reaction", "Turn a hit against you into a miss. A slot of level 2 or higher can restore the use."),
+  ],
+  "subclassFeature:illusory self|wizard|phb|illusion|phb|10|phb": [
+    spend("illusory-self", "Illusory Self", "illusory-self", "reaction", "Interpose a duplicate when attacked to make that attack miss."),
+  ],
+  "subclassFeature:benign transposition|wizard|xphb|conjurer|au|3|au": [
+    spend("benign-transposition", "Benign Transposition", "benign-transposition", "bonus action", "Teleport up to 30 feet to a visible space or swap with a willing Medium or smaller creature there."),
+  ],
+
   "subclassFeature:the third eye|wizard|xphb|diviner|xphb|10|xphb": [thirdEye("bonus action", "Ends when you start a Short or Long Rest.", [
     ["darkvision", "Darkvision", "Darkvision to 120 feet."],
     ["comprehension", "Greater Comprehension", "You read every language."],

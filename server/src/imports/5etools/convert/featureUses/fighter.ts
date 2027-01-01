@@ -2,7 +2,7 @@ import { speedLimit, rollBonus, cover, ac, allBut, change, defend, extra, growin
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult, UseStep } from "shared/domain/dnd5e/useRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { HALF_LEVEL, LEVEL, one, type ClassUses } from "./shared.js";
+import { HALF_LEVEL, LEVEL, one, spend, type ClassUses } from "./shared.js";
 
 const secondWind: FeatureUse = {
   key: "second-wind", name: "Second Wind", timing: "bonus action", cost: { pool: "second-wind", amount: 1 },
@@ -86,6 +86,70 @@ const rune = (key: string, name: string, more: Pick<FeatureUse, "timing" | "note
   ({ key, name, cost: { pool: key, amount: 1 }, ...more, steps });
 
 export const fighter: ClassUses = {
+  "optionalFeature:parry|xphb": [
+    maneuver("parry", "Parry", [], { timing: "reaction", note: "Reduce incoming melee damage by the die plus your Strength or Dexterity modifier." }),
+  ],
+  "optionalFeature:parry|phb": [
+    maneuver("parry", "Parry", [], { timing: "reaction", note: "Reduce incoming melee damage by the die plus your Dexterity modifier." }),
+  ],
+  "optionalFeature:riposte|xphb": [
+    maneuver("riposte", "Riposte", [], { timing: "reaction", note: "After a melee miss against you, strike back with a melee weapon or Unarmed Strike. Add the die to damage on a hit." }),
+  ],
+  "optionalFeature:riposte|phb": [
+    maneuver("riposte", "Riposte", [], { timing: "reaction", note: "After a melee miss against you, strike back with a melee weapon. Add the die to damage on a hit." }),
+  ],
+  "optionalFeature:brace|tce": [
+    maneuver("brace", "Brace", [], { timing: "reaction", note: "Attack a creature you see entering your melee weapon’s reach. Add the die to damage on a hit." }),
+  ],
+  "optionalFeature:warding maneuver|wow": [
+    maneuver("warding-maneuver", "Warding Maneuver", [], { timing: "reaction", note: "With a melee weapon or shield, add the die to AC against a hit on you or someone you see within 5 feet. Resist damage if still hit." }),
+  ],
+  "subclassFeature:protective field|fighter|phb|psi warrior|tce|3|tce": [
+    spend("protective-field", "Protective Field", "psionic-energy-dice", "reaction", "Reduce damage to you or somebody you see within 30 feet by the die plus your Intelligence modifier, at least 1."),
+  ],
+  "subclassFeature:protective field|fighter|xphb|psi warrior|xphb|3|xphb": [
+    spend("protective-field", "Protective Field", "psionic-energy-dice", "reaction", "Reduce damage to you or somebody you see within 30 feet by the die plus your Intelligence modifier, at least 1."),
+  ],
+  "subclassFeature:shadow martyr|fighter|phb|echo knight|egw|10|egw": [
+    spend("shadow-martyr", "Shadow Martyr", "shadow-martyr", "reaction", "Before the roll against another creature you see, teleport your echo beside it to take the attack."),
+  ],
+  "subclassFeature:runic shield|fighter|phb|rune knight|tce|7|tce": [
+    spend("runic-shield", "Runic Shield", "runic-shield", "reaction", "When another creature you see within 60 feet is hit, have the attacker reroll and keep the new roll."),
+  ],
+  "subclassFeature:warding maneuver|fighter|phb|cavalier|xge|7|xge": [
+    spend("warding-maneuver", "Warding Maneuver", "warding-maneuver", "reaction", "With a melee weapon or shield, add 1d8 to AC against a hit on you or someone you see within 5 feet. Resist damage if still hit."),
+  ],
+  "subclassFeature:strength before death|fighter|phb|samurai|xge|18|xge": [
+    spend("strength-before-death", "Strength before Death", "strength-before-death", "reaction", "At 0 HP unless killed outright. Take an extra turn before falling unconscious."),
+  ],
+  "optionalFeature:cloud rune|tce": [
+    rune("cloud-rune", "Cloud Rune", { timing: "reaction", note: "Redirect a hit on you or somebody you see within 30 feet to a different creature within 30 feet other than the attacker. Keep the roll." }, []),
+  ],
+  "subclassFeature:know your enemy|fighter|xphb|battle master|xphb|7|xphb": [
+    spend("know-your-enemy", "Know Your Enemy", "know-your-enemy", "bonus action", "Learn the Immunities, Resistances and Vulnerabilities of a creature you see within 30 feet."),
+  ],
+  "subclassFeature:psi-powered leap|fighter|phb|psi warrior|tce|7|tce": [
+    spend("psi-powered-leap", "Psi-Powered Leap", "psi-powered-leap", "bonus action", "Fly at twice your walking speed this turn. A Psionic Energy die can restore the use."),
+  ],
+  "subclassFeature:psi-powered leap|fighter|xphb|psi warrior|xphb|7|xphb": [
+    spend("psi-powered-leap", "Psi-Powered Leap", "psi-powered-leap", "bonus action", "Fly at twice your Speed this turn. A Psionic Energy die can restore the use."),
+  ],
+  "optionalFeature:feinting attack|phb": [
+    maneuver("feinting-attack", "Feinting Attack", [], { timing: "bonus action", note: "Gain Advantage on your next attack this turn against a target within 5 feet. Add the die to damage on a hit." }),
+  ],
+  "optionalFeature:feinting attack|xphb": [
+    maneuver("feinting-attack", "Feinting Attack", [], { timing: "bonus action", note: "Gain Advantage on your next attack this turn against a target within 5 feet. Add the die to damage on a hit." }),
+  ],
+  "optionalFeature:lunging attack|xphb": [
+    maneuver("lunging-attack", "Lunging Attack", [], { timing: "bonus action", note: "Dash. Add the die to a melee hit in your Attack action this turn immediately after moving at least 5 feet straight." }),
+  ],
+  "optionalFeature:grappling strike|tce": [
+    maneuver("grappling-strike", "Grappling Strike", [], { timing: "bonus action", note: "After a melee hit on your turn, add the die to the Athletics check to grapple that target." }),
+  ],
+  "optionalFeature:quick toss|tce": [
+    maneuver("quick-toss", "Quick Toss", [], { timing: "bonus action", note: "Draw and throw a weapon with the Thrown property. Add the die to damage on a hit." }),
+  ],
+
   "classFeature:second wind|fighter|xphb|1|xphb": [secondWind],
   "classFeature:second wind|fighter|phb|1|phb": [secondWind],
   "classFeature:second wind|warrior sidekick|tce|2|tce": [secondWind],

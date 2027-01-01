@@ -2,7 +2,7 @@ import { grantSpeed, speedLimit, cover, ac, allBut, change, defend, extra, impos
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules } from "shared/domain/dnd5e/useRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { one, type ClassUses } from "./shared.js";
+import { one, spend, type ClassUses } from "./shared.js";
 
 // The Ranger's, which the Warcraft Hunter shares. The companions' bodies are the sheet's: here they only take their turn.
 
@@ -55,6 +55,10 @@ const wrath = (key: string, armor: number, frightened: LastingRules, more: Pick<
 });
 
 export const ranger: ClassUses = {
+  "subclassFeature:ethereal step|ranger|phb|horizon walker|xge|7|xge": [
+    spend("ethereal-step", "Ethereal Step", "ethereal-step", "bonus action", "Cast Etherealness until this turn ends. Track your return manually."),
+  ],
+
   "classFeature:deft explorer improvement|ranger|phb|10|tce": [tireless],
   "classFeature:tireless|ranger|xphb|10|xphb": [tireless],
   "classFeature:nature's veil|ranger|phb|10|tce": [veil("start")],

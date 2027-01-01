@@ -1,3 +1,5 @@
+import type { RewindPreview } from "shared/DTO/encounterHistory.js";
+import { spentOn } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -242,8 +244,14 @@ async function useAndUndo(t: Table, main: HeldUse, extras: HeldUse[] = []) {
   if (ended) await t.board.board.send({ type: "effect", values: { type: "apply", source: HERO, targets: [t.actor, ...t.others].map(({ instanceId }) => ({ instanceId })),
     preset: { name: "Before", conditions: [{ name: ended.conditions?.[0] ?? "poisoned" }] } } });
   const before = await t.seen();
-  for (const request of requests(t, await t.state(), await t.read(), main, extras)) {
+  const sheet = await t.read();
+  for (const request of requests(t, await t.state(), sheet, main, extras)) {
     const operation = await send(t, request);
+    if (main.use.timing === "reaction" && main.use.cost?.amount) {
+      const after = await t.state();
+      expect(spentOn(after, after.entityStates.find(member => member.instanceId === HERO)!, "reaction")).toHaveLength(1);
+      expect(payerOf(await t.read(), main)!.current).toBe(payerOf(sheet, main)!.current - main.use.cost.amount);
+    }
     expect(await t.seen(), "it changed nothing").not.toEqual(before);
     await laterSteps(t, main.use, owner => owner.kind === "feature" && owner.key === main.use.key);
     await undo(t, operation, before);
@@ -284,6 +292,40 @@ export const featureUseTests = (testUrl: string) => describe.skipIf(!cached)("ev
   const files = readdirSync(dirname(file)).filter(name => /^everyFeatureUse\..+\.int\.test\.ts$/.test(name)).sort();
   const part = files.indexOf(basename(file));
   if (part < 0) throw new Error(`${file} has no part of the cases.`);
+  if (part === 0) {
+    test("Cutting Words and the gift before it return both dice through separate Undos or a single Rewind", async () => {
+      const lore = wanted("subclassFeature:cutting words|bard|xphb|lore|xphb|3|xphb");
+      const app = await importedClass(lore, [lore]);
+      const { revisions, entity, build } = await app.read();
+      await app.save({ expectedRevision: revisions.build, build, entity: { abilityScores: { ...entity.abilityScores, cha: 16 } } }).expect(200);
+      const sheet = await app.levelUp(3, []), t = await fight(app);
+      const [gift] = await usesOf(sheet, "classFeature:bardic inspiration|bard|xphb|1|xphb");
+      const [cut] = await usesOf(sheet, lore.key);
+      const dice = async () => payerOf(await app.read(), gift)!.current;
+      const before = await t.seen(), full = await dice();
+      const play = async (main: HeldUse) => send(t, requests(t, await t.state(), await app.read(), main, [])[0]);
+      for (const rewind of [false, true]) {
+        const first = await play(gift);
+        expect(await dice()).toBe(full - 1);
+        const inspired = await t.seen();
+        const second = await play(cut);
+        expect(await dice()).toBe(full - 2);
+        if (rewind) {
+          const review = (await asToken(app.http.get(`/api/dnd5e/encounters/${t.board.encounterId}/history/${first}/rewind-preview`), app.gm.token)
+            .query({ kind: "rewind" }).expect(200)).body as RewindPreview;
+          if (!review.ok) throw new Error(JSON.stringify(review));
+          expect(await t.board.send([{ type: "history", values: review.preview }], review.preview.version, true)).toEqual({ success: true });
+          expect(await t.seen()).toEqual(before);
+        } else {
+          await undo(t, second, inspired);
+          expect(await dice()).toBe(full - 1);
+          await undo(t, first, before);
+        }
+        expect(await dice()).toBe(full);
+      }
+      await t.end();
+    });
+  }
   test.each(holders.filter((_, index) => index % files.length === part))("%s", async (_, uses) => {
     // The test sends more in a second than a table may.
     vi.spyOn(encounterRateLimiter, "isRateLimited").mockReturnValue(false);
