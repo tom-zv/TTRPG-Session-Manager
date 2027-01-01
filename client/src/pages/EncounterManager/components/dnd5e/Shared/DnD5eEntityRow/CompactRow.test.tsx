@@ -9,6 +9,8 @@ import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { DnD5eEntityRow } from "./DnD5eEntityRow.js";
 
+vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+
 const bram: DnD5eEntity = {
   ...entityState({ templateId: 11 }),
   name: "Bram",
@@ -84,7 +86,6 @@ test("a dying NPC's pip changes saves without selecting the row", async () => {
 });
 
 test("the GM types an Armor Class for this fight in its card, and goes back to the calculated one", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   const card = creatureArmor(bram, [], 19);
   const { user, transmit, select } = mountRow({ ...bram, ac: card.total, typedAc: 19, armorCard: card });
   await user.click(screen.getByRole("button", { name: "Armor Class 19" }));
