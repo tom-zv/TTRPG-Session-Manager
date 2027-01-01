@@ -113,6 +113,22 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     expect(cantrips.queryByRole("checkbox", { name: "Minor Illusion" })).not.toBeInTheDocument();
   });
 
+  test("a new class waits for the whole plan before showing spell counts or accepting confirmation", async () => {
+    const user = userEvent.setup();
+    const { adapter } = createFakeCatalog({ options: [songweaver], spells: SPELLS });
+    const catalog = { ...adapter, useDetails: (ids: readonly number[]) => ({ ...adapter.useDetails(ids), loading: ids.includes(SONG) }) };
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet: classless() });
+    await user.click(screen.getByRole("button", { name: /^Start at Origin/ }));
+    await user.click(await screen.findByRole("button", { name: "Level 1" }));
+    const stop = within(await screen.findByRole("form", { name: "Level 1" }));
+    await user.click(stop.getByRole("button", { name: "Choose a class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose a class" }));
+    await user.click(await picker.findByRole("option", { name: /^Songweaver/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Songweaver" }));
+    expect(stop.getByRole("button", { name: "Confirm Level 1" })).toBeDisabled();
+    expect(stop.queryByRole("button", { name: "Spells" })).not.toBeInTheDocument();
+  });
+
   test("Level 1 offers the class's list with its limits; the picks go into the class's one source in the save, and the levelled one is prepared in the same save", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild(classless(), {

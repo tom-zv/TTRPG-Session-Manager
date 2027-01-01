@@ -284,7 +284,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   });
   // The class spells this level lets the character pick (O11), read from the class as it will be (its rules
   // come with the acquire) against what its source held before the level.
-  const spellEntry = ready && !manualClass ? preview.build.classes.find(entry => entry.id === nextEntry?.id) : undefined;
+  const spellEntry = ready && !manualClass && !preview.loading && !readFailed ? preview.build.classes.find(entry => entry.id === nextEntry?.id) : undefined;
   const modifiers = Object.fromEntries(Object.entries(preview.entity.abilityScores).map(([key, score]) => [key, scoreModifier(score)])) as Record<PcAbility, number>;
   const spellClass = preview.nodes.find(node => node.option.id === spellEntry?.origin.catalogId)?.option;
   // What Spell Mastery and the like picked from the book, now and before, is no copy that keeps a spell out of it.
