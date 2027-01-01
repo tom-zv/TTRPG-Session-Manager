@@ -129,3 +129,12 @@ test("what counts for melee attacks is a line on a weapon that can be thrown, an
   expect(read(sword, older)[0]).toBe("1d8+6");
   expect(read(knife, newer)).toEqual(["1d8+5", []]);
 });
+
+test("something worn that helps unarmed strikes gives the sheet the plain one to help, and only once", () => {
+  const wraps = gear("+1 Wraps of Unarmed Power", weaponBonus(1).map(row => ({ ...row, only: { with: ["unarmed" as const] } })), "wondrous item");
+  const strikes = (items: PcInventoryRow[], ...marks: string[]) => calculate(items, { features: holds(...marks) }).attacks.map(({ name, rollValue, damageValues }) => [name, rollValue, damageValues[0].expression]);
+  expect(strikes([wraps])).toEqual([["Unarmed Strike", 6, "5"]]);
+  expect(strikes([{ ...wraps, equipped: false }])).toEqual([]);
+  expect(strikes([wraps], "effect.unarmed=talons4")).toEqual([["Talons", 6, "1d4+4"]]);
+  expect(strikes([wraps], "effect.unarmed=tavernBrawler")).toEqual([["Unarmed Strike", 6, "1d4+4"]]);
+});

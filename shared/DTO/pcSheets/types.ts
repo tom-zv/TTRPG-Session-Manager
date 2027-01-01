@@ -863,7 +863,7 @@ export type PcSheetAuthority =
       currentRound?: number;
       vitals: PcVitals;
       combat: Pick<DnD5eEntityState, "conditions" | "deathSaveSuccesses" | "deathSaveFailures" | "stable" | "isConcentrating">
-        & { reactionSpent: boolean; 
+        & { reactionSpent: boolean;
         /** What its effects change, and those that it put on others for itself. */
         changes?: BoardChange[];
         /** Typed on the board for this fight. */

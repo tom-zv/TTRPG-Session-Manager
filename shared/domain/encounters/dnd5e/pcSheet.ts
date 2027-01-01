@@ -64,6 +64,7 @@ import { monkEquipment, monkGearPools } from "./pcMonk/gear.js";
 import { pcMonk } from "./pcMonk/grants.js";
 import { mysticList, prepareMysticSpells } from "./pcMonk/mysticSpells.js";
 import { withOneBeastSpell } from "./pcBeastSpell.js";
+import { isHitChange } from "shared/domain/dnd5e/statChange.js";
 import { isPcUnarmedRule, pcBuiltInHits, pcUnarmedAttacks, type PcUnarmedRule } from "./pcUnarmedRules.js";
 import { hasPcPactRule, isPcWeaponRule, pcStyleHits, type PcWeaponRule } from "./pcWeaponRules.js";
 import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
@@ -462,15 +463,17 @@ export function calculatePcSheet(
   const wornRows = pcWornRows(build, items);
   const untrainedArmor = pcUntrainedArmor(build, wornRows);
   const worn = pcWornArmor(wornRows);
-  const unarmedAttacks = effects.unarmedRules ? pcUnarmedAttacks(effects.unarmedRules, {
+  const itemHits = pcItemHits(itemModifiers, wornRows);
+  const forUnarmed = itemHits.some(({ rows }) => rows.some(row => isHitChange(row) && row.only?.with?.includes("unarmed")));
+  const unarmedAttacks = effects.unarmedRules || forUnarmed ? pcUnarmedAttacks(effects.unarmedRules ?? new Map(), {
     rows: items, weaponRules: effects.weaponRules ?? new Set(), abilities: modifiers, armor: worn.armor.size > 0, shield: worn.shield || ownShield > 0,
     simpleWeapons: build.training.weapons.length === 0 || build.training.weapons.some(entry => /\bsimple\b/i.test(entry)),
-    dedicated: extraMonkWeapons(build, items, pcDedicatedRow(build, items, effects.weaponRules ?? new Set())?.rowId),
+    plain: forUnarmed, dedicated: extraMonkWeapons(build, items, pcDedicatedRow(build, items, effects.weaponRules ?? new Set())?.rowId),
   }) : [];
   const hitContext: PcHitContext = { abilities: modifiers, proficiency };
   const featureHits = [...pcFeatureHits(effects, build, { abilities, proficiency, level, itemModifiers }), ...boardHits(board?.changes ?? [])];
   const hits: PcSharedHits = {
-    items: pcItemHits(itemModifiers, wornRows),
+    items: itemHits,
     others: [...pcStyleHits(effects.weaponRules), ...pcBuiltInHits(effects.unarmedRules), ...featureHits],
   };
   const suggested = suggestedAttacks(wornRows, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules);

@@ -125,17 +125,19 @@ export interface PcUnarmedHolder {
   shield: boolean;
   /** Whether simple weapons are trained. */
   simpleWeapons: boolean;
+  /** Something in use adds to unarmed strikes, so there is one to add to. */
+  plain?: boolean;
   /** The dedicated weapon and the held Kensei weapons, which count as Monk weapons. */
   dedicated?: ExtraMonkWeapons;
 }
 
 /**
- * One attack per printed natural attack, and one for the plain unarmed strike when a held feature changes it, with the damage
+ * One attack per printed natural attack, and one for the plain unarmed strike when a held feature or an item changes it, with the damage
  * that is highest on average. Everyone is proficient with these; the weapons of worn armor (`pcModelWeapons.ts`) are simple
  * weapons and need the armor. None is saved. Names and notes never say which feature gives an attack:
  * it can be hidden from the player.
  */
-export function pcUnarmedAttacks(rules: PcUnarmedRules, { rows, weaponRules, abilities, armor, shield, simpleWeapons, dedicated }: PcUnarmedHolder): PcAttack[] {
+export function pcUnarmedAttacks(rules: PcUnarmedRules, { rows, weaponRules, abilities, armor, shield, simpleWeapons, plain, dedicated }: PcUnarmedHolder): PcAttack[] {
   const unarmored = !armor && !shield;
   const best = (...allowed: PcAbility[]) => allowed.reduce((held, next) => abilities[next] > abilities[held] ? next : held);
   // The Monk's Dexterity for unarmed strikes comes with that for Monk weapons, under the same condition.
@@ -149,7 +151,7 @@ export function pcUnarmedAttacks(rules: PcUnarmedRules, { rows, weaponRules, abi
 
   const attacks: PcAttack[] = [];
   const martial = pcMartialArtsDie(rules, rows, unarmored, dedicated);
-  if (STRIKE_RULES.some(rule => rules.has(rule))) {
+  if (STRIKE_RULES.some(rule => rules.has(rule)) || (plain && ![...rules.keys()].some(rule => isPcUnarmedStrike(`unarmed:${rule}` as PcAttackId)))) {
     const emptyHands = heldWeapons(rows).length === 0 && !shield;
     const options: { die?: number; ability: PcAbility; note?: string }[] = [{ ability: toDamage }];
     if (rules.has("tavernBrawler")) options.push({ die: 4, ability: toDamage });

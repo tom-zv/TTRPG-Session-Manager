@@ -41,3 +41,8 @@ describe.skipIf(!cached)("against the pinned records", () => {
     }
   });
 });
+
+test("an extra that each target can take once a turn does not say that it comes once a turn", () => {
+  const once = Object.entries(FEATURE_HITS).filter(([key]) => /dreadful strikes|frigid explorer/.test(key)).map(([, [row]]) => row.when);
+  expect(once).toEqual(Array(3).fill("once a turn for each creature"));
+});

@@ -8,14 +8,14 @@ import { RAGE_DAMAGE } from "./featureUses/barbarian.js";
 // code (`pcWeaponRules.ts`, `pcModelWeapons.ts`) are not here.
 
 const MELEE_HIT = ["meleeWeapon", "unarmed"] as const;
-const YOUR_TURN = "once on each of your turns", TURN = "once a turn", RAGING = "while you rage";
+const YOUR_TURN = "once on each of your turns", RAGING = "while you rage";
 const HOLY = ["necrotic", "radiant"], ELEMENTS = ["cold", "fire", "lightning", "thunder"], ACIDIC = ["acid", ...ELEMENTS], CHROMATIC = ["acid", "cold", "fire", "lightning", "poison"];
 const SPELL = ["spell"] as const;
 const PROFICIENCY = { of: "proficiency" } as const;
 const printed = { printed: true } as const;
 
 const strike = (type?: string | string[]) => [extra(growing("classLevel", [8, "1d8"], [14, "2d8"]), type, { with: WEAPON, when: YOUR_TURN })];
-const feyOrFrost = (type: string) => [extra(growing("classLevel", [3, "1d4"], [11, "1d6"]), type, { with: WEAPON, when: TURN })];
+const feyOrFrost = (type: string) => [extra(growing("classLevel", [3, "1d4"], [11, "1d6"]), type, { with: WEAPON, when: "once a turn for each creature" })];
 const cantrip = (of: "wis" | "cha", when: string) => [extra({ of }, undefined, { with: SPELL, when })];
 const mortality = (when: string) => [extra(growing("classLevel", [1, "1d4"], [11, "1d6"]), "necrotic", { with: ANY_DAMAGE, when })];
 const surprise = (when: string) => [extra("2d6", undefined, { when })];
