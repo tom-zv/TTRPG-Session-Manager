@@ -3,6 +3,7 @@ import type {
   PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcArmorId, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcPoolId, PcSheet, PcSkill, PcSpell, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { pcSpellMarks, pcSpellKey } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import {
   isPcBuildOriginRef, isPcOriginKind, isPcOriginText, parsePcOriginRef, pcAcquireOwner, pcFamilyPickIds, pcOriginAt, pcPickDetail, pcOwningClassId, pcWithOriginAnswers, pcPickedFrom, pcPickedLine,
   pcTrainingOwnerIds, pcTrainingOwners,
@@ -124,6 +125,8 @@ export type AcquireNode = {
   review: string[];
   /** The held features the answers given here take off the character, and what a lineage answered here takes from its species. */
   removes: string[];
+  /** The spells among them, by the question whose changed answer lets each go. */
+  spellLosses?: Record<string, string[]>;
   /** Redacted picks and feats that an unseen owner may still give. Only the save can tell. */
   checks?: string[];
   /** A finished stop can edit several saved choices on this node at once. */
@@ -743,6 +746,15 @@ function planAcquire(
     const heldSpells = new Set(released.spellSources.flatMap(source => source.spells.map(spell => spell.id)));
     if (gone().length || (answersSpell && before.build.spellSources.some(source => source.spells.some(spell => !heldSpells.has(spell.id))))) {
       replacements.set(node, { before, released: { build: released, entity } });
+    }
+    if (answersSpell) {
+      // Which question gave each copy that goes, by the grant mark's choice.
+      const marks = pcSpellMarks(pcOriginAt(before.build, owner));
+      const lost = before.build.spellSources.flatMap(source => source.spells).filter(spell => !heldSpells.has(spell.id));
+      node.spellLosses = Object.fromEntries(reached.filter(choice => choice.kind === "spell").map(choice => {
+        const ids = new Set(marks.filter(mark => mark.choice === pcSpellKey(choice.key)).map(mark => mark.id));
+        return [choice.key, lost.filter(spell => ids.has(spell.id)).map(spell => spell.name)];
+      }));
     }
     nodes.push(node);
     if (item.repair && repairId && !repair) lines.push({ id: repairId, line: item.repair, state: "add", ticked: false });

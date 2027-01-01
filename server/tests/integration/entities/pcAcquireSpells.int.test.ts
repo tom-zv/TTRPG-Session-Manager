@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import type { RowDataPacket } from 'mysql2/promise';
-import { describe, expect, test } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, test, vi } from 'vitest';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogSuggestion } from 'shared/DTO/pcCatalog/types.js';
 import type { PcChangeEntity } from 'shared/DTO/pcSheets/changePlan.js';
@@ -20,6 +22,18 @@ import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js
 import { asToken, createHttpAgent } from '../../support/http.js';
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 import { ID, classRules, previewClassRules, setup } from '../../support/pcAcquireSetup.js';
+
+// The finished level's own draft and status, without its choosers' components or Origin's rows.
+const CLIENT = '../../../../client/src/pages/Compendium/components/pcSheet';
+vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/ChoiceChooser.js', () => ({ ChoiceChooser: () => null }));
+vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/OptionChooser.js', () => ({ PendingOptionTag: () => null }));
+vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/build/BackgroundCustom.js', () => ({ owedParts: () => ({ owed: [] }) }));
+vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/build/originRows.js', () => ({ openOriginRows: () => [] }));
+type Catalog = { options: ReadonlyMap<number, PcCatalogOptionDetail>; failed: ReadonlySet<number> };
+type PreviewAcquire = (base: Pick<PcSheet, 'build' | 'entity'> & { previous: PcBuild }, items: object[], answers: object, catalog: Catalog) => { requests: PcAcquireRequest[] };
+type OpenDecisions = (build: PcBuild, entity: PcSheet['entity'], catalog: Catalog) => {
+  answered: { stop: string; featureId?: PcFeatureId; classId?: PcClassId; values: string[] }[];
+};
 
 describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
   const oldPick = 'spells-1-innate-3-1';
@@ -2423,5 +2437,60 @@ describe.skipIf(!existsSync(pinnedData))('a subclass spell pick is exchanged', (
     expect(rows(retaken)).toEqual([bless, fireball, healing].sort());
     expect(granted(retaken)).toEqual([fireball, bless].sort());
     expect(retaken.play.preparedSpellIds).toEqual(held);
+  });
+});
+
+describe.skipIf(!existsSync(pinnedData))('a fighting style cantrip is exchanged on the level that took it', () => {
+  test('Blessed Warrior swaps one cantrip through the finished level: terms stay and the later level leads back', async () => {
+    const styles = (JSON.parse(readFileSync(join(pinnedData, 'optionalfeatures.json'), 'utf8')) as { optionalfeature: { name: string }[] })
+      .optionalfeature.filter(row => row.name === 'Blessed Warrior');
+    const app = await pinnedWorld({ classFile: pinnedClasses(['paladin', 'PHB']), optionalFeatures: styles, throughLevel: 3 });
+    const ids = new Map<string, number>();
+    for (const name of ['Light', 'Guidance', 'Sacred Flame']) ids.set(name, await app.createSpell(name, false, 0, false, 'PHB', ['Cleric']));
+    const options = await app.previewOptions();
+    const catalog: Catalog = { options: new Map(options.map(entry => [entry.id, entry])), failed: new Set() };
+    const paladin = options.find(row => row.kind === 'class')!;
+    const style = options.find(row => row.name === 'Blessed Warrior')!;
+    const asked = style.choices.find(choice => choice.kind === 'spell')!;
+    const cantrips = (...names: string[]) => picks(asked.key, ...names.map(name =>
+      [`new-spell-${ids.get(name)}`, name, { spellId: ids.get(name)! }] as [string, string, { spellId: number }]));
+    const levelTo = async (level: number, selections: PcFeatureChoice[] = []) => {
+      const sheet = await app.read();
+      const { build, acquire } = app.levelTo(sheet, paladin, level);
+      return app.saved(acquire.map(request => ({ ...request, ...(selections.length ? app.asks({ ...sheet, build: previewClassRules(build, paladin) }, paladin, selections) : {}) })), { build });
+    };
+    await levelTo(1);
+    const fighting = paladin.choices.find(choice => choice.kind === 'optionalFeature')!;
+    await levelTo(2, [picks(fighting.key, [`${style.id}`, style.name, { catalogId: style.id }])]);
+    let sheet = await app.read();
+    const featureId = sheet.build.features.find(feature => feature.source.catalogId === style.id)!.id;
+    await app.saved([app.asks(sheet, style, [cantrips('Light', 'Guidance')], featureId)]);
+    sheet = await levelTo(3);
+    const granted = (of: PcSheet) => {
+      const feature = of.build.features.find(entry => entry.id === featureId)!;
+      const marks = new Set(pcSpellMarks(feature.source).map(mark => mark.id));
+      return of.calculated.spells.filter(spell => marks.has(spell.id))
+        .map(spell => ({ spellId: spell.spellId, ability: spell.ability, prepared: spell.prepared })).sort((a, b) => a.spellId! - b.spellId!);
+    };
+    const terms = { ability: 'cha', prepared: true };
+    expect(granted(sheet)).toEqual([ids.get('Light'), ids.get('Guidance')].sort((a, b) => a! - b!).map(spellId => ({ spellId, ...terms })));
+
+    const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { previewAcquire: PreviewAcquire };
+    const { openDecisions } = await import(/* @vite-ignore */ `${CLIENT}/build/buildStatus.js`) as { openDecisions: OpenDecisions };
+    const { acquireItemId } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { acquireItemId: (item: object) => string };
+    const answer = openDecisions(sheet.build, sheet.entity, catalog).answered.find(row => row.featureId === featureId)!;
+    // What "Change at level 2" goes to, under the Paladin's later levels.
+    expect(answer).toMatchObject({ stop: 'level:2', classId: ID, values: ['Light', 'Guidance'] });
+
+    const item = { optionId: style.id, featureId, classId: sheet.build.features.find(entry => entry.id === featureId)!.classId, editing: true };
+    const { requests } = previewAcquire({ build: sheet.build, previous: sheet.build, entity: sheet.entity }, [item], {
+      ticks: {}, choices: { [acquireItemId(item)]: { [asked.key]: { picks: cantrips('Sacred Flame', 'Guidance').selections, dirty: true } } },
+    }, catalog);
+    await app.saved(requests);
+    const reloaded = await app.read();
+    expect(granted(reloaded)).toEqual([ids.get('Sacred Flame'), ids.get('Guidance')].sort((a, b) => a! - b!).map(spellId => ({ spellId, ...terms })));
+    expect(reloaded.calculated.spells.some(spell => spell.spellId === ids.get('Light'))).toBe(false);
+    expect(openDecisions(reloaded.build, reloaded.entity, catalog).answered.find(row => row.featureId === featureId))
+      .toMatchObject({ stop: 'level:2', values: ['Sacred Flame', 'Guidance'] });
   });
 });

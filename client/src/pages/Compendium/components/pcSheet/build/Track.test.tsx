@@ -2077,6 +2077,55 @@ describe("a feature's choice left short by a lost pick", () => {
     expect(stored.sheet?.build.skills.insight).toEqual({ rank: "expertise" });
     expect(track().getByRole("button", { name: /^Level 3/ })).not.toHaveAccessibleDescription(/open/);
   });
+
+  /** A Rogue's Expertise as the importer writes it: skills, or one skill and thieves' tools, each value typed. */
+  const ROGUE: PcCatalogChoice = {
+    kind: "expertise", key: "expertise", label: "Choose Expertise", level: 3, count: 2,
+    values: [...["Insight", "Religion"].map(label => ({ category: "skill" as const, value: `skill:${label.toLowerCase()}`, label })),
+      { category: "tool" as const, value: "tool:thieves-tools", label: "Thieves' Tools" }],
+  };
+  const rogueOptions = () => catalogOptions().map(option => option.id === STONE_SKIN ? { ...stoneSkin, choices: [ROGUE] } : option);
+  /** `skill`'s proficiency is gone or not: the answer lists it with thieves' tools, which stayed raised. */
+  const rogue = (skill: "insight" | "religion") => {
+    const base = tracked();
+    const selections = [{ key: "tool:thieves-tools", label: "Thieves' Tools" }, { key: `skill:${skill}`, label: skill === "insight" ? "Insight" : "Religion" }];
+    return withClassAnswers(reprojectSheet(base, { build: {
+      ...base.build,
+      training: { ...base.build.training, tools: ["Thieves' Tools"] }, toolExpertise: ["Thieves' Tools"],
+      features: base.build.features.map(feature => feature.source.catalogId !== STONE_SKIN ? feature
+        : { ...feature, choices: [{ key: "expertise", rank: "expertise" as const, selections }] }),
+    } }), [{ key: "skills", selections: [{ key: "athletics", label: "Athletics" }, { key: "insight", label: "Insight" }] }],
+    { athletics: { rank: "proficient" }, insight: { rank: skill === "insight" ? "expertise" : "proficient" } });
+  };
+
+  test("a complete answer that keeps thieves' tools is not open", async () => {
+    const user = userEvent.setup();
+    renderTrack(rogue("insight"), createFakeCatalog({ options: rogueOptions() }).adapter, rogueOptions());
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: /^Level 3/ }));
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 3" }));
+    expect(stop.queryByRole("button", { name: "Choose Expertise" })).not.toBeInTheDocument();
+    expect(track().getByRole("button", { name: /^Level 3/ })).not.toHaveAccessibleDescription(/open/);
+  });
+
+  test("the lost skill beside thieves' tools is chosen again, and the saved answer reads complete", async () => {
+    const user = userEvent.setup();
+    const { recorder, stored } = renderTrack(rogue("religion"), createFakeCatalog({ options: rogueOptions() }).adapter, rogueOptions());
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: /^Level 3/ }));
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 3" }));
+    await user.click(stop.getByRole("button", { name: "Choose Expertise" }));
+    const panel = within(stop.getByRole("region", { name: "Choose Expertise" }));
+    expect(panel.getByRole("button", { name: /^Thieves' Tools/ })).toHaveAttribute("aria-pressed", "true");
+    await user.click(panel.getByRole("button", { name: /^Insight/ }));
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(stored.sheet?.build.skills.insight).toEqual({ rank: "expertise" });
+    expect(stored.sheet?.build.toolExpertise).toEqual(["Thieves' Tools"]);
+    await waitFor(() => expect(track().getByRole("button", { name: /^Level 3/ })).not.toHaveAccessibleDescription(/open/));
+    expect(screen.queryByText("Waits for your choice.")).not.toBeInTheDocument();
+  });
 });
 
 describe("a spell picked through a subclass is exchanged where it was picked", () => {
@@ -2134,5 +2183,103 @@ describe("a spell picked through a subclass is exchanged where it was picked", (
     await user.click(offer.getByRole("button", { name: "Change Fireball, Counterspell at level 3" }));
     const third = await screen.findByRole("form", { name: "Finished Level 3" });
     expect(row(third, "Choose spells")).toHaveFocus();
+  });
+});
+
+describe("a spell picked through a feature taken at a level", () => {
+  const LINE = "When you gain a Runeguard level, you can replace one of these spells with another from the same lists.";
+  const NAMES = ["Fireball", "Counterspell", "Fly", "Slow"];
+  const SPELLS = NAMES.map((name, at) => spellSummary(9401 + at, name, 3, ["Wizard"]));
+  const ask = (key: string, count: number): PcCatalogChoice => ({
+    kind: "spell", key, label: `Choose ${key}`, level: 3, count, mode: "prepared", filter: { levels: [3], classes: ["Wizard"] },
+    spellGrant: { groupId: key }, allowances: [{ text: LINE }],
+  });
+  const picked = (key: string, ...ids: number[]) => ({ key, selections: ids.map(id => ({ key: `${id}`, label: NAMES[id - 9401], spellId: id })) });
+  const granting = (option: PcCatalogOptionDetail, choices: PcCatalogChoice[]): PcCatalogOptionDetail =>
+    ({ ...option, metadata: { ...option.metadata, spellGroups: choices.map(choice => ({ id: choice.key, label: choice.key })) }, choices });
+  const withOption = (option: PcCatalogOptionDetail) => catalogOptions().map(row => row.id === option.id ? option : row);
+  const adapter = (options: PcCatalogOptionDetail[]) => createFakeCatalog({ options, spells: SPELLS }).adapter;
+  /** The sheet as the save that answered `option`'s questions left it, once for each entry of `takes`. */
+  const taken = (option: PcCatalogOptionDetail, takes: { featureId?: PcFeature["id"]; selections: PcFeatureChoice[] }[], base = tracked()) => {
+    let build = base.build;
+    takes.forEach(({ featureId, selections }, at) => {
+      const context = { build, entity: base.entity, classId, featureId, characterLevel: 3, selections };
+      const keys = resolveAcquirePlan(option, context).lines.flatMap(line => line.apply?.kind === "spell" || line.apply?.kind === "spellSource" ? [line.key] : []);
+      build = acquireAsServer(build, base.entity, [{ optionId: option.id, classId, ...(featureId ? { featureId } : {}), selections, keys }], new Map([[option.id, option]]));
+      // The stand-in server numbers what each save adds from one: these are earlier saves'.
+      build = JSON.parse(JSON.stringify(build).replaceAll("saved-", `held${at}-`)) as PcSheet["build"];
+    });
+    return reprojectSheet(base, { build });
+  };
+
+  const cantrips = granting(stoneSkin, [ask("cantrips", 2)]);
+  /** Two copies of one feature, each with its own answer. */
+  const copies = () => {
+    const base = tracked();
+    const first = base.build.features.find(feature => feature.source.catalogId === STONE_SKIN)!;
+    const second = { ...first, id: "feature-second-copy" as PcFeature["id"], name: "Second Skin" };
+    return taken(cantrips, [{ featureId: first.id, selections: [picked("cantrips", 9401, 9402)] }, { featureId: second.id, selections: [picked("cantrips", 9401, 9402)] }],
+      reprojectSheet(base, { build: { ...base.build, features: [...base.build.features, second] } }));
+  };
+
+  test("its finished level exchanges one copy's pick and leaves the other copy alone", async () => {
+    const user = userEvent.setup();
+    const sheet = copies();
+    const options = withOption(cantrips);
+    const { recorder, stored } = renderTrack(sheet, adapter(options), options);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: /^Level 3/ }));
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 3" }));
+    // The two copies are numbered apart, each under its own feature's name.
+    expect(stop.getByRole("button", { name: "Choose cantrips (2 of 2)" })).toBeInTheDocument();
+    await user.click(stop.getByRole("button", { name: "Choose cantrips (1 of 2)" }));
+    const panel = within(stop.getByRole("region", { name: "Choose cantrips (1 of 2)" }));
+    await user.click(await panel.findByRole("checkbox", { name: "Fireball" }));
+    await user.click(panel.getByRole("checkbox", { name: "Fly" }));
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toHaveLength(1);
+    const answers = (build: PcSheet["build"]) => build.features.filter(feature => feature.source.catalogId === STONE_SKIN)
+      .map(feature => feature.choices[0].selections.map(pick => pick.label));
+    expect(answers(stored.sheet!.build)).toEqual([["Counterspell", "Fly"], ["Fireball", "Counterspell"]]);
+    // The terms are the grant's: each copy's source stays as it was, but for the spell exchanged.
+    const terms = (build: PcSheet["build"]) => build.spellSources.filter(source => source.featureId !== undefined)
+      .map(source => [source.featureId, source.ability, source.spells.map(spell => [spell.availability, spell.freeUsePoolId !== undefined])]);
+    expect(terms(stored.sheet!.build)).toEqual(terms(sheet.build));
+  });
+
+  test("a later level of the class leads back to it", async () => {
+    const user = userEvent.setup();
+    const feature = tracked().build.features.find(entry => entry.source.catalogId === STONE_SKIN)!;
+    const options = withOption(cantrips);
+    renderTrack(withGrantedLevel(taken(cantrips, [{ featureId: feature.id, selections: [picked("cantrips", 9401, 9402)] }]), 4), adapter(options), options);
+    await openBuild(user);
+    const level = await screen.findByRole("form", { name: "Level 4" });
+    const offer = within(within(level).getByRole("region", { name: "You can also replace" }));
+    await user.click(offer.getByRole("button", { name: "Change Fireball, Counterspell at level 3" }));
+    expect(row(await screen.findByRole("form", { name: "Finished Level 3" }), "Choose cantrips")).toHaveFocus();
+  });
+
+  test("two questions changed at once each name only what their own change removes", async () => {
+    const user = userEvent.setup();
+    const subclass = granting(stonebound, [ask("first", 1), ask("second", 1)]);
+    const options = withOption(subclass);
+    renderTrack(taken(subclass, [{ selections: [picked("first", 9401), picked("second", 9402)] }]), adapter(options), options);
+    await openBuild(user);
+    await user.click(track().getByRole("button", { name: /^Level 3/ }));
+    const stop = within(await screen.findByRole("form", { name: "Finished Level 3" }));
+    const change = async (key: string, from: string, to: string) => {
+      await user.click(stop.getByRole("button", { name: `Choose ${key}` }));
+      const panel = within(stop.getByRole("region", { name: `Choose ${key}` }));
+      await user.click(await panel.findByRole("checkbox", { name: from }));
+      await user.click(panel.getByRole("checkbox", { name: to }));
+      return panel;
+    };
+    await change("first", "Fireball", "Fly");
+    const second = await change("second", "Counterspell", "Slow");
+    expect(second.getByText("Saving removes: Counterspell.")).toBeInTheDocument();
+    await user.click(stop.getByRole("button", { name: "Choose first" }));
+    expect(within(stop.getByRole("region", { name: "Choose first" })).getByText("Saving removes: Fireball.")).toBeInTheDocument();
   });
 });

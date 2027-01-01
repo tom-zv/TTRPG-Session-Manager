@@ -278,6 +278,20 @@ describe("training by destination (02)", () => {
     expect(fresh(expert, held(expert), { selections }).filter(line => line.apply)).toEqual([]);
   });
 
+  test("a replay counts an answer's own expert tool, and not one another owner's answer raised", () => {
+    const thieves = typed("tool", "thieves-tools", "Thieves' Tools");
+    const answer = { key: "expertise-1", rank: "expertise" as const, selections: [{ key: thieves.value, label: thieves.label }] };
+    const burglar = option(64, "background", "Burglar", { choices: [{ key: "expertise-1", label: "Expertise", kind: "expertise", count: 1, values: [thieves] }] });
+    const expert = { training: { armor: [], weapons: [], tools: ["Thieves' Tools"], languages: [] }, toolExpertise: ["Thieves' Tools"] };
+    const short = (build: PcBuild) => resolveAcquirePlan(burglar, { build, entity, characterLevel: 3, selections: [answer] }).lines
+      .filter(line => line.key.endsWith(":choice.expertise-1"));
+    const own = held(burglar, expert);
+    own.background!.choices = [answer];
+    expect(short(own)).toEqual([]);
+    expect(short({ ...own, species: { name: "Other", choices: [answer] } })).toHaveLength(1);
+    expect(short(held(burglar, expert))).toHaveLength(1);
+  });
+
   // The curated 02-R10 shapes as the converter writes them.
   test("Royal Envoy gives Persuasion at Expertise; held already, one other skill instead, and Persuasion still at Expertise", () => {
     const insight = typed("skill", "insight", "Insight", { eligibility: "untrained" });

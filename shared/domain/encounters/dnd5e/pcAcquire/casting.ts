@@ -97,6 +97,9 @@ export function castingAbility(option: PcCatalogOptionDetail, selections: PcFeat
 /** The kinds answered by picks: a stored answer short of them reopens its chooser with the picks it still holds. */
 export const PC_PICKED_CHOICES = new Set<PcCatalogChoice["kind"]>(["skill", "proficiency", "expertise", "feat", "optionalFeature", "spell", "lineage", "variant", "catalog"]);
 
+/** A spell picked from a list, whose copy the answer gave: an exchange releases it and links the new one to the same grant. */
+export const isPcExchangeableSpell = (choice: PcCatalogChoice) => choice.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-");
+
 /**
  * The picks of a stored answer the character still holds. A lost option leaves the answer itself
  * (`pcWithoutLostPicks`), but an Expertise pick stays listed after its proficiency goes, with no rank to show for it.

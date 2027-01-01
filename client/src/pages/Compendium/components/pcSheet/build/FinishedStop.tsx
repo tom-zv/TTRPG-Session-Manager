@@ -50,6 +50,7 @@ import {
 import { ClassPicks, HeldPicks, StopPicksContext } from "./heldPicks.js";
 import { levelSummaryGains } from "./levelGains.js";
 import { asiFeatId, decisionsOn, type AnsweredChoice, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
+import { isPcExchangeableSpell } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import styles from "./FinishedStop.module.css";
 
 type Finished = Extract<BuildStop, { kind: "recorded" }>;
@@ -222,26 +223,30 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const answerOf = (answer: AnsweredChoice) => answer.values.join(", ") || "Answered";
   const answeredHere = status.answered.filter(answer => answer.stop === key);
   const editable = answeredHere.flatMap(answer => {
-    const { optionId, choice } = answer;
-    // A spell picked from a list is exchanged here too: the save releases the old copy and links the new one to the
-    // same grant. A pick from the spells already known gives no copy, so it has nothing to exchange.
-    const spell = choice?.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-");
+    const { optionId, featureId, choice } = answer;
+    // A spell picked from a list is exchanged here too. A pick from the spells already known gives no copy.
+    const spell = choice !== undefined && isPcExchangeableSpell(choice);
     // A weapon mastery award is changed in place like a linked pick (design §5): the rebuild path, no rest dialog.
     // So is the answer the class's casting follows (a Spellcaster Sidekick's role): the book picks it once, and a
     // wrong pick is put right here without losing the spells. A printed feature or its replacement is one saved answer
     // the player can change, too.
     const casts = choice && isPcBranchChoice(choice.key) && entry?.rules?.spellcasting?.abilityBranches
       ?.some(({ branch }) => `${PC_BRANCH_CHOICE}${branch.groupId}` === choice.key);
-    if (!entry || !optionId || !choice || (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog" && !casts && !answer.pair && !spell && !isPcMasteryChoice(choice))) return [];
-    const item = { optionId, classId: entry.id };
-    const stored = originOf(previous, item)?.choices?.find(row => row.key === choice.key);
+    if (!optionId || !choice || (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog" && !casts && !answer.pair && !spell && !isPcMasteryChoice(choice))) return [];
+    // A feature's or feat's answers are on the feature itself, edited as the Features tab edits them.
+    const feature = previous.features.find(held => held.id === featureId);
+    const item: AcquireItem | undefined = featureId !== undefined
+      ? feature && { optionId, featureId, ...(feature.classId !== undefined ? { classId: feature.classId } : {}), editing: true }
+      : entry && { optionId, classId: entry.id };
+    if (!item) return [];
+    const stored = (feature ?? originOf(previous, item))?.choices?.find(row => row.key === choice.key);
     return stored ? [{ ...answer, kind: "answered" as const, item, choice, stored }] : [];
   });
   // Do not acquire a displaced feature again through its own unfinished decisions.
   const byChoice = new Map<string, PcFeatureId[]>();
   const displaced = new Set(editable.flatMap(({ item, choice, key }) => {
     const draft = answers.choices[acquireItemId(item)]?.[choice.key];
-    if (!draft?.dirty) return [];
+    if (!draft?.dirty || item.featureId || !item.classId) return [];
     const owner = item.optionId === entry?.origin.catalogId ? `class:${item.classId}` as const : `subclass:${item.classId}` as const;
     const givenUp = new Set(pcGivenUpCopies(previous, owner, [{ key: choice.key, selections: draft.picks }]).map(feature => feature.id));
     const ids = previous.features.filter(feature => feature.from?.ref === owner && feature.from.choice === choice.key
@@ -269,7 +274,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     for (const { item, stored } of editable) {
       const id = acquireItemId(item);
       const current = byId.get(id) ?? item;
-      byId.set(id, { ...current, partial: { ...byId.get(id)?.partial, [stored.key]: stored.selections } });
+      byId.set(id, { ...current, ...(item.editing ? { editing: true } : {}), partial: { ...byId.get(id)?.partial, [stored.key]: stored.selections } });
     }
     return [...byId.values()];
   }, [active, editable]);
@@ -465,6 +470,10 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       if (answered && typed) retyped.push({ item: decision.item, key: choice.key });
       const has = heldByBuild(preview.build, draft?.picks ?? []);
       const lost = draft?.dirty ? rowLosses(decision.key) : undefined;
+      // Two spell questions changed at once: each row names what its own change removes.
+      const spellNames = node.spellLosses ?? {};
+      const elsewhere = new Set(Object.entries(spellNames).flatMap(([key, names]) => key === choice.key ? [] : names)
+        .filter(name => !spellNames[choice.key]?.includes(name)));
       const checks = node.checks?.filter(name => !node.hiddenPicks?.has(name) || node.hiddenPicks.get(name) === choice.key);
       workspace = (<>
         <HeldPicks choice={choice} classId={nodeClassId(preview.build, node)} />
@@ -485,7 +494,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           owner={node.option}
           classId={nodeClassId(preview.build, node)}
         />
-        {draft?.dirty && <RemovesNote names={[...new Set([...node.removes, ...lost?.removes ?? []])]}
+        {draft?.dirty && <RemovesNote names={[...new Set([...node.removes, ...lost?.removes ?? []])].filter(name => !elsewhere.has(name))}
           checks={[...new Set([...checks ?? [], ...lost?.checks ?? []])]} />}
       </>);
     } else if (view?.state === "add") {

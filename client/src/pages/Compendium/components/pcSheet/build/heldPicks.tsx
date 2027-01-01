@@ -1,6 +1,7 @@
 import { createContext, useContext, useId } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId } from "shared/DTO/pcSheets/types.js";
+import { isPcExchangeableSpell } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { Button } from "../../../../../components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -33,7 +34,7 @@ function earlier(answered: readonly AnsweredChoice[], level: number) {
   return answered.filter(({ choice, stop, values }) => choice && values.length > 0 && levelOf(stop) < level
     && (choice.kind === "feat" || choice.kind === "optionalFeature" || choice.kind === "catalog" || isPcMasteryChoice(choice)
       // Origin shows its spell picks without a chooser.
-      || (choice.kind === "spell" && stop !== "origin")));
+      || (isPcExchangeableSpell(choice) && stop !== "origin")));
 }
 
 function PickRows({ picks, locked, go }: { picks: readonly AnsweredChoice[]; locked?: boolean; go: (stop: StopKey, decision: string) => void }) {

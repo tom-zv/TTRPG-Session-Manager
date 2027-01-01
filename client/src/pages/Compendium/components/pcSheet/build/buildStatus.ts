@@ -5,7 +5,8 @@ import { isPcOriginKind, isPcOriginText, pcAcquireOwner, pcOriginAt, pcPickAnces
 import { pcManualClassPool } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { isPcPrintedPairQuestion, PC_BRANCH_CHOICE, pcChoiceDefinition } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import type { PcOwedPart } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
-import { PC_PICKED_CHOICES, pcAnswerFills, pcFeatureChoiceAnswered, pcHeldPicks } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { pcAcquireChoices } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
+import { isPcExchangeableSpell, PC_PICKED_CHOICES, pcAnswerFills, pcFeatureChoiceAnswered, pcHeldPicks } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTypedAnswer } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { asiFeatId, pcAvailableLevel, pcKeptFirstMaximum, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -195,6 +196,13 @@ export function heldItems(build: PcBuild): AcquireItem[] {
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const CLASS_KINDS = new Set(["class", "subclass", "classFeature", "subclassFeature"]);
+
+/** The class whose pick a feature is: its own, or that of the feature that offered it. */
+function featureClass(build: PcBuild, feature: PcFeature): PcClassId | undefined {
+  const from = feature.classId === undefined && feature.from?.ref.startsWith("feature:") ? feature.from.ref : undefined;
+  const owner = from && build.features.find(entry => `feature:${entry.id}` === from);
+  return owner ? featureClass(build, owner) : feature.classId;
+}
 
 const isLinked = (choice: PcCatalogChoice): choice is Extract<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }> =>
   choice.kind === "lineage" || choice.kind === "variant" || choice.kind === "catalog";
@@ -627,6 +635,20 @@ export function openDecisions(
         answered.push({ key: `origin:answered:${feature.id}:${choice.key}`, stop: "origin", label: asked?.label ?? choice.key, source: feature.name,
           values: choice.selections.map(selection => selection.label), featureId: feature.id, ...(asked ? { choice: asked } : {}),
           ...(feature.classId !== undefined ? { classId: feature.classId } : {}) });
+      }
+    }
+    // A spell a feature or feat taken at a level picked is changed on that level, as a subclass's is.
+    if (feature && !fromOrigin) {
+      const classId = featureClass(build, feature);
+      const asked = pcAcquireChoices(option, { build, classId: feature.classId, featureId: feature.id, characterLevel: total, options: catalog.options, selections: feature.choices });
+      for (const choice of asked) {
+        const stored = feature.choices.find(entry => entry.key === choice.key);
+        const stop = featureStop(feature);
+        if (!stored || stop === "origin" || !isPcExchangeableSpell(choice) || reviewKeys.has(choice.key)
+          || !pcFeatureChoiceAnswered(build, option, feature, choice)) continue;
+        answered.push({ key: `${stop}:answered:${feature.id}:${choice.key}`, stop, label: choice.label, source: feature.name,
+          values: stored.selections.map(selection => selection.label), optionId: option.id, featureId: feature.id, choice,
+          ...(classId !== undefined ? { classId } : {}) });
       }
     }
     // A feature's manual choice, its spellcasting ability and a spell picked from those known or listed make no plan line;

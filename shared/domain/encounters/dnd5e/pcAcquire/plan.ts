@@ -2,7 +2,7 @@ import { poolLevelBonus, poolNeedsClass } from "../pcClassRules.js";
 import { pcClassPoolReady } from "../pcClassPrintings.js";
 import { runeOf } from "../pcPaladin/runes.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogSuggestion, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClassId, PcFeatureChoiceSelection, PcSkill } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAcquireLine, PcAcquirePlan, PcBuild, PcFeatureChoice, PcBuildPatch, PcClassId, PcFeatureChoiceSelection, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { isPcBookChoice, pcBookChoiceOwns, type PcGrantSpell, pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
 import { isPcMasteryChoice } from "../pcMastery.js";
@@ -119,6 +119,16 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const held = ownerFeature(build, owner);
   const selections = context.selections ?? held?.choices ?? [];
   const spellAnswers = [...selections, ...storedAnswers(option, context)];
+  /**
+   * Whether a tool already at Expertise is there by this owner's own saved answer, which a replay counts again. One
+   * that another owner's answer or grant raised is not raised twice.
+   */
+  const raisedHere = (choiceKey: string, pickKey: string, identity: string) => {
+    const picks = (answer: PcFeatureChoice) => answer.selections.some(pick => pick.key === pickKey);
+    return [...held?.choices ?? [], ...storedAnswers(option, context)].some(answer => answer.key === choiceKey && picks(answer))
+      && !pcTrainingOwners(build).some(other => other.ref !== owner && (other.selections.some(answer => answer.rank === "expertise" && picks(answer))
+        || other.origin.applied?.some(mark => mark.endsWith(`=expertise.${identity}`))));
+  };
   const lines = new Map<string, PcAcquireLine>();
   const add = (kind: PcAcquireLine["kind"], detail: string, label: string, line: {
     apply?: PcBuildPatch; present?: boolean; unticked?: PcAcquireLine["unticked"]; level?: number;
@@ -528,7 +538,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
           if (typed?.category === "tool") {
             const identity = pcTrainingIdentity("tool", typed.key);
             if (!holds("tool", typed.key) || reservedTools.has(identity)) return false;
-            if (!context.answered && pcHoldsExpertise(build, "tool", typed.key)) return false;
+            if (!context.answered && pcHoldsExpertise(build, "tool", typed.key) && !raisedHere(choice.key, pick.key, identity)) return false;
             addTraining("tools", value!.label, at(pick.key), choice.level, "expertise", typed.key);
             reservedTools.add(identity);
             return true;
