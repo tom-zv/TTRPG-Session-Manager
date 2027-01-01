@@ -140,12 +140,12 @@ const TALES: FeatureUse[] = [
 // ─── Moon, Creation, Eloquence, Swords, Whispers ──────────────────────────────
 
 const lunar = (key: string, name: string, more: Pick<FeatureUse, "cost" | "note">, amount: typeof die | { dice: { base: number; sides: number } }): FeatureUse => ({
-  key, name, limit: "turn", ...more,
+  key, name, limit: "turn", limitName: "Lunar Vitality", ...more,
   steps: [gives(one, { kind: "heal", amount }, effect)], effect: { duration: next("target", "end"), ...remind("Speed +10 feet.") },
 });
 
 const flourish = (key: string, name: string, note: string, more: Pick<FeatureUse, "steps"> & { effect?: Effect }): FeatureUse =>
-  ({ key, name, cost: inspired, limit: "turn", note, ...more });
+  ({ key, name, cost: inspired, limit: "turn", limitName: "Blade Flourish", note, ...more });
 
 /** From level 14 a d6 can take the place of the Bardic die, and costs nothing. */
 const FREE_FLOURISH = "A d6 in place of a Bardic Inspiration die. One flourish per turn either way.";
@@ -252,9 +252,9 @@ export const bard: ClassUses = {
       steps: [gives(some, { kind: "damage", damageTypes: ["bludgeoning", "piercing", "slashing"], amount: die })],
     })],
   "subclassFeature:master's flourish|bard|phb|swords|xge|14|xge": [
-    { key: "defensive-free", name: "Defensive Flourish: d6", limit: "turn", note: `${FREE_FLOURISH} As a weapon of your Attack action hits. The d6 goes into that damage too.`,
+    { key: "defensive-free", name: "Defensive Flourish: d6", limit: "turn", limitName: "Blade Flourish", note: `${FREE_FLOURISH} As a weapon of your Attack action hits. The d6 goes into that damage too.`,
       steps: [gives(self, effect)], effect: { duration: next("source", "start"), ...change(ac({ ask: "the d6" })) } },
-    { key: "slashing-free", name: "Slashing Flourish: d6", limit: "turn", note: `${FREE_FLOURISH} As a weapon of your Attack action hits. The target's own d6 goes into that damage. These are others you see within 5 feet of you, hurt by the same roll of the weapon's damage type.`,
+    { key: "slashing-free", name: "Slashing Flourish: d6", limit: "turn", limitName: "Blade Flourish", note: `${FREE_FLOURISH} As a weapon of your Attack action hits. The target's own d6 goes into that damage. These are others you see within 5 feet of you, hurt by the same roll of the weapon's damage type.`,
       steps: [gives(some, { kind: "damage", damageTypes: ["bludgeoning", "piercing", "slashing"], amount: { dice: { base: 1, sides: 6 } } })] },
   ],
 

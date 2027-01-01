@@ -21,6 +21,11 @@ const onSelf = (key: string, name: string, price: Pick<FeatureUse, "timing" | "c
   key, name, ...price, ...(more.note && { note: more.note }), steps: [gives(self, effect)], effect: { duration: lasts, ...remind(text), ...more.effect },
 });
 
+/** Before the attack is known to hit or miss. The table rolls it again, so nothing stays on the board. */
+const FLARE = "As a creature you see within 30 feet makes an attack roll: that roll has Disadvantage.";
+const oldFlare = (who: string) => `As a creature you see within 30 feet attacks ${who}: that roll has Disadvantage. Not if the attacker can't be Blinded.`;
+const flare = (note: string): FeatureUse => ({ key: "flare", name: "Warding Flare", ...own("warding-flare", "reaction"), note, steps: [] });
+
 // ─── Channel Divinity ─────────────────────────────────────────────────────────
 
 const duplicity = (key: string, text: string, more: Pick<FeatureUse, "replaces" | "steps">): FeatureUse => ({
@@ -166,8 +171,12 @@ export const cleric: ClassUses = {
   "subclassFeature:radiance of the dawn|cleric|xphb|light|xphb|3|xphb": radiance("Those you choose within 30 feet. Magical Darkness there is dispelled."),
   "subclassFeature:channel divinity: radiance of the dawn|cleric|phb|light|phb|2|phb": radiance(OLD_RADIANCE),
   "subclassFeature:channel divinity: radiance of the dawn|cleric|xphb|light|phb|3|phb": radiance(OLD_RADIANCE),
+  "subclassFeature:warding flare|cleric|xphb|light|xphb|3|xphb": [flare(FLARE)],
+  "subclassFeature:warding flare|cleric|phb|light|phb|1|phb": [flare(oldFlare("you, or from Cleric level 6 somebody else"))],
+  "subclassFeature:warding flare|cleric|phb|ambition (psa)|psa|1|psa": [flare(oldFlare("you"))],
   "subclassFeature:improved warding flare|cleric|xphb|light|xphb|6|xphb": [{
-    key: "flare", name: "Improved Warding Flare", note: "After Warding Flare, which pays on the sheet. Whoever was attacked.",
+    key: "flare-improved", name: "Warding Flare", ...own("warding-flare", "reaction"), replaces: "flare",
+    note: `${FLARE} Whoever it attacked gets the Temporary Hit Points.`,
     steps: [gives(one, { kind: "tempHp", amount: { dice: { base: 2, sides: 6 }, plus: [{ of: "wis" }] } })],
   }],
   "subclassFeature:corona of light|cleric|xphb|light|xphb|17|xphb": [onSelf("corona", "Corona of Light", own("corona-of-light", "action"), minutes(1),

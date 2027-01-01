@@ -16,6 +16,8 @@ export interface FeatureUse extends UseRules {
   cost?: UseCost;
   /** Once per turn, whoever's turn it is. */
   limit?: "turn";
+  /** What the turn allows once, where several uses share it. Absent: the use itself. */
+  limitName?: string;
   /** The key of another use of the same class that this one is a better version of. Whoever holds both is offered this one. */
   replaces?: string;
   /** The key of another use of the same class that this one is an extra of: chosen in its form and applied after it. */
@@ -87,7 +89,7 @@ const extraAlone: Check = (value, path) => {
 
 const use = object({
   key: useKey, name: useText(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
-  cost: optional(cost), limit: optional(oneOf("turn")), replaces: optional(useKey), with: optional(useKey),
+  cost: optional(cost), limit: optional(oneOf("turn")), limitName: optional(useText(FEATURE_USE_LIMITS.name)), replaces: optional(useKey), with: optional(useKey),
   concentration: optional(oneOf(true)), endsConcentration: optional(oneOf(true)), ...fields,
 }, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...pricedContent(value, path),
   ...value.with === undefined ? [] : extraAlone(value, path),

@@ -34,7 +34,7 @@ const braced = (key: string, name: string, note: string, rules: LastingRules & P
   ({ key, name, timing: "reaction", note, ...more, steps: [gives(self, effect)], effect: { duration: manual, ...rules } });
 
 const swarm: FeatureUse = {
-  key: "swarm-push", name: "Gathered Swarm", limit: "turn", note: "Right after your hit. On a failure it is moved up to 15 feet horizontally, as you choose.",
+  key: "swarm-push", name: "Gathered Swarm", limit: "turn", limitName: "Gathered Swarm", note: "Right after your hit. On a failure it is moved up to 15 feet horizontally, as you choose.",
   steps: [saves("str", one)],
 };
 
@@ -140,7 +140,7 @@ export const ranger: ClassUses = {
   }],
   "subclassFeature:mighty swarm|ranger|phb|swarmkeeper|tce|11|tce": [
     { ...swarm, key: "swarm-topple", replaces: "swarm-push", steps: [saves("str", one, effect)], effect: { duration: manual, ...impose("prone") } },
-    { key: "swarm-cover", name: "Gathered Swarm: cover", limit: "turn", note: "Right after your hit, in place of the other two: the swarm moves you 5 feet horizontally.",
+    { key: "swarm-cover", name: "Gathered Swarm: cover", limit: "turn", limitName: "Gathered Swarm", note: "Right after your hit, in place of the other two: the swarm moves you 5 feet horizontally.",
       steps: [gives(self, effect)], effect: { duration: next("source", "start"), ...change(ac(2, { group: "cover" })), ...remind("Half Cover: also +2 to Dexterity saves.") } }],
   "subclassFeature:swarming dispersal|ranger|phb|swarmkeeper|tce|15|tce": [
     braced("dispersal", "Swarming Dispersal", "As you take damage. You then teleport up to 30 feet.",

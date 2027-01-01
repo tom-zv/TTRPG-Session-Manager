@@ -71,7 +71,7 @@ const baitAndSwitch = maneuver("bait", "Bait and Switch", [gives(one, effect)], 
 
 /** One Arcane Shot a turn, whichever it is. */
 const arcane = (hit: string) => (key: string, name: string, steps: UseStep[], more: Pick<FeatureUse, "note" | "effect"> = {}): FeatureUse =>
-  ({ key, name, cost: { pool: "arcane-shot", amount: 1 }, limit: "turn", ...more, note: `${hit} One Arcane Shot a turn.${more.note ? ` ${more.note}` : ""}`, steps });
+  ({ key, name, cost: { pool: "arcane-shot", amount: 1 }, limit: "turn", limitName: "Arcane Shot", ...more, note: `${hit} One Arcane Shot a turn.${more.note ? ` ${more.note}` : ""}`, steps });
 const arrow = arcane("On a hit with an arrow from a shortbow or longbow in your Attack action.");
 const shot = arcane("When a ranged attack with an Ammunition weapon hits and deals damage.");
 const hurts = (type: string) => ({ on: "always", kind: "damage", damageTypes: [type], amount: printed } satisfies UseResult);

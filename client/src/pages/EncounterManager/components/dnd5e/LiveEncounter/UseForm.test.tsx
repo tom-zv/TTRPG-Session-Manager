@@ -551,11 +551,11 @@ test("an extra is ticked in the form of its use, reaches whom that landed on, an
     rows: [{ step: 0, target: copy(GOBLIN) }, { step: 0, target: copy(ORC) }, { step: 1, target: copy(GOBLIN) }] } }]));
 });
 
-test("what a turn allows once is warned of on whoever's turn it is, and still goes", async () => {
-  table.sheet = trained([{ key: "strike", name: "Quick Strike", limit: "turn", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: "byHand" }] }] }]);
+test.each([["itself", "Quick Strike", {}], ["another use of the same feature", "Swift Kick", { limitName: "Quick Strike" }]])("what a turn allows once is warned of after %s on whoever's turn it is, and still goes", async (_, name, shared) => {
+  table.sheet = trained([{ key: "strike", name, limit: "turn", ...shared, steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: "byHand" }] }] }]);
   board(undefined, 0, { turn: GOBLIN, spent: { "Quick Strike": "Quick Strike" }, thisTurn: true });
   const { user } = open("phone");
-  const form = await useSpell(user, "Quick Strike");
+  const form = await useSpell(user, name);
   await type(user, form.getByRole("textbox", { name: "Temporary HP" }), "3");
   expect(form.getByText("Quick Strike already used this turn")).toBeVisible();
   await user.click(form.getByRole("button", { name: "Use anyway" }));

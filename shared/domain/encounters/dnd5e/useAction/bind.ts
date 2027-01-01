@@ -299,7 +299,7 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
     name: use.name, rules, command, ...numbers, owner,
     level: 0, castLevel: 0, characterLevel: sheet.calculated.level, modifier: 0, concentration: owner.concentration,
     spends: marked ? null : timingSpends(use.timing), ...(use.endsConcentration && { endsConcentration: true }),
-    ...(use.limit && !marked && { limit: use.name }), ...(use.cost?.per && { cost: use.cost }),
+    ...(use.limit && !marked && { limit: use.limitName ?? use.name }), ...(use.cost?.per && { cost: use.cost }),
   } };
 }
 

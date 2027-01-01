@@ -95,8 +95,8 @@ const unearthly: FeatureUse[] = [{
 
 /** The older table has a row for each two numbers. What a row does at once, or a spell, stands on the card. */
 const OLD_SURGE: FeatureUse[] = [
-  { key: "surge", name: "Wild Magic Surge", note: "What the row you rolled leaves, on you unless it says otherwise. Rows that are not here are done at once or by hand. A spell from the table takes no concentration: put its effect on by hand, without concentration.",
-    steps: [gives(some, effect)],
+  { key: "surge", name: "Wild Magic Surge", note: "What the row you rolled leaves on you. What it leaves on others is a use of its own. Rows that are not here are done at once or by hand. A spell from the table takes no concentration: put its effect on by hand, without concentration.",
+    steps: [gives(self, effect)],
     effect: { duration: minutes(1), variants: [
       surge("01-02", "More surges", { reminders: [{ context: "start", text: "Roll on the table again. 01 to 02 does nothing then." }] }),
       surge("03-04", "Sight", remind("Sees any invisible creature in its line of sight.")),
@@ -112,11 +112,16 @@ const OLD_SURGE: FeatureUse[] = [
       surge("51-52", "Shield", { ...change(ac(2)), ...remind("Magic Missile does nothing.") }),
       surge("67-68", "Frightened", { duration: next("source", "end"), ...impose("frightened"), ...remind("Of the nearest creature.") }),
       surge("71-72", "Resistance", defend({ resist: allBut() })),
-      surge("73-74", "Poison", { duration: manual, ...impose("poisoned"), ...remind("A random creature within 60 feet, for 1d4 hours.") }),
       surge("75-76", "Light", remind("Bright Light for 30 feet. Whoever ends its turn within 5 feet is Blinded.")),
-      surge("75-76-blinded", "Blinded by it", { duration: next("target", "end"), ...impose("blinded") }),
-      surge("89-90", "Invisibility", { ...impose("invisible"), ...remind("On 69 to 70 for every creature within 30 feet, on 89 to 90 for the Sorcerer alone, whom nobody hears. Ends on a creature once it attacks or casts a spell.") }),
+      surge("89-90", "Invisibility", { ...impose("invisible"), ...remind("Nobody hears the Sorcerer. Ends once it attacks or casts a spell.") }),
       surge("91-92", "Second life", { ...remind("If the Sorcerer dies, it revives at once as if by Reincarnate.") }),
+    ] } },
+  { key: "surge-others", name: "Wild Magic Surge: others", note: "The rows that leave something on other creatures too. Choose the Sorcerer as well where the row says every creature.",
+    steps: [gives(some, effect)],
+    effect: { duration: minutes(1), variants: [
+      surge("69-70", "Invisibility", { ...impose("invisible"), ...remind("Every creature within 30 feet. Ends on each once it attacks or casts a spell.") }),
+      surge("73-74", "Poison", { duration: manual, ...impose("poisoned"), ...remind("A random creature within 60 feet, for 1d4 hours.") }),
+      surge("75-76-blinded", "Blinded by it", { duration: next("target", "end"), ...impose("blinded") }),
       surge("95-96", "Piercing", { ...defend({ vulnerable: ["piercing"] }), ...remind("The same for every creature within 30 feet.") }),
     ] } },
   { key: "surge-action", name: "Wild Magic Surge: 81-82", note: "One more action on this turn.", steps: [gives(self, { kind: "extraAction" })] },
@@ -139,8 +144,8 @@ export const sorcerer: ClassUses = {
     steps: [gives(self, effect)], effect: { duration: minutes(60), ...remind("Fly Speed 60 feet, until dismissed.") },
   }],
   "subclassFeature:wild magic surge|sorcerer|xphb|wild magic|xphb|3|xphb": [
-    { key: "surge", name: "Wild Magic Surge", note: "What the row you rolled leaves, on you unless it says otherwise. Rows that are not here are done at once or by hand. 57 to 60: the spell takes no concentration, so put its effect on by hand: Effect, \"No source\", \"Apply without concentration\".",
-      steps: [gives(some, effect)],
+    { key: "surge", name: "Wild Magic Surge", note: "What the row you rolled leaves on you. What it leaves on others is a use of its own. Rows that are not here are done at once or by hand. 57 to 60: the spell takes no concentration, so put its effect on by hand: Effect, \"No source\", \"Apply without concentration\".",
+      steps: [gives(self, effect)],
       effect: { duration: minutes(1), variants: [
         surge("01-04", "More surges", { reminders: [{ context: "start", text: "Roll on the table again. 01 to 04 does nothing then." }] }),
         surge("05-08", "Visitor", remind("A friendly creature within 60 feet, run by the GM. By 1d4: Modron Duodrone, Flumph, Modron Monodrone or Unicorn. It is gone when this ends.")),
@@ -153,13 +158,17 @@ export const sorcerer: ClassUses = {
         surge("33-36", "Resistance", defend({ resist: allBut() })),
         surge("37-40", "Potted plant", { duration: next("source", "start"), ...impose("incapacitated"), ...defend({ vulnerable: allBut() }), ...remind("Ends at 0 Hit Points.") }),
         surge("41-44", "Teleport", remind("Can teleport up to 20 feet as a Bonus Action.")),
-        surge("45-48", "Invisibility", { ...impose("invisible"), ...remind("The Sorcerer and up to three others within 30 feet. Ends on each once it attacks, deals damage or casts.") }),
         surge("49-52", "Shield", { ...change(ac(2)), ...remind("Magic Missile does nothing.") }),
         surge("61-64", "Fiery touch", remind("A flammable nonmagical object it touches takes 1d4 Fire damage and burns, unless somebody else wears or carries it.")),
         surge("65-68", "Second life", { duration: minutes(60), ...remind("If the Sorcerer dies, it revives at once as if by Reincarnate.") }),
         surge("69-72", "Fear", { duration: next("source", "end"), ...impose("frightened"), ...remind("The GM says of what.") }),
-        surge("77-80", "Poison", { duration: manual, ...impose("poisoned"), ...remind("A random creature within 60 feet, for 1d4 hours.") }),
         surge("81-84", "Light", remind("Bright Light for 30 feet. Whoever ends its turn within 5 feet is Blinded.")),
+      ] } },
+    { key: "surge-others", name: "Wild Magic Surge: others", note: "The rows that leave something on other creatures too. Choose the Sorcerer as well where the row says every creature.",
+      steps: [gives(some, effect)],
+      effect: { duration: minutes(1), variants: [
+        surge("45-48", "Invisibility", { ...impose("invisible"), ...remind("The Sorcerer and up to three others within 30 feet. Ends on each once it attacks, deals damage or casts.") }),
+        surge("77-80", "Poison", { duration: manual, ...impose("poisoned"), ...remind("A random creature within 60 feet, for 1d4 hours.") }),
         surge("81-84-blinded", "Blinded by it", { duration: next("target", "end"), ...impose("blinded") }),
         surge("93-96", "Piercing", { ...defend({ vulnerable: ["piercing"] }), ...remind("The same for every creature within 30 feet.") }),
       ] } },
