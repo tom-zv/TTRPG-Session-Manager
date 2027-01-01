@@ -114,7 +114,8 @@ export const VERSATILE_FIELD = textField("versatileDice", "Versatile damage", "v
 const WEAPON_CATEGORY_FIELD: ItemField = {
   id: "weaponCategory",
   label: "Weapon category",
-  options: ITEM_WEAPON_CATEGORIES.map(category => ({ value: category, label: capitalize(category) })),
+  // Without it the list shows its first category while none is set.
+  options: [{ value: "", label: "+ category" }, ...ITEM_WEAPON_CATEGORIES.map(category => ({ value: category, label: capitalize(category) }))],
   read: draft => draft.weaponCategory,
   parse: (text, draft) => checked(draft, { weaponCategory: text as ItemWeaponCategory | "" }, "details.weaponCategory"),
 };

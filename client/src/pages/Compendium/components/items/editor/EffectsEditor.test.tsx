@@ -83,6 +83,21 @@ beforeEach(() => {
   installMatchMedia(1280);
 });
 
+test("a weapon without a category shows an empty choice, so its first category can be chosen", async () => {
+  const user = userEvent.setup();
+  const writes = serveItem(runeBlade);
+  renderItem(runeBlade);
+  const fields = await startEditing("Rune Blade");
+
+  await user.selectOptions(fields.getByRole("combobox", { name: "Add a stat" }), "weaponCategory");
+  const category = fields.getByRole("combobox", { name: "Weapon category" });
+  expect(category).toHaveDisplayValue("+ category");
+  await user.selectOptions(category, "Simple");
+  await user.click(toolbar().getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].details.weaponCategory).toBe("simple");
+});
+
 describe("Item effects in the item editor", () => {
   test("an AC bonus and a spell cast for charges are sent as the item's details.effects and read back in words", async () => {
     const user = userEvent.setup();
