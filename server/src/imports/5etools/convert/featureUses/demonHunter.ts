@@ -9,7 +9,7 @@ export const demonHunter: ClassUses = {
     key: "soul-cleave", name: "Soul Cleave", cost: { pool: "soul-fragments", amount: 1 }, limit: "turn",
     note: "Replace one attack. Each creature within 10 feet saves. Heal by your Wisdom modifier for each failed save. Enter the total for all failures. A modifier of zero or less heals nothing.",
     steps: [saves("dex", some, { kind: "damage", damageTypes: ["psychic"], amount: { printed: true } }),
-      gives(self, { kind: "heal", if: "at least one creature failed its save", amount: { plus: [{ of: "wis" }] } })],
+      gives(self, { kind: "heal", if: "at least one creature failed its save", amount: "byHand" })],
   }],
   "subclassFeature:torment|demon hunter|wow|demon hunter|wow|7|wow": [{
     key: "aura-of-pain", name: "Torment: Aura of Pain", limit: "turn", note: "When you hit a creature under your Hunter's Mark. In place of Chaos Strike's damage.",

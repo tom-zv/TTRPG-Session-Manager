@@ -2,7 +2,11 @@ import { join } from "node:path";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ProposalCommand } from "shared/DTO/actionProposals.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
+import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
+import { rangerFixture, favored } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
+import type { UsesOption } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
 import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { LaterMoment } from "shared/domain/dnd5e/useRules.js";
@@ -52,7 +56,7 @@ const roster = rosterState(encounter);
 const effects = ["poisoned", "blinded"].reduce((now, name) => changeEffects(now, roster, { type: "apply", source: 3, targets: [{ instanceId: ALLY }],
   preset: { name, conditions: [{ name: name as "poisoned" }] } })!, normalizeEffects(roster));
 
-function Form({ gm, spell, pick, effects, sheet, apply }: { gm: boolean; spell: Spell; pick: UsePick; effects: EffectsState; sheet: PcSheet; apply: (request: UseActionRequest) => void }) {
+function Form({ gm, spell, options, pick, effects, sheet, apply }: { gm: boolean; spell?: Spell; options?: UsesOption[]; pick: UsePick; effects: EffectsState; sheet: PcSheet; apply: (request: UseActionRequest) => void }) {
   const targets = useCombatTargets({
     ...(gm ? { gm: { campaignId: 1, encounterId: 7, runId: RUN, options: [], sidePanelElement: null, turnName: "", advancing: false, partyRevision: 0, retryRun: () => {}, graves: [], linked: () => undefined, nameOf: String } }
       : { player: { turnName: "" } }),
@@ -62,7 +66,7 @@ function Form({ gm, spell, pick, effects, sheet, apply }: { gm: boolean; spell: 
   const board = { viewer: { userId: 1, isGm: gm, campaignId: 1 }, encounterId: 7, reads: { run: RUN }, members, effects, impliedConditions: true, hpDisplay: () => "exact",
     dryRun: (command: EffectChange) => changeEffects(effects, roster, command) } as unknown as Board;
   if (!targets.draft) return <button onClick={() => targets.beginUse({ ids: [], use: { ...newDraft(), pick, actor: { instanceId: CASTER, templateId: CASTER, controllerRevision: 0 } } })}>Open</button>;
-  return <UseForm board={board} targets={targets} actor={members[0]} pick={pick} sheet={sheet} records={{ spell }} />;
+  return <UseForm board={board} targets={targets} actor={members[0]} pick={pick} sheet={sheet} records={{ spell, options }} />;
 }
 
 // Not static paths, so that the client's type check does not take in the server.
@@ -144,6 +148,46 @@ const once = <T,>(make: (spell: Spell) => T) => {
 const sheetOf = once(sheetWith);
 
 afterEach(() => { cleanup(); sent = []; });
+
+test.each([false, true])("Soul Cleave asks for the total heal only after confirming failed saves (failed %s)", async failed => {
+  const metadata: PcCatalogMetadata = {};
+  const key = "subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow";
+  for (const [file, grant] of [["featureUses/index", "featureUseGrants"], ["featureValues", "featureValueGrants"]]) {
+    const converter = await import(/* @vite-ignore */ join(root, "server/src/imports/5etools/convert", file + ".ts")) as Record<string, (id: string, data: PcCatalogMetadata) => void>;
+    converter[grant](key, metadata);
+  }
+  const base = rangerFixture(7, 16), featureId = "cleave" as PcFeatureId;
+  const source = { name: "Soul Cleave", catalogId: 7, applied: metadata.featureValues!.map(pcFeatureValueMark) };
+  base.build.features.push({ id: featureId, classId: base.build.classes[0].id, source, category: "subclass", name: source.name, choices: [], paragraphs: [], poolIds: [favored] });
+  Object.assign(base.build.pools[0], { resourceKey: "soul-fragments", label: "Soul Fragments" });
+  const sheet = reprojectSheet(base, { context: sheetWith(spells[0]).context });
+  const options = [{ id: 7, revision: 1, uses: metadata.uses }];
+  sheet.featureCatalog = { 7: { kind: "subclassFeature", origin: "imported", revision: 1, uses: metadata.uses } };
+  let sent: UseIntent | undefined;
+  const { container, getByLabelText, queryByLabelText } = render(<Form gm options={options} pick={{ kind: "feature", featureId, use: "soul-cleave" }}
+    effects={effects} sheet={sheet} apply={request => { sent = request.intent; }} />);
+  fireEvent.click(container.querySelector("button")!);
+  const choose = container.querySelector("[data-choose]")!;
+  if (!choose) throw new Error(container.textContent ?? "No target picker");
+  fireEvent.click(choose);
+  for (const id of [2, 3]) fireEvent.click(all(container, "[role=checkbox]").find(row => label(row) === "Member " + id)!);
+  fireEvent.click(choose);
+  for (const row of all(container, failed ? "[data-mark=landed]" : "[data-mark=resisted]")) fireEvent.click(row);
+  if (failed) {
+    fireEvent.change(getByLabelText("Psychic damage"), { target: { value: "5" } });
+    fireEvent.click(getByLabelText(/at least one creature failed/i));
+    fireEvent.change(getByLabelText("Healing"), { target: { value: "6" } });
+  } else expect(queryByLabelText("Healing")).toBeNull();
+  fireEvent.click(container.querySelector("[data-submit]")!);
+  await Promise.resolve();
+  if (!sent) throw new Error(container.textContent ?? "No request");
+  const bound = bindUse(sheet, sent, { options });
+  if (!bound.ok) throw new Error(bound.message);
+  const result = resolveUse(bound.use.rules, sent);
+  if (!result.ok) throw new Error(result.message);
+  expect(result.steps[0].rows.filter(row => row.damage.length)).toHaveLength(failed ? 2 : 0);
+  expect(result.steps[1].rows[0].heal).toBe(failed ? 6 : undefined);
+});
 
 /** What is wrong with one spell, or nothing. */
 async function attempt(spell: Spell, gm: boolean, moment?: LaterMoment): Promise<string | undefined> {

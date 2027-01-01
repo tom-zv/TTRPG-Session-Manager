@@ -10,7 +10,7 @@ import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { leftPreset } from "shared/domain/dnd5e/leftEffect.js";
 import { keptOff } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { answeredEffect, plainAmount } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
+import { answeredEffect } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { rollNumber, withCalls } from "shared/domain/dnd5e/rollNumbers.js";
 import { isRollChange, validStatChanges } from "shared/domain/dnd5e/statChange.js";
 import { resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -137,11 +137,8 @@ test("Soul Cleave withholds the heal until a failed save is confirmed and accept
   const metadata: PcCatalogMetadata = {};
   featureUseGrants("subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow", metadata);
   const [use] = metadata.uses!, actor = { instanceId: 1, templateId: 1 };
-  const heal = use.steps[1].results[0];
-  if (heal.kind !== "heal" || typeof heal.amount !== "object") throw new Error("Missing Soul Cleave healing amount");
-  const amount = heal.amount;
-  const perTarget = (wis: number) => plainAmount(amount, { number: of => of === "wis" ? wis : undefined }).flat?.base;
-  expect([-1, 0, 3].map(perTarget)).toEqual([0, 0, 3]);
+  expect(use.steps[1].results[0]).toMatchObject({ kind: "heal", amount: "byHand" });
+  expect(use.note).toMatch(/Wisdom modifier for each failed save.*zero or less heals nothing/);
   const apply = (failures: number, confirmed?: boolean) => {
     const result = resolveUse(use, { runId: "", actor, source: { kind: "feature", featureId: "cleave" as PcFeatureId, use: use.key, option: { id: 1, revision: 1 } },
       payment: { kind: "none" }, rows: [
