@@ -1,9 +1,13 @@
 import { LocalStateManager } from "./LocalStateManager.js";
 
+/** A form whose displayed values can change without an edit may ask to replay the original
+ * events until the server confirms them or specifically rejects them after checking the ID. */
+export type DraftKey = symbol | { retryOriginal: symbol; rejected: (error: string) => boolean };
+
 /** `expectedVersion` refuses the batch unless the board is still at that version. `openingVersion` only
  * tells the server which board the user acted on, for a change that others' actions do not invalidate.
  * A draft keeps its key across attempts, so an unanswered request can be identified at send time. */
-export type TransmitBatch<TEvent> = (events: TEvent[], expectedVersion?: number, openingVersion?: number, draftKey?: symbol) => Promise<void>;
+export type TransmitBatch<TEvent> = (events: TEvent[], expectedVersion?: number, openingVersion?: number, draftKey?: DraftKey) => Promise<void>;
 
 /**
  * Base class for encounter actions
@@ -42,7 +46,7 @@ export abstract class EncounterActions<TState extends { version: number }, TEven
   }
 
   /** A single-event transport must never fall back to sending a prefix of a batch. */
-  protected async dispatchBatch(events: TEvent[], expectedVersion?: number, openingVersion?: number, draftKey?: symbol): Promise<boolean> {
+  protected async dispatchBatch(events: TEvent[], expectedVersion?: number, openingVersion?: number, draftKey?: DraftKey): Promise<boolean> {
     if (!this.transmitBatch || !events.length) return false;
     try {
       await this.transmitBatch(events, expectedVersion, openingVersion, draftKey);

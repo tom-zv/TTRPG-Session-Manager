@@ -57,7 +57,7 @@ export abstract class BaseEncounterEngine<
     TRequestExecutor extends IRequestExecutor = IRequestExecutor,
 > implements IEncounterEngine<TState> {
     protected state: TState;
-    private operationsByRequestId = new Map<string, EncounterOperation>();
+    private operationsByRequestId = new Map<string, { operation: EncounterOperation; effective: boolean }>();
     private readonly MAX_DEDUPED_REQUESTS = 500;
     
     constructor(
@@ -76,9 +76,9 @@ export abstract class BaseEncounterEngine<
     async commit(request: EncounterRequest, user: UserDB, checkBeforeCommit?: TransactionStep): Promise<EncounterCommit> {
         const recover = this.recoveryFor(request, user);
         const existingOperation = !recover && this.operationsByRequestId.get(request.requestId);
-        if (existingOperation) {
+        if (existingOperation && existingOperation.effective) {
             if (checkBeforeCommit) await this.inTransaction(checkBeforeCommit);
-            return { operation: existingOperation, currentEncounterChangedIn: null };
+            return { operation: existingOperation.operation, currentEncounterChangedIn: null };
         }
 
         const previous = this.state;
@@ -112,6 +112,14 @@ export abstract class BaseEncounterEngine<
         });
         if (result.recovered) return result;
         this.state = draft;
+        // The encounter queue serializes retries with reversals. Only change the cache once
+        // the transaction commits. Keep undone entries within the same limit for a possible redo.
+        const { reversal } = requestExecutor;
+        if (reversal) {
+            for (const entry of this.operationsByRequestId.values()) {
+                if (reversal.operationIds.has(entry.operation.operationId)) entry.effective = reversal.redo;
+            }
+        }
         if (!recover) this.rememberOperation(request.requestId, result.operation);
 
         if (draft.phase !== previous.phase) {
@@ -170,6 +178,8 @@ export abstract class BaseEncounterEngine<
     }
 
     private rememberOperation(requestId: string, operation: EncounterOperation): void {
+        // Reapplying an undone request starts its lifetime over.
+        this.operationsByRequestId.delete(requestId);
         if (this.operationsByRequestId.size >= this.MAX_DEDUPED_REQUESTS) {
             const firstRequestId = this.operationsByRequestId.keys().next().value;
             if (firstRequestId) {
@@ -177,7 +187,7 @@ export abstract class BaseEncounterEngine<
             }
         }
 
-        this.operationsByRequestId.set(requestId, operation);
+        this.operationsByRequestId.set(requestId, { operation, effective: true });
     }
 
     /** `transaction`: given when the snapshot must commit together with other changes. */

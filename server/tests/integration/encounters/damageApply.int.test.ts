@@ -272,6 +272,20 @@ test("gear put on after the preview makes a player's own answer stale", async ()
   expect(await t.hp()).toEqual([29, 40, 36, 40, 40]);
 });
 
+test("a buried recipient stops a player's new hit but a GM can still target the grave", async () => {
+  const t = await table();
+  const gm = await t.review(t.host, "none", resolved(5), { [SCOUT]: {}, [GUARD]: {} });
+  const player = await t.review(t.member, "none", resolved(5), { [SCOUT]: { settledAmount: 5 }, [GUARD]: { settledAmount: 5 } });
+  await t.gm.send({ type: "moveToGrave", values: { targetId: SCOUT } });
+  await t.refused(t.player, player, /^A target is no longer available. Review the targets and try again\.$/);
+  const request = t.request(gm);
+  expect(await t.submit(t.gm, request)).toEqual({ success: true });
+  const applied = await t.hp();
+  expect(applied[GUARD]).toBe(33);
+  expect(await t.submit(t.gm, request)).toEqual({ success: true });
+  expect(await t.hp()).toEqual(applied);
+});
+
 test("a player needs their own combatant, every recipient in play and a visible source, also when a recipient takes nothing", async () => {
   const t = await table();
   const zero = { share: "zero", settledAmount: 0 } as const;

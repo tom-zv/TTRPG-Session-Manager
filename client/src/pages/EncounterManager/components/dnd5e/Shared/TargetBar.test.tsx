@@ -838,6 +838,37 @@ const lostReply = () => {
   return () => act(async () => answer(new Error("operation has timed out")));
 };
 
+test.each([false, true])("review of an unanswered area hit after a burial (amount edited: %s)", async edited => {
+  const snapshot = fight();
+  const user = await board(snapshot);
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Damage"));
+  await user.keyboard("5");
+  await ready();
+  const lose = lostReply();
+  await user.keyboard("{Enter}");
+  const original = request() as { requestId: string; requestedEvents: DnD5eEncounterEvent[] };
+  expect(original).toMatchObject(reviewed([4, 7, 8], "5"));
+  liveVersion = snapshot.version + 1;
+  const after = { ...snapshot, version: liveVersion, initiativeOrder: [0, 4, 7], entityStates: snapshot.entityStates.map(member =>
+    member.instanceId === 8 ? { ...member, currentHp: 0, inGrave: true } : member) };
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(after) }));
+  server.use(http.get("/api/dnd5e/encounters/7/history", () => json({
+    encounterId: 7, version: liveVersion, phase: "running", runId: fightId, nextCursor: null, entries: [],
+  })));
+  await lose();
+  await user.click(await screen.findByRole("button", { name: "Review again" }));
+  expect(screen.getByText(/2 targets/)).toBeVisible();
+  if (edited) fireEvent.change(amount(), { target: { value: "3" } });
+  Object.assign(socket().io, { engine: {} });
+  await user.click(await ready());
+  expect(requests()).toHaveLength(2);
+  const retry = request() as typeof original;
+  expect(retry.requestId === original.requestId).toBe(!edited);
+  expect(retry).toMatchObject({ baseVersion: liveVersion, ...(edited
+    ? reviewed([4, 7], "3") : { requestedEvents: original.requestedEvents }) });
+});
+
 test("P09-R1 · a failed reread keeps the draft, offers a retry that sends nothing, and releases Review again only after a read worked", async () => {
   const user = await board();
   button("Seren").focus();

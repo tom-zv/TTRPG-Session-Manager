@@ -159,5 +159,5 @@ export async function prepareReversal(
       changes: [], readKeys: [], writeKeys: [],
     }, transaction);
   }
-  return { ok: true as const, restore: plan.restore, pcAuthority, append };
+  return { ok: true as const, restore: plan.restore, pcAuthority, append, operationIds: requested, redo };
 }

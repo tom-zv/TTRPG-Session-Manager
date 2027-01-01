@@ -81,6 +81,42 @@ async function runningTable() {
     stored, journal, stats, history, correction, converged };
 }
 
+test.each(["undo", "rewind"])("a retry counts once across %s and redo", async kind => {
+  const { gm, player, converged, correction, stored, http, path, host, member } = await runningTable();
+  const hit = request(player, damage(1, 5));
+  const retry = () => submit(player, { ...hit, baseVersion: player.state.version });
+  expect(await retry()).toEqual({ success: true });
+  await converged(2);
+  const undo = await correction();
+  await gm.send(confirm(undo));
+  await converged(3);
+  await gm.send(confirm(await correction()));
+  await converged(4);
+  expect(await retry()).toEqual({ success: true });
+  expect((await stored())?.version).toBe(4);
+  expect(gm.state.entityStates[1].currentHp).toBe(7);
+
+  let answers;
+  if (kind === "rewind") {
+    const response = await asToken(http.get(`${path}/history/${undo.anchorOperationId}/rewind-preview`), host.token).expect(200);
+    const result = response.body as RewindPreview;
+    if (!result.ok) throw new Error(result.reason);
+    const rewound = await submit(gm, request(gm, confirm(result.preview)));
+    await converged(5);
+    answers = [rewound, await retry()];
+  } else {
+    // Send in order on one socket without waiting for Undo to commit. Both name version 4.
+    const correctionRequest = request(player, confirm(await correction(member)));
+    answers = await Promise.all([submit(player, correctionRequest), retry()]);
+  }
+  expect(answers).toEqual([{ success: true }, { success: true }]);
+  expect((await stored())?.version).toBe(6);
+  await converged(6);
+  expect(player.state.entityStates[1].currentHp).toBe(7);
+  expect(await retry()).toEqual({ success: true });
+  expect((await stored())?.version).toBe(6);
+});
+
 test("A lethal hit reverses once on both boards, survives a retry and redoes the same kill after restart", async () => {
   const { gm, player, member, converged, stats, journal, correction, stored, connect } = await runningTable();
   await player.send(damage(1, 14));

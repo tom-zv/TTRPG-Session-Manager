@@ -300,7 +300,7 @@ test("answers saved while the line dropped are not called unsent, nor their chec
   expect(requests()).toHaveLength(1);
 });
 
-test("the same marked saves after a reconnect reuse the unanswered request until a refusal", async () => {
+test("the same marked saves after a reconnect keep the unanswered request through rate limiting", async () => {
   const board = waiting();
   const { user, holds } = await open(board);
   await user.click(button("5 pending"));
@@ -310,12 +310,12 @@ test("the same marked saves after a reconnect reuse the unanswered request until
   await user.click(button("Save results"));
   await act(async () => { socket().serverConnect(); });
   await waitFor(() => expect(button("Save results")).toBeEnabled());
-  socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Too many requests, slow down" }));
   await user.click(button("Save results"));
   expect(requests()[1]).toMatchObject({ requestId: requests()[0].requestId, baseVersion: board.version + 1 });
   await waitFor(() => expect(button("Save results")).toBeEnabled());
   await user.click(button("Save results"));
-  expect(requests()[2].requestId).not.toBe(requests()[0].requestId);
+  expect(requests()[2].requestId).toBe(requests()[0].requestId);
 });
 
 test("an answer whose request never arrived keeps its mark, and one given again after that can be lost", async () => {

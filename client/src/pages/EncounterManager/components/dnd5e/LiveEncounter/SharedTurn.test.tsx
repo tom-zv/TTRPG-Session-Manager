@@ -349,14 +349,14 @@ test.each([1440, 390])("a join left behind by a dropped connection and a lost en
   act(() => socket().serverConnect());
   await waitFor(() => expect(end()).toBeEnabled());
 
-  // A lost end of turn settles like a refused one: the board rejoins and the same turn can be ended.
+  // After a lost answer the board rejoins. End shared turn retries the same advance.
   socket().autoAck("encounter:request", () => undefined);
   await user.click(end()!);
   await screen.findByText(/^The server did not answer/);
   await waitFor(() => expect(end()).toBeEnabled());
   await user.click(end()!);
-  const [first, second] = socket().emitsOf("encounter:request") as { requestId: string }[][];
-  expect(second[0].requestId).not.toBe(first[0].requestId);
+  const [first, second] = socket().emitsOf("encounter:request") as { requestId: string; requestedEvents: unknown[] }[][];
+  expect(second[0]).toMatchObject({ requestId: first[0].requestId, requestedEvents: first[0].requestedEvents });
 });
 
 test.each([true, false])("a reconnect over a Reset and Start shows no activity of the old fight while the new page loads (GM %s)", async isGm => {

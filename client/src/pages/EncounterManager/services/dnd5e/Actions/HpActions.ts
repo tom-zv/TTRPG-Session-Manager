@@ -1,6 +1,17 @@
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { DraftKey } from "../../EncounterActions.js";
+
+/** Only errors from the reviewed hit itself prove the request missed the engine cache.
+ * Access, connection and rate-limit errors leave the first attempt unresolved. */
+const rejectedHit = (error: string) => [
+  "A target is no longer available. Review the targets and try again.",
+  "The source is no longer available. Choose it again.",
+  "The hit changed. Review it and try again.",
+  "Combat changed. Review the hit and try again.",
+  "This damage is no longer due as shown. Review it and try again.",
+].includes(error);
 
 /** Resolves true once the server applied the event, false when it was rejected (already reported). */
 type SendEvent = (event: DnD5eEncounterEvent) => Promise<boolean>;
@@ -17,11 +28,12 @@ type HpBatch = { actionSource: CombatEventSource } & (
 export class DnD5eHpActions {
   constructor(
     private sendEvent: SendEvent,
-    private sendBatch: (events: DnD5eEncounterEvent[], expectedVersion?: number, draftKey?: symbol) => Promise<boolean>,
+    private sendBatch: (events: DnD5eEncounterEvent[], expectedVersion?: number, draftKey?: DraftKey) => Promise<boolean>,
   ) {}
 
   reviewDamage(values: DamageRequest, version: number, draftKey?: symbol): Promise<boolean> {
-    return this.sendBatch([{ type: "reviewDamage", values }], version, draftKey);
+    return this.sendBatch([{ type: "reviewDamage", values }], version,
+      draftKey && { retryOriginal: draftKey, rejected: rejectedHit });
   }
 
   /** Resolve credit per recipient. Only automatic GM damage to the acting member loses credit. */

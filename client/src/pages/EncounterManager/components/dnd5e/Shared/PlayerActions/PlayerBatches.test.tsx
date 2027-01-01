@@ -1101,7 +1101,7 @@ test("an amount from the table stays through another source beside a roll, and i
   expect(applyButton()).toBeDisabled();
 });
 
-test("a lost answer, the other target gone and a review leave the half that was given", async () => {
+test("a lost hit retries everyone before a missing target refusal allows the remaining half", async () => {
   const user = await board();
   await open(user, "Damage", ORIN, FIRST);
   await user.keyboard("12");
@@ -1110,9 +1110,14 @@ test("a lost answer, the other target gone and a review leave the half that was 
   await user.click(button("Done"));
   await sendLoseAndReview(user, () => patch(ORIN, { hidden: true }));
   await waitFor(() => expect(amount()).toHaveValue("6"));
+  socket().autoAck("encounter:request", () => ({ success: false, error: "A target is no longer available. Review the targets and try again." }));
+  await apply(user);
+  expect(sent()[1]).toMatchObject({ requestId: sent()[0].requestId, requestedEvents: sent()[0].requestedEvents });
+  await user.click(await screen.findByRole("button", { name: "Use current board" }));
+  socket().autoAck("encounter:request", () => ({ success: true }));
   await apply(user);
   expect(recipients()).toEqual([[FIRST, "full", 6]]);
-  expect(sent()[1].requestId).not.toBe(sent()[0].requestId);
+  expect(sent()[2].requestId).not.toBe(sent()[0].requestId);
 });
 
 test("another amount while a place stands lets nobody into a heal who was skipped", async () => {

@@ -4,6 +4,8 @@ import { UserDB } from "src/api/users/types.js";
 
 export interface IRequestExecutor {
   readonly privateNotes?: string[];
+  /** A committed reversal changes whether these operations still count as applied. */
+  readonly reversal?: { operationIds: ReadonlySet<string>; redo: boolean };
   applyRequest(request: EncounterRequest, user: UserDB): Promise<encounterEvent[]>;
 }
 

@@ -150,7 +150,7 @@ export class EncounterSocketService<TEvent = EncounterEvent> {
       return { success: false, error: "Encounter socket service is disposed" };
     }
     // After sleep Socket.IO would buffer the request and flush it before the next join.
-    if (messageType === EncounterSocketEvents.REQUEST && (!this.socket.connected || this.socket.io.engine?._hasPingExpired())) {
+    if (messageType === EncounterSocketEvents.REQUEST && (!this.socket.connected || this.socket.io.engine?._hasPingExpired?.())) {
       return { success: false, error: "Not sent. The connection was down.", unsent: true };
     }
 

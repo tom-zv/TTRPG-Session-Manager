@@ -221,9 +221,9 @@ export function useGenericLiveEncounter<
 
   // A held draft and the one open beside it may have sent identical hits. Only that draft
   // can retry its unanswered request. Dropping the draft releases the payload as well.
-  const unanswered = useRef(new WeakMap<symbol, { contents: string; requestId: string }>());
+  const unanswered = useRef(new WeakMap<symbol, { encounterId: number; events: TEvent[]; contents: string; requestId: string }>());
   const transmitEvents = useCallback<TransmitBatch<TEvent>>(
-    async (events, expectedVersion, openingVersion, draftKey) => {
+    async (proposed, expectedVersion, openingVersion, draft) => {
       unconfirmedRef.current = false;
       unsentRef.current = false;
       operationRef.current = undefined;
@@ -249,8 +249,10 @@ export function useGenericLiveEncounter<
       }
       // Compare exactly the ordered events sent to the server. A rejoin can change the
       // envelope's baseVersion and timestamp without changing anything in the draft.
-      const contents = draftKey && canonicalJson([encounterId, events]);
+      const draftKey = typeof draft === "object" ? draft.retryOriginal : draft;
       const previous = draftKey && unanswered.current.get(draftKey);
+      const events = typeof draft === "object" && previous?.encounterId === encounterId ? previous.events : proposed;
+      const contents = draftKey && canonicalJson([encounterId, events]);
       const requestId = previous && previous.contents === contents ? previous.requestId
         : typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
           ? crypto.randomUUID()
@@ -268,8 +270,11 @@ export function useGenericLiveEncounter<
       ledger?.sent(requestId, { before, events });
       const ack = await socketService.sendMessage(EncounterSocketEvents.REQUEST, request);
       if (draftKey && contents) {
-        if ("unconfirmed" in ack) unanswered.current.set(draftKey, { contents, requestId });
-        else if (!("unsent" in ack)) unanswered.current.delete(draftKey);
+        if ("unconfirmed" in ack) {
+          unanswered.current.set(draftKey, { encounterId, events: structuredClone(events), contents, requestId });
+        } else if (ack.success || (typeof draft === "object" && draft.rejected(ack.error))) {
+          unanswered.current.delete(draftKey);
+        }
       }
       operationRef.current = ownOperations.current.get(requestId);
       ownOperations.current.delete(requestId);

@@ -234,6 +234,13 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     const next = { ...latest!, ...changes };
     return decided === "all" ? next : guardAmounts(latest!, next, decided);
   });
+  // Reviewing a hit can drop someone the hit itself killed and recalculate everyone else's
+  // shares. Only a deliberate edit makes that a new hit. Keep automatic updates on change().
+  const edit = (patch: (latest: Draft) => Partial<Draft> | undefined, decided?: number | "all") =>
+    change(latest => {
+      const changes = patch(latest);
+      return changes && latest.action === "damage" ? { ...changes, requestKey: undefined } : changes;
+    }, decided);
   const current = draft ?? board;
   const ids = current.ids;
   // Without a list of members nobody is known to have left: the board is being read again, or a sheet covers it.
@@ -246,7 +253,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       setBoard({ ...selection, selecting: board.selecting && selection.ids.length > 0 });
       return;
     }
-    change(latest => withTargets(latest, selection, eligible, !!gm));
+    edit(latest => withTargets(latest, selection, eligible, !!gm));
   };
   const toggle = (id: number, range = false, additive = true, visible?: number[]) => {
     if (!mayHit(draft ?? {}, id)) return;
@@ -523,7 +530,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   }
 
   /** Takes one unavailable recipient off a player's draft. Which one it was is never told, only its place. */
-  const removeLost = (index: number) => change(latest => {
+  const removeLost = (index: number) => edit(latest => {
     const left = latest.left?.filter((_, place) => place !== index) ?? [];
     // Taking the last one off is the look at the board that whoever left asked for.
     return singleTarget({ ...latest, dirty: true, blocked: false, ...(left.length ? { left } : { left: undefined, seen }),
@@ -623,7 +630,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       patch.before ? { ...patch, before: { ...patch.before, again } } : patch),
     settleMode: (table: boolean) => change(latest => settleMode(latest, table)),
     /** The player says that the amount in the field is the whole answer to the question above it. */
-    confirmAmount: () => change(() => ({ unchecked: undefined })),
+    confirmAmount: () => edit(() => ({ unchecked: undefined })),
     rememberFacts: (reviewedFacts: Record<number, string>) => change(() => ({ reviewedFacts })),
     /**
      * The player lost what the drafts rested on: what was not sent goes at once, also behind a send without an answer.
@@ -643,20 +650,20 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       setBoard(empty);
     },
     /** `decided`: whose own amount or share this edit gives. `emptied`: it takes their amount away and gives none yet. */
-    edit: (patch: Partial<Pick<Draft, "roller" | "input" | "source" | "damage" | "guard" | "table">>, decided?: number, emptied = false) => change(({ again }) => ({
+    edit: (patch: Partial<Pick<Draft, "roller" | "input" | "source" | "damage" | "guard" | "table">>, decided?: number, emptied = false) => edit(({ again }) => ({
       dirty: true, blocked: false, ...patch, again: emptied ? again : again?.filter(id => id !== decided),
       // Answers given now carry every ruling with them.
       ...(patch.damage?.answers && patch.damage.rulings && { damage: { ...patch.damage, rulings: undefined } }),
     }), decided),
     /** Another roll or another source. What was answered on the old one goes. An amount agreed at the table does not depend on who hit. */
-    restart: (patch: Partial<Pick<Draft, "input" | "source" | "damage" | "guard" | "table" | "printed">>) => change(latest => {
+    restart: (patch: Partial<Pick<Draft, "input" | "source" | "damage" | "guard" | "table" | "printed">>) => edit(latest => {
       const { answers = {}, ...damage } = { ...latest.damage, ...patch.damage };
       return { dirty: true, blocked: false, ...patch, ...(patch.input !== undefined && { single: undefined, ...(latest.unchecked === "kept" && { unchecked: undefined }) }),
         ...(patch.source && latest.link?.moved && { link: { ...latest.link, moved: undefined } }), damage: { ...damage, answers: patch.input !== undefined ? {}
         : Object.fromEntries(Object.entries(answers).filter(([, { hit }]) => hit.mode === "settled")) } };
     }),
     /** What everyone else takes will do for whoever had an amount that could not be kept. */
-    settleAgain: () => change(() => ({ again: undefined })),
+    settleAgain: () => edit(() => ({ again: undefined })),
     /** Answers recalculated from this render's draft. Dropped if the draft has changed since, which recalculates them. */
     settleAnswers: (answers: DamageEdits["answers"]) =>
       change(latest => latest === draft ? { dirty: true, damage: { ...latest.damage, answers } } : undefined),
