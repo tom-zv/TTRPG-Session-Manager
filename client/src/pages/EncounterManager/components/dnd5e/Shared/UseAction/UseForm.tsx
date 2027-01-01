@@ -174,9 +174,7 @@ export function UseForm(props: FormProps & { back?: () => void }) {
       {!isGm && proposal?.note && <p role="status" className={s.alert}>GM returned · {proposal.note}</p>}
       {form.late && <p role="status" className={s.alert}>{form.late}</p>}
       <div className={s.cost}><Payment form={form} /><Takes form={form} />{form.price && <output className={s.price}>{form.price}</output>}</div>
-      {form.castOptions && <CastTicks {...form.castOptions} readOnly={reviewing} change={options => form.edit({
-        options, spends: undefined, ...(form.stored.pins && { pins: { ...form.stored.pins, castLevel: undefined } }),
-      })} />}
+      {form.castOptions && <CastTicks {...form.castOptions} readOnly={reviewing} change={form.tick} />}
       {form.quickWarning && <p role="status" className={s.warn}>{form.quickWarning}</p>}
       <Given form={form} />
       <Typed form={form} />

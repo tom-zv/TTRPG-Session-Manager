@@ -1,5 +1,5 @@
 import { spellOptions } from "shared/domain/encounters/dnd5e/useAction/spellOptions.js";
-import { castOptionsOf } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
+import { castOptionsOf, sameChoice } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
 import { useEffect, useRef, useState } from "react";
 import type { ProposalCommand } from "shared/DTO/actionProposals.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -382,6 +382,19 @@ export function useForm(props: FormProps) {
   const edit = (patch: Partial<ActionDraft>) => { setProblem(undefined); targets.editUse({ ...use, refused: undefined, lost: undefined, ...patch }); };
   const editRows = (patch: (row: RowDraft) => Partial<RowDraft> | undefined) => edit({ rows: use.rows.map(row => ({ ...row, ...patch(row) })) });
   /** A number the stat block leaves out. The saves rolled here are judged by the DC as it is now. */
+  /** A type chosen for a multi-type roll must not override the new list after a swap. Keep the rolls. */
+  const tick = (options: NonNullable<ActionDraft["options"]>) => {
+    const before = stored.options ?? [];
+    const swap = (picks: typeof options) => picks.find(row => row.swap)?.swap;
+    const takes = (picks: typeof options) => castOptions?.choices.some(row => row.rule.takes && picks.some(pick => sameChoice(row.pick, pick)));
+    const clear = <T extends { damageType?: string }>(values: Record<string, T>) =>
+      Object.fromEntries(Object.entries(values).map(([key, entry]) => [key, { ...entry, damageType: undefined }]));
+    edit({ options, ...(takes(before) !== takes(options) && { spends: undefined }),
+      ...(pins && { pins: { ...pins, castLevel: undefined } }),
+      ...(!sameJson(swap(before) ?? null, swap(options) ?? null) && {
+        totals: clear(use.totals), rows: use.rows.map(row => !row.results ? row : { ...row, results: clear(row.results) }),
+      }) });
+  };
   const give = (key: keyof GivenNumbers, text: string) => {
     const given = { ...use.given, [key]: text }, { dc } = givenOf(given).given ?? {};
     edit({ given, ...(key === "dc" && { rows: use.rows.map(row => row.rolled && rules.steps[row.step].test?.kind === "save" ? { ...row, outcome: saveOutcome(row.rolled.total, dcAt({ rules, dc }, row.step)) } : row) }) });
@@ -445,7 +458,7 @@ export function useForm(props: FormProps) {
   };
   return {
     ...props, owner: bound?.owner, use, stored, isGm, reviewing, proposal, bound, refusal, scale, rules, steps, payment, options, focus, takes, late, itemPrice: sheet && (pick.kind === "item" || pick.kind === "itemSpell") ? itemPrice(sheet, pick) : undefined, spent: [empty, takes && !further ? spentText(board, actor, takes) : undefined, limit !== undefined && turnMember && isSpent(board, turnMember, limit) && `${limit} already used this turn`].filter(Boolean).join(" · ") || undefined, intent, notes, blocked, sending, open,
-    extras, castOptions, quickWarning, paidLevel, priced: !!scale.cost, price: price?.amount ? priceText(price) : undefined,
+    extras, castOptions, tick, quickWarning, paidLevel, priced: !!scale.cost, price: price?.amount ? priceText(price) : undefined,
     /** One more comes last, so everything filled in keeps its place. It is free, so the payment stays too. */
     chooseExtra: ({ featureId, use: key, option }: UseExtra, next: Pick<UseExtra, "variant"> | undefined) => {
       const id = { featureId, use: key, option }, chosen = stored.with ?? [], at = chosen.findIndex(row => sameExtra(row, id));
