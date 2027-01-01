@@ -223,7 +223,7 @@ export const bard: ClassUses = {
     { key: "mote-attack", name: "Mote: attack", note: "As the die is added to an attack roll: the target, and those you choose within 5 feet of it.",
       steps: [saves("con", some, { kind: "damage", damageTypes: ["thunder"], amount: die })] },
     { key: "mote-save", name: "Mote: save", note: "As the die is added to a save: the one who rolled it.",
-      steps: [gives(one, { kind: "tempHp", amount: { printed: true, plus: [{ of: "cha" }], atLeast: 1 } })] },
+      steps: [gives(one, { kind: "tempHp", amount: { printed: true, plus: [{ of: "cha" }] } })] },
   ],
 
   "subclassFeature:unsettling words|bard|phb|eloquence|tce|3|tce": [{

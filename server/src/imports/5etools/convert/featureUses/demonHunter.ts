@@ -7,7 +7,7 @@ import { one, type ClassUses } from "./shared.js";
 export const demonHunter: ClassUses = {
   "subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow": [{
     key: "soul-cleave", name: "Soul Cleave", cost: { pool: "soul-fragments", amount: 1 }, limit: "turn",
-    note: "In place of one attack: every creature within 10 feet. The HP you regain: only if one of them failed.",
+    note: "In place of one attack: every creature within 10 feet. You regain the HP when one of them fails. Whether each failure counts is for the table to say.",
     steps: [saves("dex", some, { kind: "damage", damageTypes: ["psychic"], amount: { printed: true } }),
       gives(self, { kind: "heal", amount: { plus: [{ of: "wis" }] } })],
   }],

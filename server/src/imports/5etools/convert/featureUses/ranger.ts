@@ -12,7 +12,7 @@ const printed = { printed: true } as const;
 
 const tireless: FeatureUse = {
   key: "tireless", name: "Tireless", timing: "action", cost: { pool: "tireless", amount: 1 },
-  steps: [gives(self, { kind: "tempHp", amount: { dice: { base: 1, sides: 8 }, plus: [{ of: "wis" }], atLeast: 1 } })],
+  steps: [gives(self, { kind: "tempHp", amount: { dice: { base: 1, sides: 8 }, plus: [{ of: "wis" }] } })],
 };
 const veil = (boundary: "start" | "end"): FeatureUse => ({
   key: "veil", name: "Nature's Veil", timing: "bonus action", cost: { pool: "nature-s-veil", amount: 1 },
@@ -140,7 +140,9 @@ export const ranger: ClassUses = {
     steps: [gives(self, effect)], effect: { duration: minutes(1), endsWhen: ["sourceIncapacitated"], ...remind("Flying speed of 10 feet, and can hover.") },
   }],
   "subclassFeature:mighty swarm|ranger|phb|swarmkeeper|tce|11|tce": [
-    { ...swarm, key: "swarm-topple", replaces: "swarm-push", steps: [saves("str", one, effect)], effect: { duration: manual, ...impose("prone") } }],
+    { ...swarm, key: "swarm-topple", replaces: "swarm-push", steps: [saves("str", one, effect)], effect: { duration: manual, ...impose("prone") } },
+    { key: "swarm-cover", name: "Gathered Swarm: cover", limit: "turn", note: "Right after your hit, in place of the other two: the swarm moves you 5 feet horizontally.",
+      steps: [gives(self, effect)], effect: { duration: next("source", "start"), ...remind("Half Cover: +2 to AC and Dexterity saves.") } }],
   "subclassFeature:swarming dispersal|ranger|phb|swarmkeeper|tce|15|tce": [
     braced("dispersal", "Swarming Dispersal", "As you take damage. You then teleport up to 30 feet.",
       { ...defend({ resist: allBut() }), ...remind("Only against the damage that set this off. End it then.") }, { cost: { pool: "swarming-dispersal", amount: 1 } })],
@@ -158,7 +160,7 @@ export const ranger: ClassUses = {
   }],
   "subclassFeature:frozen haunt|ranger|xphb|winter walker|frhof|15|frhof": [{
     key: "frozen-haunt", name: "Frozen Haunt", cost: { pool: "frozen-haunt", amount: 1 },
-    note: "With a cast of Hunter's Mark. Cast that first, so that the form ends with it. A level 4+ slot buys another use: mark it paid.",
+    note: "With a cast of Hunter's Mark. Cast that first, so that the form ends with it. The Cold damage is for those you choose within 15 feet. A level 4+ slot buys another use: mark it paid.",
     steps: [gives(self, effect), { when: ["cast", "casterTurnStart"], ...gives(some, { kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 2, sides: 4 } } }) }],
     effect: {
       duration: manual, ...whileConcentrating(), ...defend({ immune: ["cold"], conditionImmune: ["grappled", "prone", "restrained"] }),

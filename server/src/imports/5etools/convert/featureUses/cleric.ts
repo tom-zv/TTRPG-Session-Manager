@@ -84,7 +84,7 @@ const touchOfDeath = (): FeatureUse[] => [{
 
 const balm = (): FeatureUse[] => [{
   key: "balm", name: "Balm of Peace", ...channel, note: "You move up to your Speed. Each other creature you pass within 5 feet of, once.",
-  steps: [gives(some, { kind: "heal", amount: { dice: { base: 2, sides: 6 }, plus: [{ of: "wis" }], atLeast: 1 } })],
+  steps: [gives(some, { kind: "heal", amount: { dice: { base: 2, sides: 6 }, plus: [{ of: "wis" }] } })],
 }];
 
 /** `more`: what Twilight Shroud adds to it. */
