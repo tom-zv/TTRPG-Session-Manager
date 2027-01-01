@@ -17,5 +17,5 @@ export interface PcMonkPlay {
 }
 
 export type PcMonkGear =
-  | { kind: "wraps" | "belt"; bonus: 1 | 2 | 3 }
-  | { kind: "insignia" | "tattoo"; bonus: 1 };
+  | { kind: "belt"; bonus: 1 | 2 | 3 }
+  | { kind: "tattoo" };

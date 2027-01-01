@@ -24,7 +24,7 @@ export interface HitReason extends HitHolder {
   rows: readonly StatChange[];
   /** The attack that "this weapon" means. Absent: nobody has picked one. */
   attack?: string;
-  /** No stored attack ever held it, but a typed total stands for it. */
+  /** No stored attack ever held any of it, but a typed total stands for it. */
   later?: true;
   /** The board adds it. A number typed on the attack does not stand for it. */
   running?: true;
@@ -39,7 +39,7 @@ export interface HitQuestion {
     with: readonly AttackKind[];
     /** The same for the ability that it uses. */
     abilities: readonly NonNullable<HitLimits["abilities"]>[number][];
-    /** `numbers`: they hold the weapon's own bonus and its style. `total`: everything that the sheet knows. */
+    /** `numbers`: they hold the plain bonus of the weapon and its style, and never a die or a condition. `total`: everything that the sheet knows. */
     typed?: "numbers" | "total";
   };
   reasons: readonly HitReason[];
@@ -114,11 +114,12 @@ function reasonsFor(to: HitChange["to"], { attack, reasons, number, target, tick
       if (to === "damage" && !deals.length && !row.type && !row.types) continue;
       const reach = reaches(row.only ?? {}, reason, attack, deals);
       if (reach === "no") continue;
-      if (attack.typed && !reason.running && !(reason.later && attack.typed === "numbers")) {
+      const amount = settledHit(row.amount, number, reason), stored = !reason.later && typeof amount === "number" && !row.when;
+      if (attack.typed && !reason.running && (stored || attack.typed === "total")) {
         if (!lost.some(({ source }) => source === reason.source)) lost.push({ source: reason.source, why: "the typed number stands for it" });
         continue;
       }
-      const amount = settledHit(row.amount, number, reason), key = `${name}#${copy}.${index}`;
+      const key = `${name}#${copy}.${index}`;
       const when = [
         amount === undefined && typeof row.amount === "object" && "ask" in row.amount && `plus ${row.amount.ask}`,
         reach === "unknown" && hitLimitText(row.only!), reason.on && target === undefined && `against ${reason.on.name}`, row.when,

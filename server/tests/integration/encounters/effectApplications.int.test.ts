@@ -334,30 +334,37 @@ test("A book spell applied by hand follows the slot, is listed only to who can r
     name: "Hex", source: "XPHB", level: 1, school: "E", time: [{ number: 1, unit: "bonus" }],
     range: { type: "point", distance: { type: "feet", amount: 90 } }, components: { v: true, s: true },
     duration: [{ type: "timed", duration: { type: "hour", amount: 1 }, concentration: true }], entries: ["A bad omen."],
+  }, {
+    name: "Blade Ward", source: "XPHB", level: 0, school: "A", time: [{ number: 1, unit: "action" }], range: { type: "point", distance: { type: "self" } },
+    components: { v: true, s: true }, duration: [{ type: "timed", duration: { type: "minute", amount: 1 }, concentration: true }], entries: ["Blows glance off."],
   }]);
-  const id = results[0].spellId!;
+  const id = results[0].spellId!, wardId = results[1].spellId!;
   const offers = async (token?: string) => ((await send("get", "/effects" + scope, undefined, token).expect(200)).body as EffectOffer[]).filter(({ kind }) => kind === "spell");
-  const [offered] = await offers(player.token);
+  const listed = await offers(player.token), offered = listed.find(offer => offer.id === id)!, warded = listed.find(offer => offer.id === wardId)!;
   expect(offered).toMatchObject({ kind: "spell", id, source: "XPHB", level: 1, preset: { name: "Hex" } });
   const client = await start();
   const command = { type: "preset", source: 0, effect: { kind: "spell", id, revision: offered.revision }, targets: [targets[1]] } satisfies ApplicationIntent;
   await refuse(client, { ...command, castLevel: 10 });
-  // Neither has the spell. A player only tracks it then, and the GM hands it out in full.
+  // Neither has the spells. A player only tracks one then, and the GM hands it out in full.
+  const ward = { ...command, effect: { kind: "spell", id: wardId, revision: warded.revision }, overrides: { concentration: false } } satisfies ApplicationIntent;
   await client.send(effect(command));
   await host.send(effect({ ...command, source: 2, castLevel: 5 }));
-  const [mine, higher] = (await stored()).effects!.applications;
+  await client.send(effect(ward));
+  await host.send(effect({ ...ward, source: 2 }));
+  const [mine, higher, tracked, given] = (await stored()).effects!.applications;
   expect(mine).toMatchObject({ preset: command.effect, clock: { remaining: 600 } });
-  expect(mine).not.toHaveProperty("cast");
-  expect(higher).toMatchObject({ preset: command.effect, cast: { name: "hex", printing: "revised" }, clock: { remaining: 14400 } });
+  expect(higher).toMatchObject({ preset: command.effect, clock: { remaining: 14400 } });
+  expect(tracked).not.toHaveProperty("cast");
+  expect(given).toMatchObject({ preset: ward.effect, cast: { name: "bladeWard", printing: "revised" } });
   const { build, revisions } = await sheet();
   await send("put", `/entities/${pc}/pc-sheet/build${scope}`, { expectedRevision: revisions.build, build: { ...build, spellSources: [
-    { id: "book", origin: { name: "Book" }, ability: "cha", spells: [{ id: "own", name: "Hex", spellId: id, level: 1, availability: "alwaysPrepared" }] },
+    { id: "book", origin: { name: "Book" }, ability: "cha", spells: [{ id: "own", name: "Blade Ward", spellId: wardId, level: 0, availability: "alwaysPrepared" }] },
   ] } }, player.token).expect(200);
-  await client.send(effect({ ...command, overrides: { concentration: false } }));
-  expect((await stored()).effects!.applications.at(-1)).toMatchObject({ source: 0, cast: { name: "hex", printing: "revised" } });
+  await client.send(effect(ward));
+  expect((await stored()).effects!.applications.at(-1)).toMatchObject({ source: 0, cast: { name: "bladeWard", printing: "revised" } });
 
   await send("put", `/spells/${id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
-  expect(await offers(player.token)).toEqual([]);
-  expect(await offers()).toMatchObject([{ id }]);
+  expect((await offers(player.token)).map(offer => offer.id)).toEqual([wardId]);
+  expect((await offers()).map(offer => offer.id)).toContain(id);
   await refuse(client, { ...command, concentration: "replace", replaces: heldConcentration((await stored()).effects!, 0) });
 });

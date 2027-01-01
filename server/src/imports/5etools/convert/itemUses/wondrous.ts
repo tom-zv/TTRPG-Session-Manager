@@ -93,7 +93,7 @@ const worn: ItemUses = {
   "named:cloak of invisibility|xdmg": [use("Raise the hood", { ...action, ...charges(1), steps: [held], effect: { ...lasts(hour, "End on lowering hood or removing cloak."), conditions: [{ name: "invisible" }] } })],
   "named:cloak of the bat|xdmg": [use("Fly", runs(manual, "Fly Speed 40 feet while you grip the edges in Dim Light or Darkness."))],
   "named:helm of brilliance|xdmg": [use("Fire Opal Flames", { ...action, note: "While the helm has a fire opal.", ...runs(manual,
-    "The blazing weapon deals 1d6 extra Fire damage on a hit and sheds Bright Light 10 feet and Dim Light 10 feet more. End with a Bonus Action or by dropping or stowing it.") })],
+    "The blazing weapon sheds Bright Light 10 feet and Dim Light 10 feet more. End with a Bonus Action or by dropping or stowing it.") })],
   "named:robe of eyes|xdmg": [
     use("Light on the robe", { dc: 11, note: "When Light is cast on it.", steps: [always(self, effect("always"))], effect: blinded }),
     use("Daylight near the robe", { dc: 15, note: "When Daylight is cast within 5 feet.", steps: [always(self, effect("always"))], effect: blinded }),

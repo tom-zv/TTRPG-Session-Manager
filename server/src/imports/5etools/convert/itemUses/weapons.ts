@@ -1,5 +1,5 @@
 import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
-import { ac, change, manual, minutes, next, remind, repeat, WEAPON_DAMAGE } from "../effectRules.js";
+import { ac, change, manual, minutes, next, remind, repeat } from "../effectRules.js";
 import { affected, always, area, attack, creatures, damage, dice, effect, halved, held, on, only, save, self, tempHp } from "../spellRule.js";
 import { action, asSpell, bonusAction, charges, dawn, day, forced, hour, lasts, part, runs, target, use, usesOne, type ItemUses } from "./shared.js";
 
@@ -31,8 +31,7 @@ export const weapons: ItemUses = {
     effect: { ...lasts(minutes(1), "Spent on the first hit on a creature."), variants: [part("Poisoned", { duration: minutes(1), conditions: [{ name: "poisoned" }], reminders: [] })] } })],
   "named:javelin of lightning|xdmg": [use("Lightning Bolt", { dc: 13, note: `In place of the attack roll, at a target within 120 feet: a 5-foot-wide Line. ${dawn}`, steps: [save(area, "dex", halved(dice(4, 6), "lightning"))] })],
   "named:mace of disruption|xdmg": [
-    use("Radiant blow", { note: "After a hit on a Fiend or an Undead.", steps: [always(only(creatures(1), "fiend", "undead"), damage("always", dice(2, 6), "radiant"))] }),
-    use("Destroy", { dc: 15, note: "When it has 25 Hit Points or fewer after that damage.", steps: [save(only(creatures(1), "fiend", "undead"), "wis", { on: "landed", kind: "life", becomes: "dead" }, effect("resisted"))],
+    use("Destroy", { dc: 15, note: "When a Fiend or an Undead that it hit has 25 Hit Points or fewer after that damage.", steps: [save(only(creatures(1), "fiend", "undead"), "wis", { on: "landed", kind: "life", becomes: "dead" }, effect("resisted"))],
       effect: { duration: next("source", "end"), conditions: [{ name: "frightened" }] } }),
   ],
   "named:mace of terror|xdmg": [use("Terror", { ...action, ...charges(1), dc: 15, note: "Those you choose within 30 feet.", ...forced(area, "wis", {
@@ -70,10 +69,10 @@ export const weapons: ItemUses = {
   "family:dancing sword|xdmg": [use("Dance", { ...bonusAction, ...runs(manual, "Count four attacks. End on grasp or beyond 30 feet.") })],
   "family:defender|xdmg": [use("Defend", { note: "On your first attack with it on your turn.", steps: [held], effect: { duration: next("source", "start"), ...change(ac({ ask: "what you moved from the attack bonus" })), ...remind("Only while you hold it. What you moved no longer counts for attack and damage rolls.") } })],
   "family:energy bow|xdmg": [use("Arrow of Restraint", { dc: 15, note: "After a hit, in place of its damage.", ...forced(target, "str", { ...lasts(minutes(1), "Action DC 20 Athletics to escape."), conditions: [{ name: "restrained" }] }) })],
-  "family:executioner's axe|xdmg": [use("Execute", { note: `${onHit} Your Temporary Hit Points equal the extra damage.`,
-    steps: [always(only(creatures(1), "humanoid"), damage("always", dice(2, 6), "slashing")), always(self, tempHp("byHand"))] })],
-  "family:flame tongue|xdmg": [use("Ignite", { ...bonusAction, ...runs(manual, "2d6 extra Fire damage on a hit; Bright Light 40 feet and Dim 40 more. Ends by command, or if you drop, stow or sheathe it.") })],
-  "family:giant slayer|xdmg": [use("Slay a giant", { dc: 15, note: onHit, ...forced(only(creatures(1), "giant"), "str", prone, damage("always", dice(2, 6), ...WEAPON_DAMAGE)) })],
+  "family:executioner's axe|xdmg": [use("Execute", { note: "After a hit with this weapon on a Humanoid. Your Temporary Hit Points equal the extra damage.",
+    steps: [always(self, tempHp("byHand"))] })],
+  "family:flame tongue|xdmg": [use("Ignite", { ...bonusAction, ...runs(manual, "Bright Light 40 feet and Dim 40 more. Ends by command, or if you drop, stow or sheathe it.") })],
+  "family:giant slayer|xdmg": [use("Slay a giant", { dc: 15, note: onHit, ...forced(only(creatures(1), "giant"), "str", prone) })],
   "family:hammer of thunderbolts|xdmg": [use("Thunderclap", { ...charges(1), dc: 17, note: "After a hit with the thrown hammer: its target and everyone within 30 feet of it but you. The charge goes with the throw.", ...forced(area, "con", stunned) })],
   "family:moonblade|xdmg": [
     use("Flash", { ...bonusAction, dc: 15, note: "Only with that rune. Others within 30 feet not behind Total Cover. Once until a Short or Long Rest.", ...forced(area, "con", { duration: minutes(1), conditions: [{ name: "blinded" }], ...repeat("con") }) }),
@@ -84,11 +83,10 @@ export const weapons: ItemUses = {
     use("Steal the life", { ...charges(1), note: "After that failed save.", steps: [always(target, { on: "always", kind: "life", becomes: "dead" })] }),
   ],
   "family:oathbow|xdmg": [use("Swear an oath", { note: "On a ranged attack with it, with no sworn enemy alive.", steps: [always(target, effect("always"))], effect: {
-    ...lasts(manual, "Against this foe: Advantage, no Half or Three-Quarters Cover or long range Disadvantage, and 3d6 extra Piercing. Your other weapons have Disadvantage until it dies or the seventh dawn."),
+    ...lasts(manual, "Against this foe: Advantage, no Half or Three-Quarters Cover or long range Disadvantage. Your other weapons have Disadvantage until it dies or the seventh dawn."),
     afterwards: "A new enemy can be sworn after the next dawn." } })],
-  "family:sword of sharpness|xdmg": [use("Sever", { note: "On a 20 against a creature. It also gains 1 Exhaustion level.", steps: [always(target, damage("always", { flat: { base: 14 } }, "slashing"))] })],
   "family:sword of vengeance|xdmg": [use("Vengeance", { dc: 15, note: "When another creature damages you in combat while you carry it.", steps: [save(self, "wis", effect("landed"))],
     effect: lasts(manual, "Attack the offender until either drops or melee reach becomes impossible.") })],
-  "family:sword of wounding|xdmg": [use("Wound", { dc: 15, note: onHit, ...forced(target, "con", { ...lasts(hour, "Regains no Hit Points."), ...repeat("con") }, damage("always", dice(2, 6), "necrotic")) })],
+  "family:sword of wounding|xdmg": [use("Wound", { dc: 15, note: onHit, ...forced(target, "con", { ...lasts(hour, "Regains no Hit Points."), ...repeat("con") }) })],
   "family:walloping ammunition|xdmg": [use("Wallop", { ...usesOne, dc: 10, note: "After a hit with it.", ...forced(target, "str", prone) })],
 };

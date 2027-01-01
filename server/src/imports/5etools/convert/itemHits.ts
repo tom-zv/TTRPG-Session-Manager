@@ -7,8 +7,8 @@ import type { HitAmount, HitChange } from "shared/domain/dnd5e/statChange.js";
 // a Hit Die) is not: `itemHitTexts` names those, or the price would never be paid. A state that was paid for, such as a blade
 // set ablaze, is a row with its condition, since every hit in it is free.
 
-/** `requires`: holds without attunement on an item that has it. */
-export type ItemHit = HitChange & { requires?: "equipped" };
+/** `requires`: `equipped` holds without attunement on an item that has it. Nobody equips ammunition. */
+export type ItemHit = HitChange & { requires?: "equipped" | "carried" };
 type More = Omit<Partial<ItemHit>, "kind" | "to" | "amount">;
 
 const MELEE = ["meleeWeapon", "unarmed", "meleeSpell"] as const, WEAPON = ["meleeWeapon", "rangedWeapon"] as const, SPELL_ATTACK = ["meleeSpell", "rangedSpell"] as const;
@@ -186,17 +186,17 @@ const ROWS: Record<string, ItemHit[]> = {
   "named:warrior's passkey|bmt": plus(1, { ...made(["meleeWeapon"]), when: "with the key as a longsword" }),
 
   // ── Ammunition ──
-  ...Object.fromEntries([1, 2, 3].map(bonus => [`family:+${bonus} ammunition|xdmg`, plus(bonus, { ...made(["rangedWeapon"]), when: "fired with it" })])),
+  ...Object.fromEntries([1, 2, 3].map(bonus => [`family:+${bonus} ammunition|xdmg`, plus(bonus, { ...made(["rangedWeapon"]), when: "fired with it", requires: "carried" })])),
   "named:sling bullets of althemone|mot": [
-    ...plus(2, { ...made(["rangedWeapon"]), when: "fired with one" }),
-    damage("2d8", "lightning", { ...made(["rangedWeapon"]), when: "with a bullet of Fulguration" }),
-    damage("1d10", "force", { ...made(["rangedWeapon"]), when: "with a Stunning bullet" }),
+    ...plus(2, { ...made(["rangedWeapon"]), when: "fired with one", requires: "carried" }),
+    damage("2d8", "lightning", { ...made(["rangedWeapon"]), when: "with a bullet of Fulguration", requires: "carried" }),
+    damage("1d10", "force", { ...made(["rangedWeapon"]), when: "with a Stunning bullet", requires: "carried" }),
   ],
 
   // ── Every attack of whoever wears or holds it ──
   ...Object.fromEntries([1, 2, 3].map(bonus => [`named:+${bonus} wraps of unarmed power|xdmg`, plus(bonus, UNARMED)])),
   "family:demon armor|xdmg": plus(1, UNARMED),
-  "named:insignia of claws|hotdq": plus(1, UNARMED),
+  "named:insignia of claws|hotdq": [...plus(1, UNARMED), ...plus(1, { ...made(["meleeWeapon"]), when: "with a natural weapon" })],
   "named:eldritch claw tattoo|tce": [...plus(1, UNARMED), damage("1d6", "force", { ...made(["meleeWeapon", "unarmed"]), when: "during Eldritch Maul" })],
   "named:gloves of soul catching|cm": [damage("2d10", "force", UNARMED)],
   "named:wyrmreaver gauntlets|bgg": [damage("1d6", "force", UNARMED)],

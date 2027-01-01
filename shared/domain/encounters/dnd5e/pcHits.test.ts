@@ -49,6 +49,11 @@ describe("the card of an attack", () => {
     delete older.followsItem;
     const [read] = calculate([sword], { attacks: [older] }).attacks;
     expect(read).toMatchObject({ rollValue: 6, attackCard: { counts: [], lost: [{ source: "+1 Longsword", why: "the typed number stands for it" }] } });
+    // The same for a bonus that is worked out, and not for a die, which no copy ever held.
+    const hate = { attacks: [{ ...older, damage: [{ type: "slashing", dice: { count: 1, sides: 8 }, flat: 6 }] }], features: holds("effect.weapon=auraOfHate") };
+    expect(calculate([sword], hate).attacks[0].damageValues).toMatchObject([{ expression: "1d8+6" }]);
+    const blazing = { ...sword, rules: { ...sword.rules, effects: [...sword.rules!.effects!, { kind: "add" as const, to: "damage" as const, amount: { count: 2, sides: 6 }, type: "fire", only: { with: ["this" as const] } }] } };
+    expect(calculate([blazing], hate).attacks[0].damageValues).toMatchObject([{ expression: "1d8+6" }, { expression: "2d6", type: "fire" }]);
     // What no copy ever held still counts on it, until a total is typed.
     const everywhere = { attacks: [older], features: holds(pcChangeMark({ kind: "add", to: "attack", amount: 2 })) };
     expect(calculate([sword], everywhere).attacks[0].rollValue).toBe(8);

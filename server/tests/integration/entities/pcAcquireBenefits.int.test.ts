@@ -1591,12 +1591,12 @@ describe('speed and Armor Class follow held features and worn gear through the i
       return (await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, attacks } }).expect(200)).body as PcSheet;
     };
     /** What the "Add attack" of such a client wrote: the suggestion itself without its calculated fields. */
-    const suggestion = ({ calculated: { suggestedAttacks: [{ rollValue: _roll, damageValues: _damage, rowId: _row, stored: _stored, ...attack }] } }: PcSheet) => attack;
+    const suggestion = ({ calculated: { suggestedAttacks: [{ rollValue: _roll, damageValues: _damage, rowId: _row, stored: _stored, attackCard: _hit, damageCard: _deals, ...attack }] } }: PcSheet) => attack;
     await add([suggestion(await wear('longbow'))]);
     const styled = await saved([asks(await read(), await option('feat', 'Archery'))]);
     expect([styled.calculated.attacks[0].rollValue, styled.calculated.suggestedAttacks[0].rollValue]).toEqual([4, 6]);
     const removed = await add();
-    expect((await add([suggestion(removed)])).calculated.attacks.map(attack => attack.rollValue)).toEqual([6]);
+    expect((await add([removed.calculated.suggestedAttacks[0].stored])).calculated.attacks.map(attack => attack.rollValue)).toEqual([6]);
   });
 
   test('a Battle Smith swings a +1 Longsword with Intelligence and a plain one with Strength', async () => {

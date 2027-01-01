@@ -21,7 +21,7 @@ export function monkSpellDcs(build: PcBuild, items: readonly PcInventoryRow[], s
     ? { ...spell, dc: spell.dc + bonus } : spell);
 }
 
-/** The attacks that a Monk's features make from the others. What worn gear adds to them is `monkGearHits`. */
+/** The attacks that a Monk's features make from the others. */
 export function monkAttacks(build: PcBuild, attacks: PcAttack[]): PcAttack[] {
   const monk = pcMonk(build);
   if (!monk) return attacks;

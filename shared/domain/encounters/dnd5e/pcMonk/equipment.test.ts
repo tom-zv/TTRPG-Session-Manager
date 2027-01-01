@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest";
+import type { ItemEffect } from "shared/domain/dnd5e/item.js";
+import type { AttackKind } from "shared/domain/dnd5e/statChange.js";
 import type { PcBuild, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { option } from "../pcAcquire/fixtures.testSupport.js";
 import { pcWithOptionMarks } from "../pcAcquire/marks.js";
@@ -23,8 +25,9 @@ const strike = (build: PcBuild, ...inventory: PcInventoryRow[]) => calculated(bu
 const natural = (id: string) => feature("dexterous", {
   id: id as PcFeature["id"], classId: undefined, source: { name: id, applied: ["effect.unarmed=" + id] },
 });
-const wraps: PcInventoryRow = { rowId: "wraps", name: "Wraps", quantity: 1, equipped: true, rules: { monkGear: { kind: "wraps", bonus: 2 } } };
-const tattoo: PcInventoryRow = { ...wraps, rowId: "tattoo", name: "Tattoo", copy: { attuned: true }, rules: { monkGear: { kind: "tattoo", bonus: 1 } } };
+const plus = (amount: number, kind: AttackKind = "unarmed", when?: string) => (["attack", "damage"] as const).map((to): ItemEffect => ({ kind: "add", to, amount, only: { with: [kind] }, ...(when && { when }) }));
+const wraps: PcInventoryRow = { rowId: "wraps", name: "Wraps", quantity: 1, equipped: true, rules: { effects: plus(2) } };
+const tattoo: PcInventoryRow = { ...wraps, rowId: "tattoo", name: "Tattoo", copy: { attuned: true }, rules: { requiresAttunement: true, effects: plus(1), monkGear: { kind: "tattoo" } } };
 
 describe("Martial Arts and equipped gear", () => {
   test.each([["claws6", "slashing"], ["horns6", "piercing"], ["hooves6", "bludgeoning"]])(
@@ -44,10 +47,12 @@ describe("Martial Arts and equipped gear", () => {
   );
 
   test("the two Dhampir bites differ for strike bonuses", () => {
-    const insignia: PcInventoryRow = { ...wraps, rowId: "claws", rules: { monkGear: { kind: "insignia", bonus: 1 } } };
+    const insignia: PcInventoryRow = { ...wraps, rowId: "claws", name: "Insignia", rules: { effects: [...plus(1), ...plus(1, "meleeWeapon", "with a natural weapon")] } };
     const bite = (id: string) => calculated(held(11, undefined, [natural(id)]), tattoo, wraps, insignia)
       .attacks.find(row => row.name === "Vampiric Bite")!;
-    expect(bite("vampiricBite")).toMatchObject({ rollValue: 9, damageValues: [{ type: "piercing", expression: "1d10+5" }] });
+    // A natural weapon is no Unarmed Strike. The Insignia says both, and the sheet knows only the strike.
+    expect(bite("vampiricBite")).toMatchObject({ rollValue: 8, damageValues: [{ type: "piercing", expression: "1d10+4" }],
+      attackCard: { counts: [], calls: [{ source: "Insignia", amount: 1, when: "with a natural weapon" }] } });
     expect(bite("vampiricBiteDamage")).toMatchObject({ rollValue: 12, damageValues: [{ expression: expect.stringMatching(/^1d4\+/) as string }] });
   });
 

@@ -810,4 +810,7 @@ test("a line that only the table can judge counts once it is ticked, and dice on
   expect(form.queryByRole("textbox", { name: /Brand/ })).toBeNull();
   await user.click(form.getByRole("checkbox", { name: /Brand/ }));
   expect(form.getByRole("textbox", { name: /Brand.*Orc/ })).toBeVisible();
+  expect(form.getByText(/^2d6.*Fire/)).toBeVisible();
+  await user.click(mark(form, "Orc", "Crit"));
+  expect(form.getByText(/^4d6.*Fire/)).toBeVisible();
 });

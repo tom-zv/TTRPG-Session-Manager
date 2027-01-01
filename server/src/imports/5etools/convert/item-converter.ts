@@ -19,6 +19,7 @@ import { DEFENSE_MODES, spellAttackBonus, weaponBonus, type ArmorBase } from "sh
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
+import { itemHits } from "./itemHits.js";
 import { addedSpells, lastingConsumables, limitedWielders, reviewedPassives, reviewedSpells, reviewSpell, spellNotes, spellTimings, textArmor, wornSpeeds } from "./item-effect-exceptions.js";
 import { itemUsesOf } from "./itemUses/index.js";
 import { renderSpellEntries } from "./spell-converter.js";
@@ -825,13 +826,13 @@ const armorBase = (base: number, dexCap: number | undefined): ArmorBase =>
 
 /**
  * The upstream rules fields as effects. A consumable (potion, scroll) acts once when used, not while
- * carried, and barding is for mounts, so they have none. Upstream data without fixed numbers stays text: chosen ability increases,
+ * carried, and barding is for mounts, so they have none. Ammunition has only what it adds to the shot (`itemHits`). Upstream data without fixed numbers stays text: chosen ability increases,
  * speeds equal to another, attached spells without a cost (plain lists, `limited`, `other`), and an
  * Armor Class bonus with a condition other than wearing no armor and using no shield. A base Armor Class
  * without armor (Robe of the Archmagi) has no upstream field, so the text gives it.
  */
 function itemEffects(record: UpstreamRecord, description: string, key: string): ItemEffect[] {
-  if ((asArray(record.miscTags).includes("CNS") && !lastingConsumables.has(key)) || record.barding === true) return [];
+  if ((asArray(record.miscTags).includes("CNS") && !lastingConsumables.has(key)) || record.barding === true) return [...itemHits.get(key) ?? []];
   const effects: ItemEffect[] = [];
   const type = (asString(record.type) ?? "").split("|")[0].trim().toUpperCase();
   const attunes = normalizeAttunement(record.reqAttune, () => undefined).requires;
@@ -938,12 +939,13 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
   };
   const spellReview = reviewedSpells.get(key);
   const wielder = limitedWielders.get(key);
-  return effects.flatMap((effect): ItemEffect[] => {
+  const passive = effects.flatMap((effect): ItemEffect[] => {
     const reviewed = noteOn(effect.kind === "spell"
       ? spellReview ? reviewSpell(spellReview, effect) : effect
       : passiveReview ? passiveReview(effect) : effect);
-    return reviewed ? [wielder ? { ...reviewed, wielder } : reviewed] : [];
+    return reviewed ? [reviewed] : [];
   });
+  return [...passive, ...itemHits.get(key) ?? []].map(effect => wielder ? { ...effect, wielder } : effect);
 }
 
 // "{#itemEntry Armor of Resistance|DMG}" -> the template's entries, with {{item.resist}} filled from the item.

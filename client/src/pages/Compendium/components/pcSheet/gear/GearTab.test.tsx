@@ -1169,19 +1169,21 @@ describe("Item effects on gear rows", () => {
       { rowId: "r-belt", name: "Belt", itemId: 61, quantity: 1, attunement: {}, copy: { attuned: true },
         rules: { category: "wondrous item", monkGear: { kind: "belt", bonus: 2 } } },
       { rowId: "r-claw", name: "Tattoo", itemId: 62, quantity: 1, equipped: true, attunement: {},
-        rules: { category: "wondrous item", monkGear: { kind: "tattoo", bonus: 1 } } },
+        rules: { category: "wondrous item", monkGear: { kind: "tattoo" } } },
       { rowId: "r-wraps", name: "Wraps", itemId: 63, quantity: 1, equipped: true,
-        rules: { category: "wondrous item", monkGear: { kind: "wraps", bonus: 3 } } },
-      { rowId: "r-insignia", name: "Insignia", itemId: 64, quantity: 1,
-        rules: { category: "wondrous item", monkGear: { kind: "insignia", bonus: 1 } } },
+        rules: { category: "wondrous item", effects: [{ kind: "add", to: "attack", amount: 3, only: { with: ["unarmed"] } }] } },
+      { rowId: "r-arrows", name: "+1 Arrows", itemId: 64, quantity: 12,
+        rules: { category: "ammunition", effects: [{ kind: "add", to: "attack", amount: 1, only: { with: ["rangedWeapon"] }, when: "fired with it", requires: "carried" }] } },
       hiddenRing,
     ];
     renderGear(reprojectSheet(gearHeavyNeris, { build: held(12), inventory: rows }),
       { inventoryEdit: makeInventoryEdit(async replacement => void saves.push(replacement)) });
     expect(row("Belt")).toHaveTextContent("When equipped: +2 to Monk save DC");
-    expect(row("Tattoo")).toHaveTextContent("When attuned: +1 to Unarmed Strike");
-    expect(row("Wraps")).toHaveTextContent("Adds +3 to Unarmed Strike");
-    expect(within(row("Insignia")).getByRole("button", { name: "Equip Insignia" })).toBeEnabled();
+    expect(row("Tattoo")).toHaveTextContent("When attuned: Eldritch Maul once per dawn");
+    expect(row("Wraps")).toHaveTextContent("Adds +3 to attack rolls");
+    // Ammunition works from the bag.
+    expect(row("+1 Arrows")).toHaveTextContent("Adds +1 to attack rolls");
+    expect(within(row("+1 Arrows")).queryByRole("button", { name: /^Equip/ })).not.toBeInTheDocument();
     expect(within(row("Odd ring")).queryByRole("button", { name: "Equip Odd ring" })).not.toBeInTheDocument();
     await user.click(within(row("Belt")).getByRole("button", { name: "Equip Belt" }));
     await waitFor(() => expect(saves).toHaveLength(1));

@@ -4,6 +4,7 @@ import { itemSpellSources, itemSpeeds, projectItemEffects } from "shared/domain/
 import { reviewedPassives, reviewedSpells, wornSpeeds } from "./item-effect-exceptions.js";
 import { describe, expect, test } from "vitest";
 import { buildItemImportPlan, type ItemImportPlan, type ItemImportRecord } from "./item-converter.js";
+import { itemHits } from "./itemHits.js";
 import { fixtureRecords, itemSources } from "../../../../tests/fixtures/5eToolsItems.js";
 import { createSourceFilter } from "./source-filter.js";
 
@@ -416,16 +417,17 @@ describe("printed limits on standing item effects", () => {
       };
       const effects = (key: string) => project(key).modifiers.map(modifier => modifier.effect);
       expect(effects("named:ioun stone of vitality|imr")).toEqual([]);
-      expect(effects("named:ashen band of might|icc")).toEqual([]);
+      expect(effects("named:ashen band of might|icc")).toEqual(attuned ? itemHits.get("named:ashen band of might|icc") : []);
       expect(effects("named:rod|hb")).toEqual(attuned ? [{ kind: "spellDc", bonus: 2 }, spellAttackBonus(2)] : []);
       expect(effects("named:hazirawn|hotdq")).toEqual([
         ...(equipped ? [...weaponBonus(1).map(row => ({ ...row, requires: "equipped" }))] : []),
         ...(attuned ? [...weaponBonus(1)] : []),
+        ...itemHits.get("named:hazirawn|hotdq")!.filter(({ requires }) => requires ? equipped : attuned),
       ]);
       expect(project("named:rod|hb").spells).toHaveLength(attuned ? 1 : 0);
       expect(effects("named:shield of the uven rune|wdmm")).toEqual(equipped
         ? [{ kind: "add", to: "ac", amount: 2, requires: "equipped" }] : []);
-      expect(effects("named:nightbringer|mcv2dc")).toEqual(attuned ? [...weaponBonus(3)] : []);
+      expect(effects("named:nightbringer|mcv2dc")).toEqual(attuned ? [...weaponBonus(3), ...itemHits.get("named:nightbringer|mcv2dc")!] : []);
       expect(effects("named:stormgirdle (exalted)|egw")).toEqual(attuned ? [
         { kind: "abilityScore", ability: "str", mode: "set", value: 25 },
         { kind: "defense", mode: "resist", value: "lightning" },

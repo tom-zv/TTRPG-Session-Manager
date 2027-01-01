@@ -69,7 +69,7 @@ describe.skipIf(!existsSync(pinnedData))("Monk equipment through the import, inv
     expect(uses(await t.read())).toBe(1);
   });
 
-  test("actual item bonuses stack once and never follow an edited or custom namesake", async () => {
+  test("actual item bonuses stack once, stay on an edited item until its effects are taken off, and never follow a custom namesake", async () => {
     const t = await monkGear();
     expect(strike(await t.read())).toMatchObject({ rollValue: 10, damageValues: [{ expression: "1d10+6" }] });
     expect(strike(await t.attune(tattoo))).toMatchObject({ rollValue: 11, damageValues: [{ expression: "1d10+7" }] });
@@ -77,8 +77,11 @@ describe.skipIf(!existsSync(pinnedData))("Monk equipment through the import, inv
     expect(strike(await t.read())).toMatchObject({ rollValue: 10, damageValues: [{ expression: "1d10+6" }] });
     const url = `/api/dnd5e/items/${t.id(wraps)}`;
     const { item } = (await asToken(t.http.get(url), t.gm.token).expect(200)).body as { item: Item };
-    await asToken(t.http.put(url), t.gm.token).send({ name: item.name, source: item.source, category: item.category,
-      rarity: item.rarity, requiresAttunement: item.requiresAttunement, aliases: [], details: { description: "Local version" } }).expect(200);
+    const edit = (details: object) => asToken(t.http.put(url), t.gm.token).send({ name: item.name, source: item.source, category: item.category,
+      rarity: item.rarity, requiresAttunement: item.requiresAttunement, aliases: [], details: { description: "Local version", ...details } }).expect(200);
+    await edit({});
+    expect(strike(await t.read())).toMatchObject({ rollValue: 10, damageValues: [{ expression: "1d10+6" }] });
+    await edit({ effects: [] });
     expect(strike(await t.read())).toMatchObject({ rollValue: 7, damageValues: [{ expression: "1d10+3" }] });
     await t.hide(insignia);
     expect(strike(await t.read())).toMatchObject({ rollValue: 6, damageValues: [{ expression: "1d10+2" }] });

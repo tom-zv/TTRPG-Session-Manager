@@ -60,7 +60,7 @@ import { extraMonkWeapons } from "./pcMonk/kensei.js";
 import { reconcileMonk } from "./pcMonk/state.js";
 import { availableBrewPools } from "./pcMonk/brewing.js";
 import { monkAttacks, monkSpellDcs } from "./pcMonk/projection.js";
-import { monkEquipment, monkGearHits, monkGearPools } from "./pcMonk/gear.js";
+import { monkEquipment, monkGearPools } from "./pcMonk/gear.js";
 import { pcMonk } from "./pcMonk/grants.js";
 import { mysticList, prepareMysticSpells } from "./pcMonk/mysticSpells.js";
 import { withOneBeastSpell } from "./pcBeastSpell.js";
@@ -470,7 +470,7 @@ export function calculatePcSheet(
   const featureHits = [...pcFeatureHits(effects, build, { abilities, proficiency, level, itemModifiers }), ...boardHits(board?.changes ?? [])];
   const hits: PcSharedHits = {
     items: pcItemHits(itemModifiers, wornRows),
-    others: [...pcStyleHits(effects.weaponRules), ...pcBuiltInHits(effects.unarmedRules), ...monkGearHits(build, items), ...featureHits],
+    others: [...pcStyleHits(effects.weaponRules), ...pcBuiltInHits(effects.unarmedRules), ...featureHits],
   };
   const suggested = suggestedAttacks(wornRows, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules);
   const added = addedWeaponAttacks(wornRows, modifiers, build, attack => pcCompleteAttack(attack, hits, hitContext), effects.weaponRules, ownShield > 0);
