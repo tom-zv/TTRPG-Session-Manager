@@ -69,7 +69,7 @@ export function calculatePcModifier(ability: PcAbility, score: number, bonus: nu
 
 /** The body, including any higher printed bonuses, is known before adding temporary changes. */
 export function applyLiveRolls(sheet: PcCalculatedSheet, board: PcBoardChanges | undefined, exhaustion: number) {
-  const running = [...rollReasons(board?.changes ?? []).map(reason => ({ ...reason, running: true as const })), ...exhaustionRolls(exhaustion)];
+  const running = [...rollReasons(board?.changes ?? []), ...exhaustionRolls(exhaustion)];
   const reasons = [...sheet.rolls, ...running];
   const number = () => sheet.proficiency;
   function apply(row: PcCalculatedModifier, question: RollQuestion) {

@@ -434,7 +434,7 @@ export function calculatePcSheet(
   const hitContext: PcHitContext = { abilities: modifiers, proficiency };
   for (const { row, gear } of monkEquipment(items).active) if (gear.kind === "belt") rolls.push({ source: row.name, id: "dragonhide-belt",
     rows: [{ kind: "add", to: "dc", amount: gear.bonus, only: { purpose: "monk" } }] });
-  const numbers = { abilities, proficiency, level, itemModifiers, rolls: [...rolls, ...rollReasons(board?.changes ?? []).map(change => ({ ...change, running: true as const }))] };
+  const numbers = { abilities, proficiency, level, itemModifiers, rolls: [...rolls, ...rollReasons(board?.changes ?? [])] };
   const featureHits = [...pcFeatureHits(effects, build, numbers), ...boardHits(board?.changes ?? [])];
   const hits: PcSharedHits = {
     items: itemHits,

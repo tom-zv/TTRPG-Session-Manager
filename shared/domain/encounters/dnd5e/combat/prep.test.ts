@@ -1,3 +1,6 @@
+import { leftPreset } from "shared/domain/dnd5e/leftEffect.js";
+import { creatureRolls } from "./rollsNow.js";
+import { changesNow } from "./changesNow.js";
 import { expect, test } from "vitest";
 import { state, withExtraTurn } from "../testSupport.js";
 import { changeEffects } from "./applications.js";
@@ -110,4 +113,19 @@ test("initiative rolls each signed die once and leaves a conditional amount for 
   expect(result).toBe(25);
   expect(notes[0]).toContain("20 +1 + 8 − 4 = 25");
   expect(notes[0]).toContain("in darkness");
+});
+
+test("two equally strong versions of one spell give the later caster's die just once", () => {
+  const board = normalizeRoster(state(3));
+  const variants = ["day", "night"].map(name => ({ name, key: name, rules: { changes: [
+    { kind: "add" as const, to: "save" as const, amount: { count: 1, sides: 4 } },
+  ] } }));
+  let effects = normalizeEffects(board);
+  for (const [source, { name, key }] of variants.entries()) {
+    const preset = leftPreset({ name: "Vigil", category: "Spell", concentration: true }, { duration: { kind: "manual" }, variants }, key)!;
+    effects = changeEffects(effects, board, { type: "apply", source, preset, part: { key, name }, targets: [{ instanceId: 2 }] })!;
+  }
+  const rolls = creatureRolls({ abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } }, changesNow(effects, 2));
+  expect(rolls.saves.wis).toMatchObject({ counts: [{ source: "Vigil: night" }], dice: [{ count: 1, sides: 4 }],
+    lost: [{ source: "Vigil: day", why: "counts once" }] });
 });

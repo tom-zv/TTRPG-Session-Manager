@@ -17,7 +17,7 @@ export interface RollReason extends HitReason {
   rows: readonly RollChange[];
 }
 
-interface Part { group?: string; cover?: true }
+interface Part { group?: string; cover?: true; order?: number }
 export interface RollCard extends AttackCard {
   own: number;
   counts: (HitCount & Part)[];
@@ -36,8 +36,11 @@ export function applies(row: RollChange, { to, skill, ability, purpose, monk }: 
 export function withCalls(card: RollCard, ticked: readonly string[]): RollCard {
   const lost = [...card.lost];
   const choices = card.calls.flatMap(({ when: _when, amount, ...call }) => amount !== undefined && ticked.includes(call.key) ? [{ ...call, amount }] : []);
-  const counts = once([...card.counts, ...choices], part => part.group ?? part, ({ amount }) =>
-    typeof amount === "number" ? amount : amount.count * (amount.sides + 1) / 2, ({ source }, why) => lost.push({ source, why }));
+  // Ticking a line does not make it the latest cast. Restore the board order before comparing equal amounts.
+  const parts = [...card.counts, ...choices];
+  if (choices.length) parts.sort((a, b) => (a.order ?? -1) - (b.order ?? -1));
+  const counts = once(parts, part => part.group ?? part, ({ amount }) =>
+    typeof amount === "number" ? amount : amount.count * (amount.sides + 1) / 2, ({ source }, why) => lost.push({ source, why }), part => part.order !== undefined);
   return { ...card, counts, lost, total: counts.reduce((total, { amount }) => total + (typeof amount === "number" ? amount : 0), card.own),
     dice: counts.flatMap(({ amount }) => typeof amount === "number" ? [] : [amount]) };
 }
@@ -68,7 +71,7 @@ export function rollNumber(own: number, question: RollQuestion, reasons: readonl
       const key = `${i}.${j}`, same = row.group ?? row.rule ?? id;
       if (same && !groups.has(same)) groups.set(same, String(groups.size));
       const group = same && groups.get(same);
-      const part = { key, source, ...(group && { group }), ...(row.group === "cover" && { cover: true as const }) };
+      const part = { key, source, ...(reason.running && { order: i }), ...(group && { group }), ...(row.group === "cover" && { cover: true as const }) };
       if (amount === undefined || row.when) {
         const unknown = amount === undefined && (row.only?.proficient ? "+ proficiency if proficient without expertise" : hitAmountText(row.amount));
         card.calls.push({ ...part, ...(amount !== undefined && { amount }), when: [unknown, row.when].filter(Boolean).join(", ") });
@@ -81,7 +84,7 @@ export function rollNumber(own: number, question: RollQuestion, reasons: readonl
 export function rollReasons(changes: readonly HitReason[]): RollReason[] {
   return changes.flatMap(reason => {
     const rows = reason.rows.filter(isRollChange);
-    return rows.length ? [{ ...reason, rows }] : [];
+    return rows.length ? [{ ...reason, rows, running: true as const }] : [];
   });
 }
 

@@ -99,14 +99,15 @@ function numbersOnBoard(board: DnD5eEncounterState, entityId: number, namesOf: P
 }
 
 /** A running object or spell can be on a creature without a character sheet. */
-function nearbyEffects(board: DnD5eEncounterState) {
+function nearbyEffects(board: DnD5eEncounterState, namesOf: PublicNames) {
+  const names = namesOf(board);
   const senders = board.entityStates.flatMap(({ instanceId, templateId, inGrave, inReserve, currentHp, conditions }) => {
     const outward = changesNow(board.effects, instanceId).filter(change => change.rows.some(row => "reach" in row));
     return outward.length ? [{ instanceId, templateId, inGrave, inReserve, currentHp, conditions, outward }] : [];
   });
   // A name in the line may come from the caster, the bearer or an earlier source.
   return { senders, names: board.entityStates.map(({ instanceId, templateId, hidden, inReserve, inGrave, publicIdentity, displayName, displayNameSource, privateLabel }) =>
-    [instanceId, templateId, hidden, inReserve, inGrave, publicIdentity, displayName, displayNameSource, privateLabel]), formerNames: board.formerNames };
+    [instanceId, templateId, hidden, inReserve, inGrave, publicIdentity, displayName, displayNameSource, privateLabel, names.get(instanceId)?.name]), formerNames: board.formerNames };
 }
 
 function lastingConditions(instance: DnD5eEntityState, now = Date.now()): PcCondition[] {
@@ -792,7 +793,7 @@ export class PcEncounterAuthority {
         if (reason === "live-vitals") sheetChanges.push({ entityId, reason, campaignId: pc.live.campaignId, gmOnly: instance.hidden || !!instance.inReserve });
       }
     }
-    if (next?.phase === "running" && previous && this.selection === this.boardId && !sameJson(nearbyEffects(next), nearbyEffects(previous))) {
+    if (next && before && names && !sameJson(nearbyEffects(next, names), nearbyEffects(before, names))) {
       for (const entityId of this.pcs.keys()) {
         if (!sheetChanges.some(change => change.entityId === entityId)) sheetChanges.push({ entityId, reason: "sheet" });
       }
