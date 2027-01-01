@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { PcClass, PcManualPoolId, PcPoolDefinition, PcRecoveryRule } from "shared/DTO/pcSheets/types.js";
+import type { PcClass, PcFeature, PcManualPoolId, PcPoolDefinition, PcRecoveryRule } from "shared/DTO/pcSheets/types.js";
 import { recoverPcInitiative } from "./pcInitiativeRecovery.js";
 import { recoveryOffers } from "./pcRecoveryOffers.js";
 import { initialPcPlayState } from "./pcSheet.js";
@@ -46,6 +46,20 @@ test("manual uses retain optional recovery only with one owner and one eligible 
   expect(offers([owner, { ...owner, id: "other" as PcClass["id"] }], allowance)).toEqual([]);
   expect(offers([owner], allowance, { ...allowance, id: "copy" as PcManualPoolId })).toEqual([]);
   expect(offers([owner], { ...allowance, capacity: 2 })).toEqual([]);
+});
+
+test("a feature's manual counter recovers at its class level even when another class borrows it", () => {
+  const source = { name: "Reserves", catalogId: 11 };
+  const reserve = { ...pool({ on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 15 }),
+    source, capacity: 3, scaling: undefined };
+  const other = { ...monk, id: "other" as PcClass["id"], level: 1 };
+  const holder: PcFeature = { id: "reserves" as PcFeature["id"], name: "Reserves", category: "class", source,
+    classId: monk.id, poolIds: [id], choices: [], paragraphs: [] };
+  const borrower = { ...holder, id: "borrow" as PcFeature["id"], classId: other.id, source: { name: "Spend", catalogId: 12 } };
+  const start = (...features: PcFeature[]) => recoverPcInitiative({ story: {}, classes: [monk, other], pools: [reserve], features }, spent(3), scores);
+  expect(start(holder, borrower)).toEqual(spent(2));
+  expect(start(borrower)).toEqual(spent(3));
+  expect(start(holder, { ...borrower, source })).toEqual(spent(3));
 });
 
 test("Perfect Focus tops up to four only from Monk 15 and preserves other spends", () => {

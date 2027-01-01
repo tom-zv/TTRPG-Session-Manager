@@ -25,10 +25,29 @@ describe("counters on the feature's own class", () => {
     const taken = acquire(grant, withClass(classOf({ level: 4 })), { classId: ID }).build;
     expect(taken.pools).toHaveLength(1);
     expect(validatePcBuild(taken)).toEqual([]);
-    expect(taken.pools[0].scaling).toStrictEqual({ ...resource.capacity, classId: ID });
-    expect(calculatePcSheet(entity, taken, initialPcPlayState()).pools.find(row => row.id === taken.pools[0].id)?.capacity).toBe(2);
     const lowered = { ...low, pools: taken.pools };
     expect(calculatePcSheet(entity, lowered, initialPcPlayState()).pools.some(row => row.id === taken.pools[0].id)).toBe(false);
+  });
+
+  const bonus = { key: "runes", label: "Runes", recovery: [], capacity: {
+    kind: "formula" as const, by: "proficiency" as const, factor: 1, bonusByClassLevel: [0, 0, 1],
+  } };
+  const changed = { ...runes, revision: 2, metadata: { resources: [bonus] } };
+
+  test("a proficiency counter with a class bonus needs an owner before it can be taken", () => {
+    expect(fresh(changed, withClass()).find(line => line.kind === "pool")).toMatchObject({ unticked: "class" });
+    const taken = acquire(changed, withClass(), { classId: ID }).build;
+    expect(taken.pools[0].scaling).toEqual({ ...bonus.capacity, classId: ID });
+    expect(calculatePcSheet(entity, taken, initialPcPlayState()).pools.find(row => row.id === taken.pools[0].id)?.capacity).toBe(3);
+  });
+
+  test("Update keeps the held formula until there is a class for the new level bonus", () => {
+    const old = { kind: "formula" as const, by: "proficiency" as const, factor: 1 };
+    const held = acquire({ ...runes, metadata: { resources: [{ ...bonus, capacity: old }] } }, withClass()).build;
+    const ref = `pool:${held.pools[0].id}` as const;
+    const updated = refreshPcOrigin(held, ref, changed)!;
+    expect(updated.pools[0].scaling).toStrictEqual(old);
+    expect(refreshPcOrigin(updated, ref, { ...changed, parent: runeguard })!.pools[0].scaling).toEqual({ ...bonus.capacity, classId: ID });
   });
 
   test("an existing Soul Fragments counter waits for Demon Hunter 3 even with levels in another class", () => {

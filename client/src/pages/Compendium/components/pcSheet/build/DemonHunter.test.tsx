@@ -2,12 +2,13 @@ import { screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import type { PcClassId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcManualPoolId } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { catalogOption, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { newPc, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
+import { levelGains } from "./levelGains.js";
 import { BuildView } from "./BuildView.js";
 
 const hero = catalogOption({ id: 31, kind: "class", origin: "imported", name: "Demon Hunter", source: "WoW",
@@ -25,6 +26,22 @@ const blank = () => reprojectSheet(newPc, { entity: { ...newPc.entity, templateI
 beforeEach(() => {
   installLayoutApis();
   installMatchMedia(1280);
+});
+
+test("finished levels show each increase in the Soul Fragments maximum once", () => {
+  const classId = "hero" as PcClassId;
+  const source = pcBuildOrigin(hero);
+  const sheet = reprojectSheet(newPc, {
+    entity: { ...newPc.entity, abilityScores: { ...newPc.entity.abilityScores, wis: 16 } },
+    build: { ...newPc.build, classes: [{ id: classId, level: 17, hitDie: 10, origin: source, subclass: pcBuildOrigin(direct) }],
+      pools: [{ id: "fragments" as PcManualPoolId, resourceKey: "soul-fragments", label: "Soul Fragments", source, recovery: [],
+        capacity: 0, scaling: { kind: "formula", classId, by: "proficiency", factor: 0, ability: "wis", minimum: 1,
+          bonusByClassLevel: Array.from({ length: 17 }, (_, i) => i < 12 ? 0 : i < 16 ? 1 : 2) } }] },
+  });
+  const gains = (level: number) => levelGains(sheet, classId, level, level);
+  expect(gains(13)).toEqual(["Soul Fragments 3 → 4"]);
+  expect(gains(16)).toEqual([]);
+  expect(gains(17)).toEqual(["Soul Fragments 4 → 5"]);
 });
 
 async function start(available: number, mode: "ready" | "missing" | "stale" | "class" | "subclass" = "ready") {
