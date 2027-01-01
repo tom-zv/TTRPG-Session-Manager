@@ -10,7 +10,7 @@ import type { PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { leftPreset } from "shared/domain/dnd5e/leftEffect.js";
 import { keptOff } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { answeredEffect } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
+import { answeredEffect, plainAmount } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { rollNumber, withCalls } from "shared/domain/dnd5e/rollNumbers.js";
 import { isRollChange, validStatChanges } from "shared/domain/dnd5e/statChange.js";
 import { resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -117,6 +117,30 @@ test("Unsettling Words takes the rolled amount off the next save, or leaves a mi
   expect(card.calls[0].amount).toBe(-4);
   expect(card.total).toBe(2);
   expect(withCalls(card, [card.calls[0].key]).total).toBe(-2);
+});
+
+test("Soul Cleave withholds the heal until a failed save is confirmed and accepts the total for several failures", () => {
+  const metadata: PcCatalogMetadata = {};
+  featureUseGrants("subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow", metadata);
+  const [use] = metadata.uses!, actor = { instanceId: 1, templateId: 1 };
+  const heal = use.steps[1].results[0];
+  if (heal.kind !== "heal" || typeof heal.amount !== "object") throw new Error("Missing Soul Cleave healing amount");
+  const amount = heal.amount;
+  const perTarget = (wis: number) => plainAmount(amount, { number: of => of === "wis" ? wis : undefined }).flat?.base;
+  expect([-1, 0, 3].map(perTarget)).toEqual([0, 0, 3]);
+  const apply = (failures: number, confirmed?: boolean) => {
+    const result = resolveUse(use, { runId: "", actor, source: { kind: "feature", featureId: "cleave" as PcFeatureId, use: use.key, option: { id: 1, revision: 1 } },
+      payment: { kind: "none" }, rows: [
+        ...[0, 1].map(index => ({ step: 0, target: { instanceId: index + 2, templateId: 2 }, outcome: index < failures ? "landed" as const : "resisted" as const })),
+        { step: 1, target: actor, results: [{ result: 0, amount: failures === 2 ? 6 : 3, applies: confirmed }] },
+      ], totals: [{ step: 0, result: 0, amount: 5 }], added: [], effect: null });
+    if (!result.ok) throw new Error(result.message);
+    return [result.steps[0].rows.filter(row => row.damage.length).length, result.steps[1].rows[0].heal];
+  };
+  expect(apply(0)).toEqual([0, undefined]);
+  expect(apply(1)).toEqual([1, undefined]);
+  expect(apply(1, true)).toEqual([1, 3]);
+  expect(apply(2, true)).toEqual([2, 6]);
 });
 
 test("Focused Strike leaves its Disadvantage on a target that cannot be Stunned, and says it once on any other", () => {
