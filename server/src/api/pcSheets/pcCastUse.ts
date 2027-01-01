@@ -9,7 +9,7 @@ import { castForm } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { winterCast } from "shared/domain/encounters/dnd5e/pcWinterWalker.js";
 import { markCopy, markEffect } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { FOE_SLAYER_LEVEL, hasFoeSlayer } from "shared/domain/encounters/dnd5e/pcRangerFocus.js";
-import { slotMark, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { LEVELLED_CAST, slotMark, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { briefSpell, earlierBrief } from "src/services/encounters/dnd5e/briefCasts.js";
 import { itemPayment } from "./itemPayments.js";
@@ -67,6 +67,10 @@ export async function payForCast(
       cast: { name: "huntersMark", printing: copy.printing }, ...(replaces && { concentration: "replace", replaces }) };
   }
   const events = castMarks(input, command, member, { spends, turnSlot, limit: options.find(row => row.limit)?.limit });
+  // A longer spell can have a price but no action to carry its turn reminder.
+  if (!spends && !turnSlot && options.length) {
+    events.push({ type: "setSpend", values: { targetId, kind: castLevel ? LEVELLED_CAST : "met:cantrip", used: true, thisTurn: true } });
+  }
   if (effect) events.push({ type: "effect", values: effect });
   if (winterTempHp !== undefined) events.push({ type: "setTempHp", values: { targetId, tempHp: winterTempHp } });
   const brief = briefSpell(input, command);

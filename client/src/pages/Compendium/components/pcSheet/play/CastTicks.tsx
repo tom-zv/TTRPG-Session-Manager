@@ -9,7 +9,7 @@ export const optionCost = (choices: SelectedOption[]) => {
   for (const { amount, payer } of choices) {
     if (payer) costs.set(payer.id, { label: payer.label, amount: (costs.get(payer.id)?.amount ?? 0) + amount });
   }
-  return [...costs.values()].map(({ label, amount }) => `${amount} ${label}`).join(" · ");
+  return [...costs.values()].map(({ label, amount }) => `${amount} ${amount === 1 ? label.replace(/ Points$/, " Point") : label}`).join(" · ");
 };
 
 interface Props {

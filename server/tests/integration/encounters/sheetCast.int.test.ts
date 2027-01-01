@@ -264,3 +264,20 @@ test.each(["form", "sheet"])("one Undo and Redo cover the slot, two cast options
   expect(await t.undo(operation)).toBe(true);
   expect(await stands()).toEqual(paid);
 });
+
+test.each(["mend", "spark"] as const)("a long cast of %s with a tick can be undone without marking an action", async name => {
+  const t = await castTable();
+  await t.editSpell(name, { castingTime: "10 minutes", castingUnit: "minute" });
+  const feature = t.use("subtle").intent.source, command = await t.from(name, name === "spark" ? { kind: "atWill" } : undefined);
+  if (feature.kind !== "feature" || command.kind !== "cast") throw new Error("Missing feature or spell");
+  const { featureId, use, option } = feature;
+  const operation = await t.cast({ ...command, options: [{ featureId, use, option }] });
+  const left = async () => [await t.left("slot:1"), await t.left("breath")];
+  expect(await left()).toEqual([name === "spark" ? 4 : 3, 3]);
+  const state = await t.stored();
+  expect(spellTurn(state, inThisTurn(rosterState(state), await t.member(LIN))).levelled).toBe(name === "mend");
+  expect(await t.marks()).toEqual(["met: undefined"]);
+  expect(await t.undo(operation)).toBe(true);
+  expect(await left()).toEqual([4, 4]);
+  expect(await t.marks()).toEqual([]);
+});

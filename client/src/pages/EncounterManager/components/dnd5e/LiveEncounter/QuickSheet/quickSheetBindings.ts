@@ -416,8 +416,8 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
         // The board holds the mark, so it ends there together with the payment.
         } else if (cast && sendCast && hunt?.marked && endsConcentration(liveSheet, cast, rules)) {
           send = () => sendCast({ command: cast, replaces: hunt.held }, takes);
-        // So is what a cast takes of the turn.
-        } else if (cast && sendCast && takes
+        // A longer spell with a tick still needs one board Undo for its entire payment.
+        } else if (cast && sendCast && (takes || cast.kind === "cast" && cast.options?.length)
           && (cast.kind === "castItem" || rimed || paysAlone(liveSheet, cast, rules))) {
           send = () => sendCast({ command: cast }, takes);
         }
