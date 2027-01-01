@@ -1,0 +1,75 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, test } from "vitest";
+import { validStatChanges, type HitAmount } from "shared/domain/dnd5e/statChange.js";
+import { buildItemImportPlan, type ItemImportRecord } from "./item-converter.js";
+import { itemHits, itemHitTexts } from "./itemHits.js";
+import { createSourceFilter } from "./source-filter.js";
+
+const plain = [...itemHits].map(([key, rows]) => ({ key, rows: rows.map(({ requires: _, ...row }) => row) }));
+const texts = Object.values(itemHitTexts).flat();
+
+test("every row is valid, and an item has rows or a reason for none", () => {
+  expect(plain.filter(({ rows }) => !rows.length || rows.some(row => !validStatChanges([row]))).map(({ key }) => key)).toEqual([]);
+  expect(texts.filter((key, index) => itemHits.has(key) || texts.indexOf(key) !== index)).toEqual([]);
+});
+
+const data = join(process.env.CATALOG_CACHE || fileURLToPath(new URL("../../../../.cache/5etools", import.meta.url)), "01b77a4f43acd1de2822250d1046f1a4d83334ec", "data");
+
+// Against the pinned 5etools records, as the import keeps them by default. Skipped without the importer's cache.
+describe.skipIf(!existsSync(join(data, "items.json")))("against the text of the items", () => {
+  const read = (file: string): unknown => JSON.parse(readFileSync(join(data, file), "utf8"));
+  let plan: ItemImportRecord[] | undefined;
+  /** What a family makes has the family's rows, and a group only lists its members. */
+  const records = () => plan ??= buildItemImportPlan(
+    { items: read("items.json"), base: read("items-base.json"), variants: read("magicvariants.json") } as Parameters<typeof buildItemImportPlan>[0], { filter: createSourceFilter({}) },
+  ).records.filter(({ upstreamKind }) => upstreamKind !== "specific" && upstreamKind !== "group");
+  const textOf = ({ details }: ItemImportRecord) => (details.description ?? "").replace(/\{@\w+ ([^}|]*)[^}]*\}/g, "$1");
+  const byKey = () => new Map(records().map(record => [record.importKey, record]));
+
+  test("each key is a real item", () => {
+    const known = byKey();
+    expect([...itemHits.keys(), ...texts].filter(key => !known.has(key))).toEqual([]);
+  });
+
+  test("each sentence about more damage or a bonus to these rolls has its answer", () => {
+    const answered = new Set([...itemHits.keys(), ...texts]);
+    expect(records().filter(record => {
+      const kinds = new Set((record.details.effects ?? []).map(({ kind }) => kind));
+      return !answered.has(record.importKey) && textOf(record).split(/(?<=[.!?])\s+|\n+/).some(sentence => /\b(extra|additional)\b[^.\n]*\bdamage\b/i.test(sentence)
+        || /\bbonus (to|on) [^.\n]*\b((attack|damage) rolls?|spell attack)\b/i.test(sentence) && !/ranged attack rolls? (?:against|while)/i.test(sentence)
+          && !kinds.has(/\bspell attack/i.test(sentence) ? "spellAttack" : "attack"));
+    }).map(({ importKey }) => importKey)).toEqual([]);
+  });
+
+  /** Parts of a sum that the text names whole, and the die of the weapon itself. */
+  const WORKED_OUT: Record<string, string> = {
+    "named:ashbringer|wow": "3d10", "named:ashbringer (true state)|wow": "3d10", "named:corrupted ashbringer|wow": "3d10",
+    "named:whelm|xdmg": "4d8", "named:thunderous greatclub|xdmg": "3d8", "named:mace of smiting|xdmg": "+3",
+    "named:spear of backbiting|tftyp": "one extra die", "named:javelin of backbiting|tftyp": "one extra die", "family:stygian spear|coa": "one extra die",
+    "named:dragontooth dagger|rot": "2d6", "named:stirring dragon-touched focus|ftd": "roll a d6", "named:wakened dragon-touched focus|ftd": "roll a d6", "named:ascendant dragon-touched focus|ftd": "roll a d6",
+  };
+  const written = (amount: HitAmount): RegExp | undefined => typeof amount === "number" ? new RegExp(`(?<![\\dd])${amount}(?![\\dd])`)
+    : "count" in amount ? new RegExp(`\\b${amount.count}d${amount.sides}\\b`) : undefined;
+
+  test("the numbers and damage types of the rows stand in the text", () => {
+    const known = byKey();
+    expect(plain.flatMap(({ key, rows }) => {
+      const text = textOf(known.get(key)!), sum = WORKED_OUT[key];
+      if (sum && !text.includes(sum)) return [`${key}: ${sum}`];
+      return rows.flatMap(({ amount, type, types, only }) => [
+        ...!sum && written(amount)?.test(text) === false ? [`${key}: ${JSON.stringify(amount)}`] : [],
+        ...[type, ...types ?? [], ...only?.types ?? []].filter(name => name && !text.toLowerCase().includes(name)).map(name => `${key}: ${name}`),
+      ]);
+    // Their dragon decides the type, and the text has no list.
+    }).filter(issue => !/dragon's wrath weapon/.test(issue))).toEqual([]);
+  });
+
+  test("no bonus that the import reads from its field is here again", () => {
+    const known = byKey();
+    expect(plain.filter(({ key, rows }) => known.get(key)!.details.effects?.some(({ kind }) => kind === "attack")
+      && rows.some(({ amount, only, when }) => typeof amount === "number" && only?.with?.includes("this") && !when)).map(({ key }) => key)).toEqual([]);
+    expect(plain.filter(({ key, rows }) => known.get(key)!.details.effects?.some(({ kind }) => kind === "spellAttack") && rows.some(({ to }) => to === "attack")).map(({ key }) => key)).toEqual([]);
+  });
+});
