@@ -80,7 +80,7 @@ export const ranger: ClassUses = {
     command("drake-command", "Command the Drake", "bonus action", "The drake takes an action of its stat block, or another, on its turn.")],
   "subclassFeature:drake's breath|ranger|phb|drakewarden|ftd|11|ftd": [{
     key: "drake-breath", name: "Drake's Breath", timing: "action", cost: { pool: "drake-s-breath", amount: 1 },
-    note: "A 30-foot cone from you or the drake. Breath on the companion panel pays the same use: press one. A level 3+ slot buys another: mark it paid.",
+    note: "A 30-foot cone from you or the drake. After the free use, pay a level 3+ slot on the sheet, choose Already marked here and mark your action separately. Undo here leaves that slot spent.",
     steps: [saves("dex", some, { kind: "damage", damageTypes: ["acid", "cold", "fire", "lightning", "poison"], amount: printed, half: true })],
   }],
 

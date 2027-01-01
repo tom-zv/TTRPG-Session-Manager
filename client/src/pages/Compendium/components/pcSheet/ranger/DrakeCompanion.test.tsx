@@ -2,8 +2,9 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
-import { drakewarden } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
+import { drakewarden, printed } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { PcSheetAdapterContext } from "../adapter.js";
 import { PlayTab } from "../play/PlayTab.js";
 import { RestDialog } from "../rest/RestDialog.js";
 import { boundNeris, reprojectSheet } from "../testSupport/fixtures.js";
@@ -72,6 +73,26 @@ test("the level 11 drake can fly unmounted, then vanishes at zero while its Rang
   await user.selectOptions(pick(/Breath damage/), "poison");
   await user.click(button("Use Breath · free"));
   expect(recorder.runs).toMatchObject([{ action: { type: "damage", stamp: 4, amount: 12 } }, { action: { type: "breath", damage: "poison" } }]);
+});
+
+test.each([false, true])("bound Breath opens the awarded cone without a second sheet spend (free used %s)", async spent => {
+  const base = drakewarden(11);
+  const sheet = reprojectSheet(base, { context: boundNeris.context, play: { ...base.play, spent: spent ? { "drake-s-breath": 1 } : {} } });
+  const user = userEvent.setup(), picks: unknown[] = [];
+  const { recorder } = renderSheet(adapter => <PcSheetAdapterContext value={{ ...adapter, useInEncounter: pick => picks.push(pick) }}>
+    <PlayTab layout="compact" variant="quick" />
+  </PcSheetAdapterContext>, { sheet: { ...sheet, featureCatalog: { [printed.breath]: {
+    kind: "subclassFeature", revision: 1, origin: "imported", uses: [{ name: "Drake's Breath", key: "drake-breath", steps: [] }],
+  } } } });
+  await user.click(button(/^Drake Companion ·/));
+  const dialog = within(screen.getByRole("dialog"));
+  if (spent) {
+    expect(dialog.getByText(/Already marked.*mark your action.*Undo/i)).toBeVisible();
+    expect(dialog.getByRole("button", { name: /Pay.*slot/ })).toBeDisabled();
+  } else expect(dialog.queryByRole("combobox", { name: "Breath damage" })).toBeNull();
+  await user.click(dialog.getByRole("button", { name: spent ? /Apply paid Breath/ : /Use Breath in encounter/ }));
+  expect(picks).toEqual([{ kind: "feature", featureId: "Drake's Breath", use: "drake-breath" }]);
+  expect(recorder.runs).toEqual([]);
 });
 
 test("a bound drake uses its own health and existing resistance counter, without a replacement action", async () => {

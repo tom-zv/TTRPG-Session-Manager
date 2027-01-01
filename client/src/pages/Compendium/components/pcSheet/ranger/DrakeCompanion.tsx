@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { DRAKE_ESSENCES, type DrakeEssence } from "shared/DTO/pcSheets/ranger.js";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { drakeCompanion, drakeSlots, isResistance, drakeStats } from "shared/domain/encounters/dnd5e/pcDrakewarden.js";
+import { offeredUses } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { rangerUnable } from "shared/domain/encounters/dnd5e/pcBeastBody.js";
 import { primalBeastCasting } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { Button } from "src/components/Button/Button.js";
@@ -35,12 +36,12 @@ export function DrakeCompanion() {
       </Button>
     </div>
     {open && <Dialog isOpen onClose={() => setOpen(false)} title={TITLE} className={styles.dialog} returnFocusRef={trigger}>
-      <Panel companion={companion} />
+      <Panel companion={companion} close={() => setOpen(false)} />
     </Dialog>}
   </>;
 }
 
-function Panel({ companion }: { companion: Companion }) {
+function Panel({ companion, close }: { companion: Companion; close: () => void }) {
   const { desk, notes } = useBeastDesk();
   const { sheet } = usePcSheetAdapter();
   const { beast, grant } = companion;
@@ -71,7 +72,7 @@ function Panel({ companion }: { companion: Companion }) {
     </>}
     {grant.breath && <Entry title="Drake’s Breath" meta="Action">
       <p>30 ft. cone from you{beast && " or the drake"} · {stats.breathDice}d6 · Dex save DC {primalBeastCasting(sheet, grant).dc} for half.</p>
-      <Payment desk={desk} allowance={grant.breath} breath />
+      <Payment desk={desk} allowance={grant.breath} breath={close} />
     </Entry>}
     <Entry title={beast ? "Replace your drake" : "Summon your drake"} meta="Action · within 30 ft.">
       <p>At 0 HP, on your death or when replaced, the drake vanishes and leaves its gear behind.</p>
@@ -83,19 +84,26 @@ function Panel({ companion }: { companion: Companion }) {
 }
 
 /** An element is chosen afresh for each action. An available free use always goes first. */
-function Payment({ desk, allowance, stamp, breath }: { desk: BeastDesk; allowance: PcPoolId; stamp?: number; breath?: boolean }) {
-  const { sheet } = usePcSheetAdapter();
+function Payment({ desk, allowance, stamp, breath }: { desk: BeastDesk; allowance: PcPoolId; stamp?: number; breath?: () => void }) {
+  const { sheet, useInEncounter } = usePcSheetAdapter();
   const [element, choose] = useState<DrakeEssence>();
   const [slot, select] = useState<PcPoolId>();
   const free = sheet.calculated.pools.find(pool => pool.id === allowance)?.current;
   const slots = drakeSlots(sheet, breath ? 3 : 1);
   const paid = !free && slots.some(pool => pool.id === slot);
   if (rangerUnable(sheet)) return <p>You can’t take an action right now.</p>;
+  const live = isBound(sheet.context) && offeredUses(sheet).find(({ feature, use }) =>
+    use.key === "drake-breath" && feature.poolIds?.includes(allowance));
+  const launch = live && breath && useInEncounter && <Button variant="primary" disabled={desk.locked} onClick={() => {
+    breath();
+    useInEncounter({ kind: "feature", featureId: live.feature.id, use: live.use.key });
+  }}>{free ? "Use Breath in encounter" : "Apply paid Breath"}</Button>;
+  if (launch && free) return <>{launch}<p>Choose the damage type and targets there. This spends the free use and marks your action.</p></>;
   const submit = async () => {
     if (!element || (!free && !paid)) return;
     const cost = paid ? { poolId: slot } : {};
     const done = breath
-      ? await desk.run({ type: "breath", damage: element, ...cost }, `You used Drake’s Breath for ${element} damage.`)
+      ? await desk.run({ type: "breath", damage: element, ...cost }, launch ? `Slot spent. Apply ${element} damage in the encounter.` : `You used Drake’s Breath for ${element} damage.`)
       : await desk.run({ type: "summonDrake", essence: element, ...(stamp && { stamp }), ...cost }, `You summoned a drake with ${element} essence.`);
     if (done) {
       choose(undefined);
@@ -103,13 +111,18 @@ function Payment({ desk, allowance, stamp, breath }: { desk: BeastDesk; allowanc
     }
   };
   return <>
+    {launch && <>
+      {launch}
+      <p>After paying for Breath, choose Already marked and mark your action separately. Undo on the board leaves the slot spent.</p>
+      <strong>Pay on the sheet only</strong>
+    </>}
     <Pick<DrakeEssence> label={breath ? "Breath damage" : "Draconic Essence"} choices={elements} value={element} change={choose} />
     {free ? <p>One free use per Long Rest. Further uses cost {breath ? "a level 3 or higher slot" : "a spell slot"}.</p>
       : <Pick<PcPoolId> label={breath ? "Breath slot · level 3 or higher" : "Summon slot"} value={slot} change={select}
         choices={slots.map(pool => [pool.id, `${pool.kind === "pact" ? "Pact " : ""}Level ${pool.slotLevel} · ${pool.current} of ${pool.capacity} left`])} />}
     <div className={styles.line}>
       <Button variant="primary" disabled={desk.locked || !element || (!free && !paid)} onClick={() => void submit()}>
-        {breath ? "Use Breath" : stamp ? "Replace drake" : "Summon drake"} · {free ? "free" : "spend slot"}
+        {launch ? "Pay for Breath" : breath ? "Use Breath" : stamp ? "Replace drake" : "Summon drake"} · {free ? "free" : "spend slot"}
       </Button>
     </div>
   </>;
