@@ -252,8 +252,9 @@ export function formToEffects(form: EffectForm): ItemEffect[] {
       case "abilityChecks":
       case "spellDc": {
         const to = { saves: "save", abilityChecks: "check", initiative: "initiative", spellDc: "dc" }[form.kind];
-        const amount = !form.bonus && form.keptRoll && !hitText(form.keptRoll.amount) ? form.keptRoll.amount : hitAmount(form.bonus);
-        return { kind: "add", to, ...(form.keptRoll ?? (to === "dc" ? { only: { purpose: "spell" } } : {})), amount };
+        const kept = form.keptRoll?.to === to ? form.keptRoll : undefined;
+        const amount = !form.bonus && kept && !hitText(kept.amount) ? kept.amount : hitAmount(form.bonus);
+        return { kind: "add", to, ...(kept ?? (to === "dc" ? { only: { purpose: "spell" } } : {})), amount };
       }
       case "abilityScore":
         return { kind: form.kind, ability: form.ability, mode: form.mode, value: number(form.value), max: form.mode === "bonus" ? number(form.max) : undefined };

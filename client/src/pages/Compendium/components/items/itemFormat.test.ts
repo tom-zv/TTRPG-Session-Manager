@@ -2,7 +2,7 @@ import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import { spellAttackBonus, weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { expect, test } from "vitest";
 import { describeEffect, describeEffectWithRequirement, formatItemType, joinRolls } from "./itemFormat.js";
-import { blankEffectForm, effectToForm, formToEffects } from "./editor/model/effects.js";
+import { blankEffectForm, effectToForm, formToEffects, withKind } from "./editor/model/effects.js";
 
 test("a magic variant without a printed rarity says so, and a single item keeps the word magic", () => {
   expect(formatItemType({ kind: "family", rarity: "unknown (magic)" })).toBe("Magic variant, rarity not stated");
@@ -14,6 +14,20 @@ test("an effect limited to a wielder says so, and keeps the limit through an edi
   const stored = { ...effect, wielder: { ...effect.wielder, classes: [...effect.wielder.classes] } };
   expect(describeEffectWithRequirement(stored, true)).toBe("+2 to spell attack rolls for an evil Cleric or Paladin while attuned");
   expect(formToEffects({ ...effectToForm(stored), bonus: "3" })).toEqual([{ ...stored, amount: 3 }]);
+});
+
+const save = { kind: "add", to: "save", only: { abilities: ["con"] }, amount: 1 } satisfies ItemEffect;
+const dc = { kind: "add", to: "dc", only: { purpose: "spell" }, amount: 1 } satisfies ItemEffect;
+const skill = { kind: "add", to: "check", only: { skills: ["deception"] }, amount: 5 } satisfies ItemEffect;
+
+test.each([
+  [save, "initiative", { kind: "add", to: "initiative", amount: 1 }],
+  [save, "abilityChecks", { kind: "add", to: "check", amount: 1 }],
+  [save, "spellDc", dc],
+  [dc, "saves", { kind: "add", to: "save", amount: 1 }],
+  [skill, "saves", { kind: "add", to: "save", amount: 5 }],
+] as const)("changing %j to %s keeps the bonus and replaces the old limits", (stored, kind, expected) => {
+  expect(formToEffects(withKind(effectToForm(stored), kind))).toEqual([expected]);
 });
 
 test("the two rolls of a magic weapon are one line to read and a row each to keep", () => {
