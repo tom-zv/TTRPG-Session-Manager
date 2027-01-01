@@ -1,3 +1,5 @@
+import { applyAcquireLines } from "shared/domain/encounters/dnd5e/pcAcquire/apply.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -65,4 +67,30 @@ test("replacing a hidden background by one that prints a feat it may have given 
   const sheet = reprojectSheet(emptyCaster, { build: { ...hiddenFarmer, features: [unowned] } });
   renderSheet(<PcCatalogAdapterContext.Provider value={createFakeCatalog({ options }).adapter}><Replace /></PcCatalogAdapterContext.Provider>, { sheet: { ...sheet, catalogStates: states } });
   await waitFor(() => expect(JSON.parse(screen.getByLabelText("probe").textContent)).toEqual([[], ["Tough"], [`${rancher.id}:feature:${tough.id}`]]));
+});
+
+test("removing a feat names the points, training, traits and uses it takes with it", async () => {
+  const scout = make(916, "feat", "Scout", { metadata: {
+    abilityIncreases: [{ ability: "dex", amount: 1 }],
+    proficiencies: [{ kind: "skill", value: "nature", label: "Nature" }],
+    defenses: [{ category: "resistances", value: "cold" }],
+    senseEffects: [{ sense: "darkvision", mode: "add", distance: 60 }],
+    walkingSpeeds: [{ mode: "climb" }],
+    spellSuggestions: [{ name: "Beacon", source: "XPHB", mode: "prepared" }],
+    resources: [{ key: "trail", label: "Trail signs", capacity: { kind: "fixed", amount: 2 }, recovery: [{ on: "long", kind: "all" }] }],
+  } });
+  const input = { build: emptyCaster.build, entity: emptyCaster.entity, characterLevel: 1 };
+  const { lines } = resolveAcquirePlan(scout, input);
+  const taken = applyAcquireLines(scout, input, lines.filter(line => line.apply), {
+    options: new Map([[scout.id, scout]]), spells: new Map(lines.filter(line => line.kind === "spell").map(line => [line.key, { name: "Beacon", level: 1 }])),
+    newId: prefix => `scout-${prefix}`,
+  });
+  const sheet = reprojectSheet(emptyCaster, { build: taken.build, entity: { ...emptyCaster.entity, ...taken.entity } });
+  const feature = sheet.build.features.find(entry => entry.source.catalogId === scout.id)!;
+  renderSheet(<PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [scout] }).adapter}>
+    <RemoveConfirm feature={feature} onClose={() => {}} />
+  </PcCatalogAdapterContext.Provider>, { sheet });
+  const group = screen.getByRole("group", { name: "Remove Scout" });
+  await waitFor(() => expect(group).toHaveTextContent("Dexterity −1"));
+  for (const name of ["Nature", "Cold resistance", "Darkvision 60 ft.", "Trail signs", "Climb speed equal to walking speed", "Beacon"]) expect(group).toHaveTextContent(name);
 });

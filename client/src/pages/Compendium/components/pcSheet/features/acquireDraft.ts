@@ -273,6 +273,30 @@ function onlyPackage(option: PcCatalogOptionDetail, packages: readonly string[] 
 /** Whether held training (`pcTrainingMark`) may go at the save with a pick answered anew, as an owner cannot be read. */
 type UnsureTraining = (identity: string) => boolean;
 
+/**
+ * `next` without the training only the features gone from `held` gave, as the save releases it before it acquires: what
+ * the new pick gives again is then a line of its own to ask for. Nothing goes while an owner is still being read, or when
+ * one cannot be: `unsure` then tells which held training may go at the save, so the new pick asks for it too.
+ */
+export function releaseFeatureTraining(
+  held: PcBuild, next: PcBuild, options: AcquireCatalog["options"], need?: (id: number) => void,
+): { build: PcBuild; unsure?: UnsureTraining } {
+  if (held === next) return { build: next };
+  const gone = (owner: { featureId?: PcFeatureId }) => owner.featureId !== undefined && !next.features.some(entry => entry.id === owner.featureId);
+  const was = pcTrainingClaims(held, options, gone);
+  // A pick without its link is hidden from the viewer. It reads as the player's own text, so here it may only lose `from`.
+  const goneUnread = was.incomplete || held.features.some(entry => entry.from && entry.source.catalogId === undefined
+    && !next.features.some(kept => kept.id === entry.id && kept.from));
+  if (was.certain.size === 0 && !goneUnread) return { build: next };
+  if (need) pcTrainingOwnerIds(next).forEach(need);
+  const claims = pcTrainingClaims(next, options);
+  const ranks = pcPriorRanks(pcTrainingOwners(held).map(owner => owner.origin));
+  return {
+    build: pcWithoutReleasedTraining(next, was.certain, claims.incomplete ? undefined : claims.identities, ranks, claims.upgraded),
+    ...(goneUnread || claims.incomplete ? { unsure: identity => !claims.identities.has(identity) && (goneUnread || was.certain.has(identity)) } : {}),
+  };
+}
+
 /** A node whose package was drafted by the rules: which, and the spells the node itself added. */
 type DraftedPackage = { id: string; option: PcCatalogOptionDetail; owner: PcOriginRef | undefined; alternativeId: string; own: Set<PcSpellId> };
 
@@ -320,30 +344,10 @@ function planAcquire(
     return `${capacity} ${capacity === 1 ? "use" : "uses"} · ${scalingText(scaling, build.classes)}`;
   };
 
-  /**
-   * `next` without the training only the features gone from `held` gave, as the save releases it before it acquires: what
-   * the new pick gives again is then a line of its own to ask for. Nothing goes while an owner is still being read, or when
-   * one cannot be: `unsure` then tells which held training may go at the save, so the new pick asks for it too.
-   */
-  const withoutGoneTraining = (held: PcBuild, next: PcBuild): { build: PcBuild; unsure?: UnsureTraining } => {
-    if (held === next) return { build: next };
-    const gone = (owner: { featureId?: PcFeatureId }) => owner.featureId !== undefined && !next.features.some(entry => entry.id === owner.featureId);
-    const was = pcTrainingClaims(held, catalog.options, gone);
-    // A pick without its link is hidden from the viewer. It reads as the player's own text, so here it may only lose `from`.
-    const goneUnread = was.incomplete || held.features.some(entry => entry.from && entry.source.catalogId === undefined
-      && !next.features.some(kept => kept.id === entry.id && kept.from));
-    if (was.certain.size === 0 && !goneUnread) return { build: next };
-    for (const ownerId of pcTrainingOwnerIds(next)) {
-      needed.add(ownerId);
-      if (!catalog.options.has(ownerId) && !catalog.failed.has(ownerId)) loading = true;
-    }
-    const claims = pcTrainingClaims(next, catalog.options);
-    const ranks = pcPriorRanks(pcTrainingOwners(held).map(owner => owner.origin));
-    return {
-      build: pcWithoutReleasedTraining(next, was.certain, claims.incomplete ? undefined : claims.identities, ranks, claims.upgraded),
-      ...(goneUnread || claims.incomplete ? { unsure: identity => !claims.identities.has(identity) && (goneUnread || was.certain.has(identity)) } : {}),
-    };
-  };
+  const withoutGoneTraining = (held: PcBuild, next: PcBuild) => releaseFeatureTraining(held, next, catalog.options, ownerId => {
+    needed.add(ownerId);
+    if (!catalog.options.has(ownerId) && !catalog.failed.has(ownerId)) loading = true;
+  });
 
   /**
    * The species' lineages with the ones only drafted below it, by the answers of the nodes that ask them: a descent's drafted

@@ -1748,8 +1748,24 @@ function hasRedactedOwner(draft: Draft, build: PcBuild) {
   return pcTrainingOwners(build).some(({ ref, origin }) => origin.catalogId === undefined && draft.input.catalogStates?.[ref] !== undefined);
 }
 
+const ids = <T extends { id: string }>(list: readonly T[]) => new Set(list.map(entry => entry.id));
+const spellsOf = (of: PcBuild) => of.spellSources.flatMap(source => source.spells);
+
+/** Entries that disappear from the build, shared by level changes and removal from Features. */
+export function pcRemovedEntries(before: PcBuild, build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>) {
+  const [featureIds, poolIds, sourceIds, spellIds] = [ids(build.features), ids(build.pools), ids(build.spellSources), ids(spellsOf(build))];
+  const rows: PcChangeRemoval[] = [
+    ...before.features.filter(entry => !featureIds.has(entry.id)).map(entry => ({ what: "feature" as const, id: entry.id, label: entry.name })),
+    ...before.pools.filter(entry => !poolIds.has(entry.id)).map(entry => ({ what: "pool" as const, id: entry.id, label: entry.label })),
+    ...before.spellSources.filter(entry => !sourceIds.has(entry.id)).map(entry => ({ what: "spellSource" as const, id: entry.id, label: entry.origin.name })),
+    ...spellsOf(before).filter(entry => !spellIds.has(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: entry.name })),
+    ...pcLostMasteries(before, build, options),
+  ];
+  return { rows, spellIds };
+}
+
 /** A weapon can be mastered only once. Read stored marks too, in case the catalog award changed. */
-export function pcLostMasteries(before: PcBuild, after: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): PcChangeRemoval[] {
+function pcLostMasteries(before: PcBuild, after: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): PcChangeRemoval[] {
   const picks = (build: PcBuild) => new Map([
     ...pcHeldMasteries(build).map(pick => [pick.weapon, pick.label] as const),
     ...pcMasteryPicks(build, options).map(pick => [pick.value, pick.label] as const),
@@ -1823,9 +1839,7 @@ function settle(draft: Draft): ChangePlan {
   const movement = settledMovement(draft, settled.build, settled.entity, unknown);
   build = draft.retakenBackground ? { ...settled.build, background: build.background } : settled.build;
   const entity: PcChangeEntity = { ...traits, speeds: movement.speeds, abilityScores: draft.scores, hp: draft.hp };
-  const ids = <T extends { id: string }>(list: readonly T[]) => new Set(list.map(entry => entry.id));
-  const spellsOf = (of: PcBuild) => of.spellSources.flatMap(source => source.spells);
-  const [featureIds, poolIds, sourceIds, spellIds] = [ids(build.features), ids(build.pools), ids(build.spellSources), ids(spellsOf(build))];
+  const { rows, spellIds } = pcRemovedEntries(before, build, draft.options);
   // Play state is not this plan's to write: it names what the change leaves without meaning.
   const items = input.inventory?.items ?? [];
   const workshop = previewWorkshop(before, build, input.play, items);
@@ -1841,13 +1855,9 @@ function settle(draft: Draft): ChangePlan {
   const unprepared = pcExcessPreparations({ build: before, calculated: () => sheetBefore }, { build, calculated: sheetAfter },
     play.preparedSpellIds.filter(id => spellIds.has(id) || volumePage(id)));
   const removes: PcChangeRemoval[] = [
-    ...before.features.filter(entry => !featureIds.has(entry.id)).map(entry => ({ what: "feature" as const, id: entry.id, label: entry.name })),
-    ...before.pools.filter(entry => !poolIds.has(entry.id)).map(entry => ({ what: "pool" as const, id: entry.id, label: entry.label })),
-    ...before.spellSources.filter(entry => !sourceIds.has(entry.id)).map(entry => ({ what: "spellSource" as const, id: entry.id, label: entry.origin.name })),
-    ...spellsOf(before).filter(entry => !spellIds.has(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: entry.name })),
+    ...rows,
     ...spellsOf(books).filter(entry => unprepared.includes(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: `${entry.name} (no longer prepared)` })),
     ...workshop.losses.map(label => ({ what: "feature" as const, label })),
-    ...pcLostMasteries(before, build, draft.options),
     ...draft.increases, ...supersededRows(before, build, draft.options), ...movement.removes, ...draft.lastRemoves,
   ];
   const drops = {

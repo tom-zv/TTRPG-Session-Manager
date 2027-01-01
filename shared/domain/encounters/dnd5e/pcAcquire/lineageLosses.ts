@@ -28,6 +28,12 @@ export function pcLineageLosses(before: State, after: State): { issues: PcFieldI
   // The counter of a spell's free casts goes with the spell, which is named already.
   const casts = new Set(before.build.spellSources.flatMap(source => source.spells.flatMap(spell => spell.freeUsePoolId ?? [])));
   const pools = before.build.pools.filter(pool => !casts.has(pool.id) && !after.build.pools.some(entry => entry.id === pool.id));
+  const named = [...spells.map(spell => spell.name), ...pools.map(pool => pool.label), ...pcLostTrainingAndTraits(before, after)];
+  return { issues: named.map(message => ({ field: PC_REPLACED_FIELD, message })), spellIds: new Set(spells.map(spell => spell.id)) };
+}
+
+/** Only training, defenses and points that actually left the sheet. */
+export function pcLostTrainingAndTraits(before: State, after: State): string[] {
   const skills = (Object.keys(before.build.skills) as PcSkill[]).flatMap(skill =>
     lostRank(skillName(skill), before.build.skills[skill]?.rank, after.build.skills[skill]?.rank));
   const abilities = Object.keys(ABILITY_NAMES) as PcAbility[];
@@ -44,8 +50,7 @@ export function pcLineageLosses(before: State, after: State): { issues: PcFieldI
     const lost = before.entity.abilityScores[ability] - after.entity.abilityScores[ability];
     return lost > 0 ? [`${ABILITY_NAMES[ability]} −${lost}`] : [];
   });
-  const named = [...spells.map(spell => spell.name), ...pools.map(pool => pool.label), ...skills, ...saves, ...training, ...new Set(defenses), ...points];
-  return { issues: named.map(message => ({ field: PC_REPLACED_FIELD, message })), spellIds: new Set(spells.map(spell => spell.id)) };
+  return [...skills, ...saves, ...training, ...new Set(defenses), ...points];
 }
 
 /** A counter by its label. A spell's free casts are labelled with the option that gives them, so the spell is named first. */

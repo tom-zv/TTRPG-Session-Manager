@@ -1,20 +1,25 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
-import { isPcOriginText, pcPickedFrom } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcOriginText, pcTrainingOwnerIds, pcTrainingOwners } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { withoutRetiredPools } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcCopyOwner, pcHeirOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
-import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcLostTrainingAndTraits } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
+import { pcReconcileTraits, titleCase } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
+import { pcReleasePickedSpeeds } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
+import { pcRemovedEntries } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { isPcManualPoolId, pcGrantedEffects } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { useConstitutionVitals } from "../build/useConstitutionVitals.js";
+import { removalNotes } from "../build/useChangePlan.js";
+import { useReleasedIncreases, useSavedVitals } from "../build/useConstitutionVitals.js";
 import { VitalsPreview } from "../build/VitalsPreview.js";
 import { RemovesNote, SlotTablesNote } from "../build/choiceDecisions.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
-import { NO_ANSWERS } from "./acquireDraft.js";
+import { NO_ANSWERS, releaseFeatureTraining } from "./acquireDraft.js";
 import { configFromPool, namesUnavailableLink, removeFeature, replaceFeature, useBuildSave, type BuildSave } from "./buildChanges.js";
 import { usePickRefusal } from "./useAcquirePreview.js";
 import { useHeldVitals } from "./useHeldVitals.js";
@@ -202,13 +207,48 @@ export function RemoveConfirm({ feature, onClose, onRemoved }: { feature: PcFeat
   // A feat held for one of its picks stays when another owner gives it too.
   const { options, loading: reading } = (catalog?.useDetails ?? noDetails)(pcHeirOptionIds(sheet.build, [feature]));
   const without = removeFeature(sheet.build, feature.id, options, sheet.catalogStates);
-  const picked = pcPickedFrom(sheet.build, feature.id).gone.filter(({ id }) => !without.features.some(entry => entry.id === id)).map(entry => entry.name);
+  const details = (catalog?.useDetails ?? noDetails)(pcTrainingOwnerIds(sheet.build));
+  const training = releaseFeatureTraining(sheet.build, without, details.options);
+  const released = useReleasedIncreases(sheet, { build: training.build });
+  const traits = pcReconcileTraits(sheet.build, { build: released.build, entity: { ...sheet.entity, abilityScores: released.scores } });
+  const after = { build: traits.build, entity: pcReleasePickedSpeeds(sheet.build, traits, details.options) };
+  const { rows } = pcRemovedEntries(sheet.build, after.build, details.options);
+  const notes = removalNotes(rows, sheet.build);
+  const names = pcLostTrainingAndTraits(sheet, after);
+  for (const tool of sheet.build.toolExpertise ?? []) {
+    if (!after.build.toolExpertise?.includes(tool)) names.push(`${tool} Expertise`);
+  }
+  for (const sense of sheet.entity.senses ?? []) {
+    if (!after.entity.senses?.includes(sense)) names.push(titleCase(sense));
+  }
+  for (const [mode, distance] of Object.entries(sheet.entity.speeds)) {
+    if (after.entity.speeds[mode] !== distance) names.push(`${titleCase(mode)} speed ${distance} ft.`);
+  }
+  const walking = new Set(pcGrantedEffects(after.build).walking.map(entry => entry.mode));
+  for (const { mode } of pcGrantedEffects(sheet.build).walking) {
+    if (!walking.has(mode) && sheet.entity.speeds[mode] === undefined) names.push(`${titleCase(mode)} speed equal to walking speed`);
+  }
   const checks = without.features.filter(kept => pcCopyOwner(kept) === undefined && sheet.build.features.some(held => held.id === kept.id && held.from?.ref === `feature:${feature.id}` && !held.sourceParagraphs)).map(entry => entry.name);
+  // A redacted owner can still supply a benefit. Only the locked save can tell.
+  const hidden = pcTrainingOwners(without).some(({ ref, origin }) => origin.catalogId === undefined && sheet.catalogStates?.[ref]);
+  if (hidden) checks.push(...new Set(names.splice(0)));
+  if (feature.source.catalogId === undefined && sheet.catalogStates?.[`feature:${feature.id}`]) checks.push(`Benefits of ${feature.name}`);
+  if (training.unsure) checks.push("Proficiencies");
+  if (released.unread) checks.push("Ability scores");
   // A feature that raised Constitution gives back the hit points its levels got from it.
-  const { vitals, changed, loading } = useConstitutionVitals(sheet, { build: without }, NO_ANSWERS);
+  const { vitals, changed, loading } = useSavedVitals(sheet, released, after, NO_ANSWERS);
   return (
     <div className={styles.confirm} role="group" aria-label={`Remove ${feature.name}`}>
-      <p>Remove {feature.name} from this character? {picked.length > 0 ? `${picked.join(", ")}, its uses` : "Its uses"} and any spells it grants go with it.</p>
+      <p>Remove {feature.name} from this character?</p>
+      {loading || reading || details.loading ? <p role="status">Reading the Compendium…</p> : (
+        <section aria-label="Removes">
+          <h5>Removes</h5>
+          <ul>
+            {rows.map((row, index) => <li key={index}>{row.label}{notes[index] && ` (${notes[index]})`}</li>)}
+            {[...new Set(names)].map(name => <li key={name}>{name}</li>)}
+          </ul>
+        </section>
+      )}
       <RemovesNote checks={checks} />
       {changed && !loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={NO_ANSWERS} onAnswers={() => {}} disabled={save.command.locked} />}
       <SaveFeedback save={save} />
@@ -216,7 +256,7 @@ export function RemoveConfirm({ feature, onClose, onRemoved }: { feature: PcFeat
         <Button
           size="sm"
           variant="danger"
-          disabled={save.command.locked || loading || reading}
+          disabled={save.command.locked || loading || reading || details.loading}
           loading={save.command.pending}
           onClick={async () => {
             const outcome = await save.save(build => removeFeature(build, feature.id, options, sheet.catalogStates), { describe: () => `${feature.name} removed.` }, undefined,
