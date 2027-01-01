@@ -1,6 +1,7 @@
 import React, { forwardRef, useMemo } from "react";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { PrintedDetails, PrintedStat } from "shared/domain/encounters/dnd5e/printedDetails.js";
 import {
   ENTITY_LIMITS,
   validateDnD5eEntityWrite,
@@ -168,7 +169,7 @@ type CheckedDraft =
 /**
  * The fields this draft changed from the copy it started from: the PUT body. A field left out stays as
  * stored, so what was saved elsewhere while the draft was open is not undone. Settings go by their own
- * PATCH. Printed lines have no editor and are left out: the server drops those whose number changed.
+ * PATCH. Printed lines are not among them, see `restoredLines`.
  */
 const changedFields = (state: EntityDraftState): Partial<EntityDraft> => {
   const base: Record<string, unknown> = getEntityDraftWrite(state.base);
@@ -185,6 +186,19 @@ const changedFields = (state: EntityDraftState): Partial<EntityDraft> => {
   return changed;
 };
 
+/**
+ * Printed lines have no editor, and the server drops those an edit makes stale, so a save leaves them out. After an
+ * accepted PUT, Undo can bring back a line that PUT dropped: it goes out again, over the lines the server answered
+ * (`accepted`). Leaving the player character role restores them all, as that role dropped them. Undefined: nothing to send.
+ */
+const restoredLines = (state: EntityDraftState, accepted: PrintedDetails | null | undefined): PrintedDetails | undefined => {
+  const { role, printedDetails } = getEntityDraftWrite(state);
+  const leftPc = state.base.draft.role === "pc" && role !== "pc";
+  const restored = Object.entries(printedDetails ?? {})
+    .filter(([stat, line]) => leftPc || line !== state.base.draft.printedDetails?.[stat as PrintedStat]);
+  return restored.length > 0 ? { ...accepted, ...Object.fromEntries(restored) } : undefined;
+};
+
 const withoutSettings = (draft: EntityDraft): Partial<EntityDraft> => {
   const data: Partial<EntityDraft> = { ...draft };
   delete data.settings;
@@ -192,7 +206,7 @@ const withoutSettings = (draft: EntityDraft): Partial<EntityDraft> => {
 };
 
 /** The request Save would send. The whole draft is checked by the shared validator, and the changed fields go out. */
-const validateDraft = (state: EntityDraftState): CheckedDraft => {
+const validateDraft = (state: EntityDraftState, accepted?: PrintedDetails | null): CheckedDraft => {
   if (state.target === "new") {
     const result = validateDnD5eEntityWrite(createInput(getEntityDraftWrite(state)), "create", entityVocabulary());
     return result.ok ? { ok: true, create: true, value: result.value } : result;
@@ -201,6 +215,8 @@ const validateDraft = (state: EntityDraftState): CheckedDraft => {
   if (!result.ok) return result;
   const checked: Record<string, unknown> = result.value;
   const changed = Object.entries(changedFields(state)).map(([key, value]) => [key, value === null ? null : checked[key]]);
+  const printedDetails = restoredLines(state, accepted);
+  if (printedDetails) changed.push(["printedDetails", printedDetails]);
   const value: UpdateEntityRequest | null = changed.length > 0 ? Object.fromEntries(changed) : null;
   return { ok: true, create: false, id: state.target, value };
 };
@@ -244,7 +260,7 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
     // A pending edit that was valid is in the draft now; an unchanged template has nothing to send.
     if (!current.dirty && current.target !== "new") return;
     const draft = getEntityDraftWrite(current);
-    const checked = validateDraft(current);
+    const checked = validateDraft(current, saveProgress.acknowledged?.entity.printedDetails);
     if (!checked.ok) {
       showClientIssues(checked.issues, draft);
       return;

@@ -70,6 +70,24 @@ describe("entity mutations and assigned-PC caches", () => {
     expect(queryClient.getQueryData(ENTITY_KEYS.template(bram.templateId))).toEqual(saved);
   });
 
+  test("a save answered after another account signed in leaves that account's copy alone", async () => {
+    let answer!: () => void;
+    const held = new Promise<void>(resolve => { answer = resolve; });
+    server.use(http.put("/api/dnd5e/entities/:id", async () => {
+      await held;
+      return json({ entity: { ...bram, ac: 17 } });
+    }));
+    const { result, queryClient } = renderHookWithProviders(() => useUpdateDnD5eEntity(), { sessionToken: "gm-token" });
+
+    const saving = act(() => result.current.mutateAsync({ id: bram.templateId, data: { ac: 17 }, campaignId: CAMPAIGN_ID }));
+    localStorage.setItem("sessionToken", "player-token");
+    queryClient.setQueryData(ENTITY_KEYS.template(bram.templateId), bram);
+    answer();
+    await saving;
+
+    expect(queryClient.getQueryData(ENTITY_KEYS.template(bram.templateId))).toEqual(bram);
+  });
+
   test("deleting a template marks My Characters and the campaign parties for a refresh", async () => {
     server.use(http.delete("/api/dnd5e/entities/:id", () => json({ success: true })));
     const { result, queryClient } = renderHookWithProviders(() => useDeleteDnD5eEntity());

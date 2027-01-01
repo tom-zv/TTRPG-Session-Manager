@@ -1,5 +1,5 @@
 import { inCampaign, requestJson } from "src/api/request.js";
-import { bearerHeaders } from "src/api/requestHeaders.js";
+import { bearerHeaders, storedSessionToken } from "src/api/requestHeaders.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { CatalogPatch } from "shared/domain/encounters/dnd5e/catalog.js";
 import { PREP_KEYS } from "../../encounters/prepApi.js";
@@ -81,8 +81,10 @@ export function useUpdateDnD5eEntity() {
     mutationFn: ({ id, data, campaignId }: {
       id: number; data: UpdateEntityRequest; campaignId: number | null;
     }) => DnD5eEntityApi.updateEntity(id, data, campaignId),
-    onSuccess: ({ entity, renamed }) => {
-      updateTemplateCache(queryClient, entity);
+    onMutate: () => ({ sentBy: storedSessionToken() }),
+    onSuccess: ({ entity, renamed }, _, sent) => {
+      // Templates are cached under one key for every account, and this answer is the GM's.
+      if (storedSessionToken() === sent?.sentBy) updateTemplateCache(queryClient, entity);
       refreshUsage(queryClient);
       refreshCreatureLinks(queryClient);
       void refreshAfterRename(queryClient, renamed);

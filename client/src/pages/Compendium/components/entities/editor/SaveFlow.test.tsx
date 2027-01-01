@@ -1025,3 +1025,37 @@ describe("a save sends only what the draft changed", () => {
     expect(requests.puts).toEqual([]);
   });
 });
+
+describe("printed lines after a save whose settings failed", () => {
+  const ac = "12 (16 with barkskin)";
+  const initiative = "+2 (12)";
+  const warden = template(22, "Warden", { role: "npc", printedDetails: { ac, initiative, hp: "40" } });
+
+  test.each([
+    ["Armor Class", async (user: User) => {
+      await user.click(details().getByRole("button", { name: `Edit Armor Class, ${ac}` }));
+      await user.keyboard("{Control>}a{/Control}15{Enter}");
+    }, { initiative, hp: "41" }, { ac: 12, printedDetails: { ac, initiative, hp: "41" } }],
+    ["role", async (user: User) => {
+      await user.click(details().getByRole("button", { name: /^Edit Type/ }));
+      const type = within(await screen.findByRole("dialog", { name: /Edit Type/ }));
+      await user.selectOptions(type.getByRole("combobox", { name: "Role" }), "pc");
+      await user.click(type.getByRole("button", { name: "Done" }));
+    }, undefined, { role: "npc", printedDetails: { ac, initiative, hp: "40" } }],
+  ])("Undo of a changed %s sends the lines that save dropped", async (_, change, answered, sent) => {
+    const user = userEvent.setup();
+    // The answer's lines: what the server kept, with one that changed elsewhere meanwhile.
+    const requests = serveCatalog([warden], { patchFailures: 1, putAnswers: [{ printedDetails: answered }] });
+    render(`/compendium?entity=${warden.templateId}`);
+    await startEditing(user, "Warden");
+    await user.click(details().getByRole("checkbox", { name: /death saves/ }));
+    await change(user);
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await details().findByRole("alert");
+
+    await user.click(toolbar().getByRole("button", { name: "Undo" }));
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(requests.puts).toHaveLength(2));
+    expect(requests.puts[1].body.data).toEqual(sent);
+  });
+});
