@@ -1,3 +1,4 @@
+import { speed, speedConditions } from "shared/domain/dnd5e/speed.js";
 import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { 
@@ -128,14 +129,15 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       return member && (member.privateLabel || member.displayName || templateNameOf(id));
     };
     /** A creature has no private sheet: whoever runs it works its numbers out from the board. */
-    const numbersOf = (template: DnD5eEntityDetails, { instanceId, typedAc, exhaustion }: DnD5eEntityState): Partial<Pick<DnD5eEntity, "ac" | "armorCard" | "hits" | "rolls" | "ownsSheet">> => {
+    const numbersOf = (template: DnD5eEntityDetails, { instanceId, typedAc, exhaustion, conditions }: DnD5eEntityState): Partial<Pick<DnD5eEntity, "ac" | "armorCard" | "liveSpeeds" | "speedCard" | "hits" | "rolls" | "ownsSheet">> => {
       const known = ofCharacters.get(instanceId);
-      if (known) return { ac: known.ac, armorCard: known.card, rolls: known.rolls, ...(known.bound && { ownsSheet: true }) };
+      if (known) return { ac: known.ac, armorCard: known.card, liveSpeeds: known.speeds, speedCard: known.speedCard, rolls: known.rolls, ...(known.bound && { ownsSheet: true }) };
       if (!running && encounterState.phase !== "setup" || template.role === "pc" || !controlsEntity({ isGm, userId }, template)) return {};
       const nearby = numbers?.nearby?.[instanceId] ?? [];
       const changes = [...changesNow(encounterState.effects, instanceId, { readerOf, nameOf }), ...nearby];
       const armorCard = creatureArmor(template, changes.map(change => ({ ...change, rows: change.rows.filter(isArmorChange) })), typedAc);
-      return { ac: armorCard.total, armorCard, hits: boardHits(changes), rolls: creatureRolls(template, changes, exhaustion) };
+      const movement = speed(template.speeds ?? {}, [...changes, ...speedConditions(conditions, exhaustion)]);
+      return { liveSpeeds: movement.modes, speedCard: movement.card, ac: armorCard.total, armorCard, hits: boardHits(changes), rolls: creatureRolls(template, changes, exhaustion) };
     };
     /** Everybody gets the maximum in use. What it is made of goes where the Armor Class shows its reasons. */
     const maximumOf = (template: DnD5eEntityDetails, member: DnD5eEntityState): Pick<DnD5eEntity, "fullHp" | "hpCard"> => {
@@ -156,7 +158,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       const { catalog, ...details } = entityDetails;
       void catalog; // GM evidence must not reach either player layout.
       return {
-        ...(identity.disguised ? { ...disguisedDetails(details, identity.name), fullHp: details.fullHp } : details),
+        ...(identity.disguised ? { ...disguisedDetails(details, identity.name), fullHp: details.fullHp, liveSpeeds: details.liveSpeeds } : details),
         iconKey: playerIconKey({ identity, iconKey: details.iconKey }),
         // The role of a past fight stays too: HP visibility follows it.
         role,

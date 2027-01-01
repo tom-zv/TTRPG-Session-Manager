@@ -300,3 +300,18 @@ test("the GM's board counts what an effect defends against with what the creatur
   expect(copy.resistances).toEqual([{ damageType: "acid" }]);
   expect((await compose(false, { effects }, resistant)).entities[2].resistances).toEqual([{ damageType: "acid" }]);
 });
+
+test("a disguise keeps a controller's live speed but hides the movement card and template", async () => {
+  const entityStates = [entity({ instanceId: 0, templateId: 7, displayName: "Chest", displayNameSource: "explicit" })];
+  const board = normalizeDnD5eEncounterState(state(1, { entityStates, phase: "running" }));
+  const effects = changeEffects(board.effects!, board, { type: "apply", source: 0, targets: [{ instanceId: 0 }],
+    preset: { name: "Mimic's haste", changes: [{ kind: "add", to: "speed", amount: 10 }] } })!;
+  const read = async (isGm: boolean, controllerUserIds: number[]) =>
+    (await compose(isGm, { entityStates, effects, phase: "running" }, { ...mimic, controllerUserIds })).entities[0];
+  const seen = await read(false, [2]);
+  expect(seen.liveSpeeds).toEqual({ walk: 25 });
+  expect(seen.speeds).toEqual({});
+  expect(seen.speedCard).toBeUndefined();
+  expect((await read(false, [])).liveSpeeds).toBeUndefined();
+  expect((await read(true, [])).speedCard?.counts).toMatchObject([{ source: "Mimic's haste" }]);
+});

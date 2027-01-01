@@ -290,6 +290,8 @@ export interface DnD5eEntity extends DnD5eEntityDetails, DnD5eEntityState {
   identity?: PublicIdentity;
   /** What `ac` is made of, where this viewer may know it. Only in a running fight. */
   armorCard?: StatCard;
+  liveSpeeds?: Record<string, number>;
+  speedCard?: import("../../dnd5e/speed.js").SpeedCard;
   /** The maximum in use, with what runs on them. `maxHp` stays their own. Read it through `fullHpOf`. */
   fullHp?: number;
   /** What it is made of, where this viewer may know it and something changes it. */

@@ -306,3 +306,39 @@ test("the GM alone reads which copy of a character the sheet belongs to", async 
   expect(await bound(gm.token)).toEqual([0, 1]);
   expect(await bound()).toEqual([]);
 });
+
+test("movement totals follow the fight and Undo, with reasons only for the sheet's readers", async () => {
+  const { numbers, gm, give, sheet, undo } = await table();
+  await give("Longstrider", 0, { kind: "add", to: "speed", amount: 10 });
+  await give("Fly", 0, { kind: "gives", to: "speed", mode: "fly", amount: 60, hover: true });
+  expect((await sheet()).calculated.speeds).toEqual({ walk: 40, fly: 70 });
+  const [mine, other] = await numbers();
+  expect(mine.speeds).toEqual({ walk: 40, fly: 70 });
+  expect(mine.speedCard?.counts.map(row => row.source)).toContain("Longstrider");
+  expect(other.speeds).toEqual({ walk: 30 });
+  expect(other.speedCard).toBeUndefined();
+  expect((await numbers(gm.token))[1].speedCard).toBeDefined();
+  await undo();
+  expect((await numbers())[0].speeds).toEqual({ walk: 40 });
+});
+
+test("a hidden penalty, Exhaustion and a grapple agree between the board and the live sheet", async () => {
+  const { board, give, numbers, sheet, gm, undo } = await table();
+  await board.send({ type: "setHidden", values: { targetId: 2, hidden: true } });
+  await board.send({ type: "setConditions", values: { targetId: 0, exhaustion: 1, conditions: [] } });
+  await give("Skulk's chill", 0, { kind: "times", to: "speed", by: 0.5 }, 2);
+  const check = async (feet: number) => {
+    const first = (await numbers())[0];
+    expect(first.speeds.walk).toBe(feet);
+    expect((await sheet()).calculated.speeds).toEqual(first.speeds);
+    expect(JSON.stringify(first.speedCard)).not.toContain("Skulk");
+  };
+  await check(12);
+  expect(JSON.stringify((await numbers(gm.token))[0].speedCard)).toContain("Skulk");
+  await board.send({ type: "effect", values: {
+    type: "apply", source: "manual", targets: [{ instanceId: 0 }], preset: { name: "Hold", conditions: [{ name: "grappled" }] },
+  } });
+  await check(0);
+  await undo();
+  await check(12);
+});

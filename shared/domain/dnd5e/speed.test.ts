@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { speed } from "./speed.js";
+import { speed, speedConditions } from "./speed.js";
 import { validStatChanges, type SpeedChange } from "./statChange.js";
 
 const reason = (id: string, ...rows: SpeedChange[]) => ({ id, source: id, rows });
@@ -22,6 +22,15 @@ test("flight can hover, a walking limit cannot stop it and unknown modes cannot 
   expect(validStatChanges(fly.rows)).toBe(true);
   for (const mode of ["swim", "hover"]) expect(validStatChanges([{ ...fly.rows[0], mode }])).toBe(false);
   expect(speed(walk, [fly, reason("Stop", { to: "speed", kind: "atMost", amount: 0, only: { modes: ["walk"] } })]).modes).toEqual({ walk: 0, fly: 60 });
+});
+
+test("every stop holds even new flight at zero until its last cause goes", () => {
+  const changes = [fly, reason("Longstrider", add(10))];
+  for (const name of ["Grappled", "restrained", "paralyzed", "petrified", "unconscious"]) {
+    expect(speed(walk, [...changes, ...speedConditions([{ name }])]).modes).toEqual({ walk: 0, fly: 0 });
+  }
+  expect(speed(walk, [...changes, ...speedConditions([{ name: "stunned" }])]).modes).toEqual({ walk: 40, fly: 70 });
+  expect(speed(walk, [slow, ...speedConditions([], 1)]).modes.walk).toBe(12);
 });
 
 test("only the fastest flight counts, and a slower grant cannot lend it hover", () => {

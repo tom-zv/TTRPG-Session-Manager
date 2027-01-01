@@ -1,6 +1,6 @@
 import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
-import { isArmorChange, isHitChange, isHitPointChange, isRollChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
-import { recipientEffect } from "./applications.js";
+import { isSpeedChange, isArmorChange, isHitChange, isHitPointChange, isRollChange, type StatChange } from "shared/domain/dnd5e/statChange.js";
+import { activeConditions, recipientEffect } from "./applications.js";
 import type { EffectApplication, EffectsState } from "./effectsState.js";
 
 /** What an effect on the board changes about a creature's numbers. `id`: the same effect twice counts once. */
@@ -18,18 +18,19 @@ interface Reading {
 
 const asStored: NonNullable<Reading["readerOf"]> = app => ({ name: app.snapshot.name, text: stored => stored });
 
-const shown = (row: StatChange, text: (stored: string) => string): StatChange => row.kind !== "add" ? row : {
+const shown = (row: StatChange, text: (stored: string) => string): StatChange => row.kind !== "add" ? isSpeedChange(row) && row.when ? { ...row, when: text(row.when) } : row : {
   ...row, ...("when" in row && row.when && { when: text(row.when) }), ...(typeof row.amount === "object" && "ask" in row.amount && { amount: { ...row.amount, ask: text(row.amount.ask) } }),
 };
 
 /** Two creatures can give the same thing, and two printings or another part of it are still the same. The name follows that of its giver, and the part follows the name. */
-function sameAs({ snapshot: { name, variant } }: EffectApplication) {
+function sameAs({ snapshot: { name, variant }, preset }: EffectApplication) {
+  if (preset?.kind === "item" && preset.key === "mastery-slow") return "mastery:slow";
   const part = variant && `: ${variant.name}`, whole = part && name.endsWith(part) ? name.slice(0, -part.length) : name;
   return `effect:${whole.split(" — ").at(-1)!.trim().toLowerCase()}`;
 }
 
 const isForCaster = (row: StatChange) => isHitChange(row) && row.of === "caster";
-const countsInNumber = (row: StatChange) => isArmorChange(row) || isHitChange(row) || isRollChange(row) || isHitPointChange(row);
+const countsInNumber = (row: StatChange) => isSpeedChange(row) || isArmorChange(row) || isHitChange(row) || isRollChange(row) || isHitPointChange(row);
 
 /** What is on the creature, and what it put on others for itself. */
 export function changesNow(
@@ -38,7 +39,9 @@ export function changesNow(
   return (effects?.applications ?? []).flatMap(app => app.recipients.flatMap((recipient): BoardChange[] => {
     const caster = app.source === instanceId;
     if (recipient.dormant || !caster && recipient.instanceId !== instanceId) return [];
-    const rows = recipientEffect(app, recipient).changes?.filter(countsInNumber) ?? [];
+    const snapshot = recipientEffect(app, recipient);
+    const rows = snapshot.changes?.filter(row => countsInNumber(row)
+      && !((row.kind === "atMost" || row.kind === "times") && row.while && !activeConditions(snapshot).has(row.while))) ?? [];
     const own = recipient.instanceId === instanceId ? rows.filter(row => !isForCaster(row)) : [], given = caster ? rows.filter(isForCaster) : [];
     const on = given.length ? nameOf(recipient.instanceId) : undefined;
     if (!own.length && on === undefined) return [];

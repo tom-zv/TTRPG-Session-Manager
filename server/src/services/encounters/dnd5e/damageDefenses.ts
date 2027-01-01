@@ -60,7 +60,7 @@ export async function readRosterNumbers(db: PoolConnection, board: DnD5eEncounte
     const sheet = sheets.get(instanceId);
     if (sheet) {
       const { ac: { card } } = sheet;
-      members.push({ instanceId, ac: card.total, ...(viewer.isGm && active.get(templateId) === instanceId && { bound: true as const }), ...(readable.has(templateId) && { card, rolls: characterRolls(sheet) }) });
+      members.push({ instanceId, ac: card.total, speeds: sheet.speeds, ...(viewer.isGm && active.get(templateId) === instanceId && { bound: true as const }), ...(readable.has(templateId) && { speedCard: sheet.speedCard, card, rolls: characterRolls(sheet) }) });
     } else if (controlsEntity(viewer, profiles.get(templateId) ?? {})) {
       const lines = near(instanceId);
       if (lines.length) nearby[instanceId] = lines;

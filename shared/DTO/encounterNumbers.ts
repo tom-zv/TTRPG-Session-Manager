@@ -8,6 +8,7 @@ export interface EncounterNumbers {
   /** Only the outward lines of other bearers, for creatures this seat runs. */
   nearby?: Record<number, import("shared/domain/encounters/dnd5e/combat/changesNow.js").BoardChange[]>;
   members: { instanceId: number; ac: number; card?: StatCard;
+    speeds: Record<string, number>; speedCard?: import("shared/domain/dnd5e/speed.js").SpeedCard;
     /** For the GM: the one copy that the sheet belongs to in this fight. Its Hit Points go home. */
     bound?: true; rolls?: import("shared/domain/encounters/dnd5e/combat/rollsNow.js").BoardRolls }[];
 }

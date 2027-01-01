@@ -63,7 +63,7 @@ import { monkAttacks, monkSpell } from "./pcMonk/projection.js";
 import { monkEquipment, monkGearPools } from "./pcMonk/gear.js";
 import { mysticList, prepareMysticSpells } from "./pcMonk/mysticSpells.js";
 import { withOneBeastSpell } from "./pcBeastSpell.js";
-import { speed, type SpeedLine, type SpeedReason } from "shared/domain/dnd5e/speed.js";
+import { speed, speedConditions, type SpeedLine, type SpeedReason } from "shared/domain/dnd5e/speed.js";
 import { activeSpecialization, primalCompanion } from "./pcRangerBeast.js";
 import { isHitChange } from "shared/domain/dnd5e/statChange.js";
 import { isPcUnarmedRule, pcBuiltInHits, pcUnarmedAttacks, type PcUnarmedRule } from "./pcUnarmedRules.js";
@@ -822,7 +822,10 @@ function currentBody(
   const wizard = activeWizardForm(build, play) && wizardFormSheet(calculate, entity, build, play, items);
   const { calculated, worn } = calculateDruidSheet(entity, build, play, items, calculate, shown.context.authority, wizard);
   const companion = primalCompanion({ build, play, ranger: shown.ranger });
-  const reasons: SpeedReason[] = [];
+  const authority = shown.context.authority;
+  const held = authority.kind === "live" ? authority.combat.conditions : undefined;
+  const reasons: SpeedReason[] = [...board?.changes ?? [],
+    ...speedConditions([...shown.vitals.conditions, ...held ?? []], shown.vitals.exhaustion)];
   if (companion && activeSpecialization(companion.grant, companion.beast) === "cunning") {
     reasons.push({ source: "Cunning", rows: [{ kind: "add", to: "speed", amount: 10 }] });
   }

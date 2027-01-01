@@ -7,7 +7,8 @@ import { reasonReader, isVisibleTo, type NamedCombatant } from "shared/domain/en
 
 import { readRowsWithRulesByEntity } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
-import { readPcCombatSheets } from "src/api/pcSheets/pcSheetModel.js";
+import { pcRangerGrants } from "shared/domain/encounters/dnd5e/pcRanger.js";
+import { readRangerPrintings, readPcCombatSheets } from "src/api/pcSheets/pcSheetModel.js";
 import { pcGrantedEffects, projectPcSheet, type PcSheetInput } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { livePcAuthority, readLivePc } from "./pcEncounterAuthority.js";
 import type { PcBuild, PcCalculatedSheet } from "shared/DTO/pcSheets/types.js";
@@ -86,12 +87,14 @@ export async function readBoard(db: SqlExecutor, board: DnD5eEncounterState, vie
   const rules = await getDamageRules(needed, db);
   const active = await activeCopies(db, board, held);
   const gear = await readRowsWithRulesByEntity(db, needed, { isGm: true, campaignId: viewer.campaignId });
+  const printed = needed.some(id => held.get(id)?.play?.primalBeast) ? await readRangerPrintings(db) : undefined;
   const direct = new Map<number, BoardChange[]>(), emitted = new Map<number, BoardChange[]>();
   const sheets = new Map<number, PcCalculatedSheet>();
   const calculate = (member: Member, changes: BoardChange[]) => {
     const id = member.templateId, row = held.get(id);
     return combatSheet(viewer.campaignId, board, member, {
       entity: dnd5eEntityDbToDomain(rules.get(id)!), inventory: gear.get(id) ?? [], build: row?.build,
+      ranger: printed && row?.build && row.play?.primalBeast && active.get(id) === member.instanceId ? pcRangerGrants(row.build, printed, row.play.drake) : undefined,
       play: active.get(id) === member.instanceId ? row?.play : null,
     }, changes).calculated;
   };

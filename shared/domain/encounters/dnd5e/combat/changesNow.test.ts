@@ -43,3 +43,16 @@ test.each([
   ["Melee Attack Roll: +6, reach 5 ft.", ["meleeWeapon", "unarmed", "meleeSpell"]],
   ["Melee or Ranged Weapon Attack: +6 to hit", ["meleeWeapon", "unarmed", "rangedWeapon"]],
 ])("what a creature attacks with is read from %s", (text, kinds) => expect(printedKinds(text)).toEqual(kinds));
+
+test("a movement limit needs its own active condition on that recipient", () => {
+  const pattern = changeEffects(none, start, {
+    type: "apply", source: 0, preset: { name: "Pattern", conditions: [{ name: "charmed" }],
+      changes: [{ kind: "atMost", to: "speed", amount: 0, while: "charmed" }] },
+    targets: [{ instanceId: 1, overrides: { suppress: ["charmed"] } }, { instanceId: 2 }],
+  })!;
+  const both = changeEffects(pattern, start, {
+    type: "apply", source: 3, preset: { name: "Another charm", conditions: [{ name: "charmed" }] }, targets: [{ instanceId: 1 }],
+  })!;
+  expect(changesNow(both, 1)).toEqual([]);
+  expect(changesNow(both, 2)).toMatchObject([{ source: "Pattern", rows: [{ kind: "atMost", amount: 0 }] }]);
+});

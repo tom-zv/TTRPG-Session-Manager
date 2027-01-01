@@ -55,3 +55,14 @@ export function speed(base: Modes, reasons: readonly SpeedReason[], initial: Spe
   }
   return { modes, card };
 }
+
+/** Only the conditions the board projects (or the sheet still holds) count. Never infer them from HP or prose. */
+export function speedConditions(conditions: readonly { name: string }[] | null = [], exhaustion = 0): SpeedReason[] {
+  const names = new Set(conditions?.map(row => row.name.trim().toLowerCase()));
+  const reasons: SpeedReason[] = [];
+  for (const source of ["Grappled", "Restrained", "Paralyzed", "Petrified", "Unconscious"]) {
+    if (names.has(source.toLowerCase())) reasons.push({ source, rows: [{ kind: "atMost", to: "speed", amount: 0 }] });
+  }
+  if (exhaustion) reasons.push({ source: "Exhaustion " + exhaustion, rows: [{ kind: "add", to: "speed", amount: -5 * exhaustion }] });
+  return reasons;
+}
