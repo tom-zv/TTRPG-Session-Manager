@@ -8,6 +8,7 @@ import { addEntity, encounterRequest } from '../../fixtures/encounters.js';
 import { asToken } from '../../support/http.js';
 import { scriptedEncounterClient } from '../../support/scriptedEncounterClient.js';
 import { emitWithAck, startSocketServer } from '../../support/socket.js';
+import { previewClassRules } from '../../support/pcAcquireSetup.js';
 import { pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
 async function fight() {
@@ -19,7 +20,7 @@ async function fight() {
   const next = app.levelTo(sheet, druid, 14);
   next.build.classes[0].origin = pcBuildOrigin(druid);
   next.build.classes[0].subclass = pcBuildOrigin(circle);
-  await app.saved([...next.acquire, app.asks({ ...sheet, build: next.build }, circle)], { build: next.build });
+  await app.saved([...next.acquire, app.asks({ ...sheet, build: previewClassRules(next.build, druid) }, circle)], { build: next.build });
   const server = await startSocketServer();
   const encounterId = await encounterService.insertEncounter('dnd5e', {
     system_id: await encounterService.getSystemId('dnd5e'), campaign_id: app.campaign.id, name: 'Spores', gm_notes: [],

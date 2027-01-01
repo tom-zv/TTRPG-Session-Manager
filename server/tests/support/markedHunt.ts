@@ -17,7 +17,7 @@ import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportServi
 import { parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.js";
 import { addEntity, turnRequest } from "../fixtures/encounters.js";
 import { asToken } from "./http.js";
-import { ID } from "./pcAcquireSetup.js";
+import { ID, previewClassRules } from "./pcAcquireSetup.js";
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from "./pinnedPcCatalog.js";
 import { wizardEncounter } from "./wizardEncounter.js";
 
@@ -101,7 +101,7 @@ export async function hunt({ master = false, older, klass = "Ranger", second = f
     const options = await app.previewOptions();
     const subclass = options.find(row => row.kind === "subclass" && row.name === "Winter Walker")!;
     build.classes[0].subclass = pcBuildOrigin(subclass);
-    const ask = app.asks({ build, entity: blank.entity }, subclass);
+    const ask = app.asks({ build: previewClassRules(build, option), entity: blank.entity }, subclass);
     // On loan the subclass's spells join the class's own list, which this preview does not know yet. They are not needed here.
     acquire.push(klass === "Ranger" ? ask : { ...ask, keys: ask.keys.filter(key => key.includes(":feature:")) });
     // Its level 3 entry leads to the features of that level, as the Build dialog follows it.
