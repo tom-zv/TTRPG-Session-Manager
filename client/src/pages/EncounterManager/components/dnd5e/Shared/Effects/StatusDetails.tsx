@@ -9,7 +9,7 @@ import { activeConditions, linked, recipientEffect } from "shared/domain/encount
 import type { EffectApplication, EffectRecipient, EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
-import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, shownText } from "shared/domain/encounters/dnd5e/view.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
@@ -536,7 +536,7 @@ function Rules({ board, app, recipient, effect }: { board: Board; app: EffectApp
     {variant && !effect.name.endsWith(variant.name) && <p>{variant.name}</p>}
     {conditions.filter(c => c.dependsOn).map(c => <p key={c.name}>{titleCase(c.name)} depends on {c.dependsOn}</p>)}
     {implied.map(({ parent, child }) => <p key={parent + child}>{titleCase(parent)} implies {child}</p>)}
-    {seen && grantTexts(effect).map(text => <p key={text}>{text}</p>)}
+    {seen && grantTexts(effect).map(text => <p key={text}>{shownText(app, text)}</p>)}
     {saves.map((save, index) => <p key={index}>{savesText(board, app, recipient, { ...effect, saves: [save] })[0]} · success {
       save.onSuccess === "endRecipient" ? "ends it for the target" : save.onSuccess === "endApplication" ? "ends it for everyone" : "is settled by hand"} · failure {
       save.onFailure === "continue" ? "continues it" : "is settled by hand"}</p>)}

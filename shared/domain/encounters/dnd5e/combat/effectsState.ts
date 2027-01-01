@@ -60,6 +60,8 @@ export interface EffectApplication {
   source: ApplicationSource;
   /** Combatants that were the source before an edit. Its text can still name them, whatever tracks it now. */
   formerSources?: number[];
+  /** Only on a board made for a player: the names that its texts must not say. Never stored. */
+  unnamed?: string[];
   /** The verified cast that put it here, set by the server alone. An edit keeps it. */
   readonly cast?: { name: "huntersMark"; printing: "revised" | "older" }
     | { name: SpellRider; printing: "revised" };

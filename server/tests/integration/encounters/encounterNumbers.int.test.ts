@@ -112,6 +112,30 @@ test("neither a condition nor a prompt names a hidden or a disguised source, on 
   expect(await when(gm.token)).toEqual(["plus the Skulk's die, against the Skulk"]);
 });
 
+test("hiding a source breaks no read, whatever its text becomes: too long for a row, or the same as another's", async () => {
+  const { board, numbers, sheet } = await table();
+  const long = "against the Skulk ".padEnd(100, "x");
+  await board.send({ type: "effect", values: { type: "apply", source: 2, targets: [{ instanceId: 0 }], preset: { name: "Gloom", changes: [
+    { kind: "add", to: "ac", amount: 1, when: long }, { kind: "add", to: "ac", amount: 1, when: "against the Skulk" }, { kind: "add", to: "ac", amount: 1, when: "against the creature" },
+  ] } } });
+  await board.send({ type: "setHidden", values: { targetId: 2, hidden: true } });
+  const calls = [long.replace("Skulk", "creature"), "against the creature", "against the creature"].map(when => ({ source: "Gloom", amount: 1, when }));
+  expect((await numbers())[0].card?.calls).toEqual(calls);
+  expect((await sheet()).calculated.ac.card.calls).toEqual(calls);
+});
+
+test("a revealed creature is named although it keeps its label, and one disguised under its own name is not", async () => {
+  const { board, numbers, give } = await table();
+  await give("Skulk's gloom", 0, { kind: "add", to: "ac", amount: 1, when: "against the Skulk" }, 2);
+  const identity = (edit: object) => board.send({ type: "roster", values: { expectedVersion: board.state.version, command: { type: "identity", instanceId: 2, ...edit } } });
+  const read = async () => (await numbers())[0].card?.calls.map(({ source, when }) => [source, when]);
+  await identity({ name: "A shape", disguised: true });
+  expect(await read()).toEqual([["Something", "against the creature"]]);
+  await identity({ disguised: false });
+  expect(board.state.entityStates[2].displayName).toBe("A shape");
+  expect(await read()).toEqual([["Skulk's gloom", "against the Skulk"]]);
+});
+
 test("a total typed on a second copy of a character reaches the players when it is set, cleared and undone", async () => {
   const { lin, board, mine, totals, undo } = await table();
   await board.send(addEntity(lin));

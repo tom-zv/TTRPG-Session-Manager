@@ -3,7 +3,7 @@ import { useContext, useState, type CSSProperties, type MouseEvent } from "react
 import { createPortal } from "react-dom";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, shownText } from "shared/domain/encounters/dnd5e/view.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
@@ -54,7 +54,7 @@ export function statusEntries(member: DnD5eEntity, board: ReturnType<typeof useE
     const source = app && board && (typeof app.source === "number" ? describe(board, app.source)
       : app.source === "environment" ? "Environment" : "Manual");
     const detail = [snapshot.variant && !shown.endsWith(snapshot.variant.name) && snapshot.variant.name, remaining !== null && `${spanText(remaining)} left`,
-      ...(board && controlsEntity(board.viewer, member) ? grantTexts(snapshot) : []), ...snapshot.reminders?.map(r => r.text) ?? [], snapshot.reference].filter(Boolean).join(" · ");
+      ...(board && controlsEntity(board.viewer, member) ? grantTexts(snapshot).map(text => app ? shownText(app, text) : text) : []), ...snapshot.reminders?.map(r => r.text) ?? [], snapshot.reference].filter(Boolean).join(" · ");
     const code = snapshot.name.toLowerCase();
     const active = projection?.badges.get(code)?.some(c => c !== "fall" && "recipientId" in c && c.recipientId === recipientId);
     // The conditions this one application holds on this recipient, implied ones included.

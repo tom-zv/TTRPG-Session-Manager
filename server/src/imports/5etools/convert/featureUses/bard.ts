@@ -20,10 +20,10 @@ const inspire = (duration: number, note: string, reminder: string, more: Pick<Fe
 const INSPIRED = "Somebody else within 60 feet who sees or hears you. One die each.";
 const OLD_INSPIRED = "Somebody else within 60 feet who hears you. One die each.";
 
-/** The College of Valor's die does more, so it is offered in place of the plain one. */
-const combat = (duration: number, note: string, reminder: string): FeatureUse => {
+/** The College of Valor's die does more (`when`: what it does for Armor Class, and at which moment), so it is offered in place of the plain one. */
+const combat = (duration: number, note: string, when: string, reminder: string): FeatureUse => {
   const use = inspire(duration, note, reminder, { key: "inspire-valor", replaces: "inspire" });
-  return { ...use, effect: { ...use.effect!, ...change(ac({ ask: "the Bardic die" }, { when: "against one attack, as a Reaction" })) } };
+  return { ...use, effect: { ...use.effect!, ...change(ac({ ask: "the Bardic die" }, { when })) } };
 };
 
 const majesty = (again: string): FeatureUse[] => [{
@@ -216,9 +216,9 @@ export const bard: ClassUses = {
     steps: [gives(self, effect)], effect: { duration: minutes(10), ...change(ac(2, { group: "cover" })), ...remind("Half Cover: also +2 to Dexterity saves. Allies within the Emanation of Spirit Guardians have both, with +2 to AC. Ends with the spell.") },
   }],
 
-  "subclassFeature:combat inspiration|bard|xphb|valor|xphb|3|xphb": [combat(60, INSPIRED,
+  "subclassFeature:combat inspiration|bard|xphb|valor|xphb|3|xphb": [combat(60, INSPIRED, "against one hit, as a Reaction",
     "Roll the die after a failed D20 Test, or after its own hit to add it to the damage. End this once it is rolled.")],
-  "subclassFeature:combat inspiration|bard|phb|valor|phb|3|phb": [combat(10, OLD_INSPIRED,
+  "subclassFeature:combat inspiration|bard|phb|valor|phb|3|phb": [combat(10, OLD_INSPIRED, "as a Reaction to one attack, after its roll and before its outcome is known",
     "Add the die to one check, attack roll, save or weapon damage roll. End this once it is rolled.")],
 
   "subclassFeature:mote of potential|bard|phb|creation|tce|3|tce": [

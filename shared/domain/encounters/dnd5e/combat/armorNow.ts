@@ -11,15 +11,22 @@ export interface BoardArmorChange {
   rows: ArmorChange[];
 }
 
-/** `nameOf`: the effect as its reader may know it. */
+const shown = (row: ArmorChange, text: (stored: string) => string): ArmorChange => row.kind !== "add" ? row : {
+  ...row, ...(row.when && { when: text(row.when) }), ...(typeof row.amount === "object" && "ask" in row.amount && { amount: { ask: text(row.amount.ask) } }),
+};
+
+/** `readerOf`: the effect as its reader may know it (`reasonReader`). Which rows count is settled on the stored ones, and only then are they put in words. */
 export function armorChangesNow(
-  effects: Pick<EffectsState, "applications"> | undefined, instanceId: number, nameOf: (app: EffectApplication) => string = app => app.snapshot.name,
+  effects: Pick<EffectsState, "applications"> | undefined, instanceId: number,
+  readerOf: (app: EffectApplication) => { name: string; text: (stored: string) => string } = app => ({ name: app.snapshot.name, text: stored => stored }),
 ): BoardArmorChange[] {
   return (effects?.applications ?? []).flatMap(app => app.recipients.flatMap(recipient => {
     if (recipient.instanceId !== instanceId || recipient.dormant) return [];
     const rows = recipientEffect(app, recipient).changes?.filter(isArmorChange) ?? [];
     // Two creatures can give the same thing. Its name follows theirs.
-    return rows.length ? [{ source: nameOf(app), id: `effect:${app.snapshot.name.split(" — ").at(-1)!.trim().toLowerCase()}`, rows }] : [];
+    if (!rows.length) return [];
+    const { name, text } = readerOf(app);
+    return [{ source: name, id: `effect:${app.snapshot.name.split(" — ").at(-1)!.trim().toLowerCase()}`, rows: rows.map(row => shown(row, text)) }];
   }));
 }
 

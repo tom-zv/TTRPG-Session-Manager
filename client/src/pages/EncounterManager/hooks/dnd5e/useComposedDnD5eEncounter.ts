@@ -9,7 +9,7 @@ import { armorChangesNow, creatureArmor } from "shared/domain/encounters/dnd5e/c
 import { boardDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import type { DnD5eEntity, DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { disguisedDetails, needsRecordedRoles, playerIdentities, playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
-import { controlsEntity, effectsForPlayer, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, effectsForPlayer, isVisibleTo, reasonReader, type NamedCombatant } from "shared/domain/encounters/dnd5e/view.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
 import { useEncounterNumbers } from "../../api/dnd5e/encounters/query/useEncounterNumbers.js";
@@ -109,12 +109,19 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
         id => records?.recordedPcs?.includes(id) ? "pc" : undefined);
     const running = encounterState.phase === "running";
     const ofCharacters = new Map(running && characters ? numbers?.members.map(member => [member.instanceId, member]) : []);
+    const members = new Map(encounterState.entityStates.map(member => [member.instanceId, member]));
+    const templateNameOf = (id: number) => entityTemplatesById![members.get(id)?.templateId ?? -1]?.name;
+    const combatantOf = (id: number): NamedCombatant | undefined => {
+      const member = members.get(id);
+      return member && { ...member, name: templateNameOf(id) ?? "", identity: shown?.get(id) };
+    };
+    const readerOf = reasonReader({ isGm, userId }, combatantOf, templateNameOf);
     /** A creature has no private sheet: whoever runs it works the number out from the board. */
     const armorOf = (template: DnD5eEntityDetails, { instanceId, typedAc }: DnD5eEntityState): Partial<Pick<DnD5eEntity, "ac" | "armorCard">> => {
       const known = ofCharacters.get(instanceId);
       if (known) return { ac: known.ac, armorCard: known.card };
       if (!running || template.role === "pc" || !controlsEntity({ isGm, userId }, template)) return {};
-      const armorCard = creatureArmor(template, armorChangesNow(encounterState.effects, instanceId), typedAc);
+      const armorCard = creatureArmor(template, armorChangesNow(encounterState.effects, instanceId, readerOf), typedAc);
       return { ac: armorCard.total, armorCard };
     };
     const entities = encounterState.entityStates.map((entityState): DnD5eEntity => {
@@ -140,16 +147,13 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
 
     // Compose full encounter object
     const { entityStates, ...stateWithoutEntityStates } = encounterState;
+    void entityStates; // Composed into `entities` above.
     
     return {
       ...encounterDetails,
       ...stateWithoutEntityStates,
       ...(!isGm && encounterState.effects && {
-        effects: effectsForPlayer(encounterState.effects, id => entities.find(entity => entity.instanceId === id),
-          id => {
-            const source = entityStates.find(entity => entity.instanceId === id);
-            return source && entityTemplatesById![source.templateId]?.name;
-          }),
+        effects: effectsForPlayer(encounterState.effects, combatantOf, templateNameOf),
       }),
       entities,
     } as DnD5eEncounter;

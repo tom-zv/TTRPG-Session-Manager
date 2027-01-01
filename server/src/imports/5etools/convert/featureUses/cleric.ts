@@ -216,7 +216,7 @@ export const cleric: ClassUses = {
     note: "As a Long Rest ends: a nonmagical suit of armor or a Simple or Martial weapon. It lasts until your next Long Rest or your death.",
     steps: [gives(one, effect)],
     effect: { duration: manual, endsWhen: ["sourceDead"], variants: [
-      { key: "armor", name: "Armor", rules: { ...change(ac(1, { needs: "armor" })), ...remind("Only while that armor is the one worn.") } },
+      { key: "armor", name: "Armor", rules: change(ac(1, { when: "while wearing the blessed armor" })) },
       { key: "weapon", name: "Weapon", rules: remind("With that weapon: +1 to attack and damage rolls.") },
     ] },
   }],

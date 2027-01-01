@@ -27,8 +27,8 @@ const mimic: DnD5eEntityDetails = {
 };
 const details = { id: 12, system: "dnd5e", campaignId: 1, name: "Vault", createdAt: "2026-01-01" };
 
-async function compose(isGm: boolean, change: Partial<DnD5eEncounterState> = {}, template = mimic) {
-  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [template] })));
+async function compose(isGm: boolean, change: Partial<DnD5eEncounterState> = {}, ...templates: DnD5eEntityDetails[]) {
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: templates.length ? templates : [mimic] })));
   const { result, queryClient } = renderHookWithProviders(
     () => useComposedDnD5eEncounter(12, 1, isGm, details as Parameters<typeof useComposedDnD5eEncounter>[3]),
     { user: testUser({ id: 2, isGm }) },
@@ -112,6 +112,22 @@ test("effect text on a player's board stops naming a disguised source, and the G
   const text = async (isGm: boolean) => (await compose(isGm, { effects })).effects!.applications[0].snapshot.reminders![0].text;
   expect(await text(false)).toBe("The creature drags the target.");
   expect(await text(true)).toBe("The Mimic drags the target.");
+});
+
+test("the card of a creature that a player runs names no disguised or hidden source, and the GM's does", async () => {
+  const wolf: DnD5eEntityDetails = { ...mimic, templateId: 8, name: "Wolf", controllerUserIds: [2] };
+  const card = async (isGm: boolean, source: Parameters<typeof entity>[0]) => {
+    const entityStates = [entity({ instanceId: 0, templateId: 7, ...source }), entity({ instanceId: 1, templateId: 8 })];
+    const board = normalizeDnD5eEncounterState(state(2, { entityStates }));
+    const effects = changeEffects(board.effects!, board, { type: "apply", source: 0, targets: [{ instanceId: 1 }], preset: {
+      name: "Mimic's gloom", changes: [{ kind: "add", to: "ac", amount: { ask: "the Mimic's die" }, when: "against the Mimic" }] } })!;
+    const { entities } = await compose(isGm, { entityStates, effects, phase: "running" }, mimic, wolf);
+    return entities[1].armorCard!.calls;
+  };
+  for (const source of [{ hidden: true }, { displayName: "Chest", displayNameSource: "explicit" as const }]) {
+    expect(await card(false, source)).toEqual([{ source: "Something", when: "plus the creature's die, against the creature" }]);
+    expect(await card(true, source)).toEqual([{ source: "Mimic's gloom", when: "plus the Mimic's die, against the Mimic" }]);
+  }
 });
 
 test("an effect switched to manual tracking keeps the name and text a player saw, and the GM keeps the full ones", async () => {

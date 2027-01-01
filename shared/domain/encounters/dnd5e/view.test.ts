@@ -5,8 +5,9 @@ import { expect, test } from 'vitest';
 import { normalizeDnD5eEncounterState } from './normalizeEncounterState.js';
 import { applyRosterChange } from './combat/roster.js';
 import { state } from './testSupport.js';
-import { type NamedCombatant, effectNameFor, effectsForPlayer, withoutCreature, turnAccess, controlsEntity, isVisibleTo, hpDisplayFor, getHpStatus, hasControlledCombatant, mayAdjustHp, mayRunEntity, maySetHpValues } from './view.js';
+import { type NamedCombatant, effectNameFor, effectsForPlayer, shownText, withoutCreature, turnAccess, controlsEntity, isVisibleTo, hpDisplayFor, getHpStatus, hasControlledCombatant, mayAdjustHp, mayRunEntity, maySetHpValues } from './view.js';
 import { resolveEncounterSettings } from './settings.js';
+import { grantTexts } from '../../dnd5e/effects/spec.js';
 
 test("A GM controls every entity and a player controls only entities explicitly assigned to their user ID.", () => {
   for (const userId of [undefined, 0, 2, 3]) {
@@ -200,20 +201,16 @@ test("Reminders, reference and variant of an effect name its creature only while
   expect(read({ identity: { disguised: false } })).toEqual(effects.applications[0].snapshot);
 });
 
-test("The condition and the prompt of a change name an unknown source neither on the effect nor in the use that left it", () => {
+test("What an effect changes stays as stored for the rules, and is put in words that name no unknown source", () => {
   const board = normalizeDnD5eEncounterState(state(2));
-  const changes = [{ kind: "add" as const, to: "ac" as const, amount: { ask: "the Skulk's die" }, when: "against the Skulk" }];
-  const active = { owner: { kind: "feature", id: 1, revision: 1, key: "gloom", name: "Gloom" }, rules: { steps: [], effect: { duration: { kind: "manual" }, changes, variants: [{ key: "deep", name: "Deep", rules: { changes } }] } } } as unknown as ActiveUse;
-  const effects = changeEffects(board.effects!, board, { type: "apply", source: 1, targets: [{ instanceId: 0 }], preset: { name: "Gloom", changes }, active })!;
-  effects.applications[0].recipients[0].overrides = { changes };
+  const changes = [{ kind: "add" as const, to: "ac" as const, amount: 1, when: "against the Skulk" }];
+  const effects = changeEffects(board.effects!, board, { type: "apply", source: 1, targets: [{ instanceId: 0 }], preset: { name: "Gloom", changes } })!;
   const read = (source: Partial<NamedCombatant>) => {
-    const { applications: [{ snapshot, recipients, active: use }] } = effectsForPlayer(effects, () => ({ hidden: false, name: "Skulk", ...source }), () => "Skulk");
-    const { effect } = use!.rules;
-    return [snapshot.changes, recipients[0].overrides.changes, effect!.changes, effect!.variants![0].rules.changes];
+    const { applications: [app] } = effectsForPlayer(effects, () => ({ hidden: false, name: "Skulk", ...source }), () => "Skulk");
+    return [app.snapshot.changes, ...grantTexts(app.snapshot).map(text => shownText(app, text))];
   };
-  const neutral = [{ kind: "add", to: "ac", amount: { ask: "the creature's die" }, when: "against the creature" }];
-  for (const source of [{ hidden: true }, { identity: { disguised: true } }]) expect(read(source)).toEqual([neutral, neutral, neutral, neutral]);
-  expect(read({ identity: { disguised: false } })).toEqual([changes, changes, changes, changes]);
+  for (const source of [{ hidden: true }, { identity: { disguised: true } }]) expect(read(source)).toEqual([changes, "AC +1, against the creature"]);
+  expect(read({ identity: { disguised: false } })).toEqual([changes, "AC +1, against the Skulk"]);
 });
 
 test("What a spell says of its end is cleaned of an unknown caster while it lasts and in the notice that it ended", () => {
