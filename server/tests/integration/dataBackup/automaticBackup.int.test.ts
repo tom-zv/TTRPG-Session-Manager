@@ -131,6 +131,18 @@ describe('when a backup is due', () => {
     expect(await setFiles()).toEqual([saved, old]);
   });
 
+  test('future sets cannot suppress a due database dump, including when pictures are missing', async () => {
+    const future = await existingSet(-48);
+    const fallback = path.join(directory, 'sql-only');
+    await fs.mkdir(fallback);
+    await fs.copyFile(future, path.join(fallback, path.basename(future)));
+    await fs.mkdir(path.join(directory, 'media', `cover-${'a'.repeat(64)}`), { recursive: true });
+    await expect(backUpIfDue(directory)).rejects.toThrow(/Gallery backup incomplete/);
+    expect(await listBackupSets(fallback)).toHaveLength(1);
+    expect(await fs.readdir(fallback)).toHaveLength(2);
+    expect(await fs.readFile(future, 'utf8')).toContain('earlier set');
+  });
+
   test('an empty newer file neither postpones the backup nor costs a retained set', async () => {
     // Keep the oldest two sets within the same month so neither is a monthly checkpoint.
     const start = Date.parse('2026-12-20T00:00:00Z');

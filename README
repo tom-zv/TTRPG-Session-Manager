@@ -64,7 +64,9 @@ For owner-only chat in Notes, install a supported program and sign in under the 
 
 ## What to back up
 
-**Database.** Once Express starts listening, the server checks for an automatic snapshot in `server/db/backups/auto/`. If the newest snapshot is over 24 hours old or missing, it tries to save `core`, `dnd5e` and `audio` together in one SQL file. After a successful dump it keeps the newest 14 snapshots. Only nonempty files with valid automatic backup names count. The check runs only at startup. A failed dump logs an error and leaves the server running.
+**Database.** At startup and an hour after each check, the server looks for a complete snapshot in `server/db/backups/auto/`. If the newest complete snapshot is missing or over 24 hours old, it tries to save `core`, `dnd5e` and `audio` together in one SQL file. While pictures are missing, it keeps a daily database-only dump and retries the pictures at each check. A successful retry starts a new full backup.
+
+The server keeps the newest 14 dumps and the last dump in each of the six preceding UTC months separately for complete and database-only backups. If a dump is less than half the size of its predecessor, the server also keeps the pre-drop copy until a later dump reaches at least half its size. Home warns GMs when a complete backup is over 48 hours old, a first backup failed, a file was skipped or a recent dump shrank by more than half. A failed dump leaves the server running.
 
 `npm run db:status` reports the latest automatic snapshot’s age without verifying the SQL or testing a restore. For a manual backup, `npm run db:backup` writes a separate SQL file per schema in `server/db/backups/`.
 

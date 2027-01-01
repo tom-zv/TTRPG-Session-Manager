@@ -4,9 +4,14 @@ import { lastBackupFailure } from 'src/services/dataBackup/automaticBackup.js';
 import { backupHistory } from 'src/services/dataBackup/backupSets.js';
 
 async function status(): Promise<BackupStatusDTO> {
-  const { newest, warning } = await backupHistory(serverConfig.automaticBackupDir);
+  // Show the first skipped file on Home. db:status lists them all.
+  let inspectionWarning: string | null = null;
+  const { newest, warning } = await backupHistory(serverConfig.automaticBackupDir, message => {
+    inspectionWarning ??= message;
+  });
   return {
     completeAgeMs: newest ? Math.max(0, Date.now() - newest.takenAt.getTime()) : null,
+    inspectionWarning,
     sizeWarning: warning,
     lastFailure: lastBackupFailure(),
   };

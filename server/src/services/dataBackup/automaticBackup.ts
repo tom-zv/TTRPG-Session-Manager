@@ -96,7 +96,7 @@ async function takeTurn(directory: string): Promise<string | undefined> {
     }
     // Checked under the lock: the server that held it may just have finished a set.
     if (await hasFreshSet(directory)) return undefined;
-    if (await hasFreshSet(path.join(directory, 'sql-only'))) {
+    if (await hasFreshSet(path.join(directory, 'sql-only'), console.warn)) {
       try {
         await savePictures(directory, signal);
       } catch (cause) {

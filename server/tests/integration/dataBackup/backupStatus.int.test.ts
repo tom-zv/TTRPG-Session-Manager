@@ -39,10 +39,23 @@ test('only a GM sees the complete set age and the latest failed attempt, cleared
 
     const age = 72 * 60 * 60 * 1000;
     await fs.writeFile(backupSetPaths(directory, new Date(Date.now() - age)).complete, 'old set\n-- Dump completed\n');
+    const future = backupSetPaths(directory, new Date(Date.now() + age)).complete;
+    await fs.writeFile(future, 'clock ahead\n-- Dump completed\n');
     const old = await status();
     expect(old.completeAgeMs).toBeGreaterThanOrEqual(age);
     expect(old.completeAgeMs).toBeLessThan(age + 60_000);
     expect(old.lastFailure).toEqual(failure.lastFailure);
+    expect(old.inspectionWarning).toMatch(/future/);
+    await fs.rm(future);
+
+    const unreadable = backupSetPaths(directory, new Date(Date.now() - 2 * age)).complete;
+    await fs.writeFile(unreadable, 'unreadable\n-- Dump completed\n');
+    const open = fs.open;
+    vi.spyOn(fs, 'open').mockImplementation(async (file, flags, mode) => {
+      const handle = await open(file, flags, mode);
+      if (file === unreadable) vi.spyOn(handle, 'read').mockRejectedValue(Object.assign(new Error('disk error'), { code: 'EIO' }));
+      return handle;
+    });
 
     vi.stubEnv('PATH', searchPath);
     await backUpOnStart();
@@ -50,6 +63,7 @@ test('only a GM sees the complete set age and the latest failed attempt, cleared
     expect(fresh.completeAgeMs).toBeLessThan(60_000);
     expect(fresh.lastFailure).toBeNull();
     expect(fresh.sizeWarning).toBeNull();
+    expect(fresh.inspectionWarning).toContain(path.basename(unreadable));
 
     const small = backupSetPaths(directory, new Date(Date.now() + 1000)).complete;
     await fs.writeFile(small, 'schema only\n-- Dump completed\n');

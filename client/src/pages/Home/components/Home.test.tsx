@@ -112,6 +112,14 @@ describe("Home backup warning", () => {
     expect(screen.queryByText(/No complete database backup/)).toBeNull();
   });
 
+  test("the GM sees a skipped backup even if it was the only file", async () => {
+    server.use(http.get("/api/backups/status", () => json({
+      completeAgeMs: null, lastFailure: null, sizeWarning: null, inspectionWarning: "A backup is dated in the future.",
+    })));
+    renderHome();
+    expect(await screen.findByText(/dated in the future/)).toBeVisible();
+  });
+
   test("a player never requests the GM's backup status", async () => {
     const read = vi.fn(() => json({ completeAgeMs: 3 * day, lastFailure: failure }));
     server.use(http.get("/api/backups/status", read));
