@@ -7,6 +7,7 @@ import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { BoardChange } from "shared/domain/encounters/dnd5e/combat/changesNow.js";
 import { counterKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
+import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { EncounterSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 import { json } from "src/test/msw/handlers.js";
@@ -1152,4 +1153,27 @@ test("a use that casts any spell of a list offers what fits it, hands the chosen
   await gm.user.click(request.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(used()).toHaveLength(1));
   expect(used()[0].intent.source).toEqual(sent.intent.source);
+});
+
+test("a spell that a class counter pays for names that counter, in the form and in the GM's review", async () => {
+  const made = trained([]), { build } = made, [training] = build.features;
+  const spell = { id: "gift" as never, name: "Fireball", spellId: idOf("Fireball"), level: 3, source: "XPHB", availability: "alwaysPrepared" as const, withSlot: false,
+    castTerms: { brief: true as const }, binding: { kind: "resource" as const, resourceKey: "channel-divinity" as const, amount: 1, classId: training.classId! } };
+  table.sheet = { ...reprojectSheet(made, { build: { ...build, classes: build.classes.map(entry => ({ ...entry, origin: { ...entry.origin, catalogId: 50, choices: [] } })),
+    pools: build.pools.map(pool => ({ ...pool, label: "Channel Divinity", resourceKey: "channel-divinity", source: { name: "Wizard", catalogId: 50 }, capacity: 0, scaling: { kind: "table", by: "classLevel", classId: training.classId!, table: [2] } })),
+    features: [{ ...training, source: { ...training.source, applied: [...training.source.applied!, pcSpellMark(spell.id, "line", 1, "classLevel")] } }],
+    spellSources: [{ id: "gifts" as never, origin: { name: "Training", catalogId: 90 }, classId: training.classId, ability: "int", spells: [spell] }] } }), featureCatalog: made.featureCatalog };
+  const player = open("phone");
+  const form = await useSpell(player.user, "Fireball");
+  expect(form.getByText("Channel Divinity · 2 left")).toBeVisible();
+  expect(form.queryByText(/Free use/)).toBeNull();
+  await choose(player.user, form, "Goblin");
+  await type(player.user, form.getByRole("textbox", { name: "Fire damage" }), "29");
+  await player.user.click(form.getByRole("button", { name: "Send to GM" }));
+  await waitFor(() => expect(table.commands).toHaveLength(1));
+  const { intent } = table.commands[0] as Extract<(typeof table.commands)[number], { kind: "send" }>;
+  player.view.unmount();
+
+  table.proposals = [fireball({}, { source: intent.source, payment: intent.payment })];
+  expect((await review(open("gm").user)).getByText("Channel Divinity · 2 left")).toBeVisible();
 });

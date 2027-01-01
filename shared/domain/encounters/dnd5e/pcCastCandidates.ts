@@ -11,6 +11,9 @@ export function castPoolId(spell: PcSpellView) {
 export function castCandidates(sheet: PcSheet, spell: PcSpellView): { payment: PcCastingPayment; label: string }[] {
   const { pools } = sheet.calculated;
   const poolId = castPoolId(spell);
+  // A counter of the class pays for more than this, so it goes by its own name.
+  const counter = spell.binding?.kind === "resource" ? pools.find(pool => pool.id === poolId)?.label : undefined;
+  const price = spell.binding?.kind === "resource" && spell.binding.amount > 1 ? `${spell.binding.amount} of ` : "";
   const natural = naturalRecoveryCast(sheet.build, spell);
   const psi = pcTelekinesisDie(sheet, spell);
   return [
@@ -18,7 +21,7 @@ export function castCandidates(sheet: PcSheet, spell: PcSpellView): { payment: P
     { payment: { kind: "ritual" }, label: "Ritual, no slot" },
     ...(psi ? [{ payment: { kind: "resource", poolId: psi } as const, label: "Psionic Energy Die" }] : []),
     ...(natural ? [{ payment: { kind: "freeUse", poolId: natural } as const, label: "Natural Recovery" }] : []),
-    ...(poolId ? [{ payment: { kind: spell.binding?.kind === "resource" ? "resource" : "freeUse", poolId } as const, label: "Free use" }] : []),
+    ...(poolId ? [{ payment: { kind: spell.binding?.kind === "resource" ? "resource" : "freeUse", poolId } as const, label: counter ? price + counter : "Free use" }] : []),
     // A feat's own slot, Spellcasting slots by level, then Pact Magic: display order only; eligibility comes from the planner.
     ...[...pools.filter(pool => pool.slotFor), ...pools.filter(pool => pool.kind === "slot"), ...pools.filter(pool => pool.kind === "pact")]
       .map(pool => ({ payment: { kind: "slot", poolId: pool.id } as const, label: pool.label })),
