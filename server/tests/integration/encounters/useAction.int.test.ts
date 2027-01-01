@@ -98,7 +98,10 @@ test("a player's request with a feature waits for the GM and is paid once, and o
   const { useId, controllerRevision, intent } = stun;
   await t.propose({ kind: "send", useId, revision: 0, controllerRevision, turn: null, intent }).expect(200);
   expect(await t.pending(t.gm)).toMatchObject([{ useId, status: "pending", name: "Stunning Blow", dc: 11 }]);
-  const operation = await t.accept({ ...stun, proposalRevision: 1, saveDc: 11, intent: { ...intent, rows: [t.row(CAPTAIN, "landed")] } }, t.table);
+  await rebuild(t.lin, ({ classes }) => { classes[0].level = 4; });
+  const reviewed = { ...stun, proposalRevision: 1, intent: { ...intent, rows: [t.row(CAPTAIN, "landed")] } };
+  expect((await t.apply({ ...reviewed, saveDc: 11 }, t.table)).error).toMatch(/save DC is 10/);
+  const operation = await t.accept({ ...reviewed, saveDc: 10 }, t.table);
   expect([await t.pending(t.gm), await t.effects(), await t.left("breath")]).toEqual([[], [{ name: "Stunning Blow: Stunned", on: [CAPTAIN] }], 2]);
   expect((await t.entry(operation, t.gm))!.summary).toMatch(/^Stunning Blow, Captain: Failed/);
   expect(await t.undo(operation, true)).toBe(true);

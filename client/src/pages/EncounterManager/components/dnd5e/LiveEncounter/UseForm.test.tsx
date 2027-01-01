@@ -108,10 +108,11 @@ test("a player sends Fireball without the saves, spends nothing while it waits a
 });
 
 test("the GM adds a target, marks all at once, corrects one and reads 29, 14 and 7 before applying the request once", async () => {
-  table.proposals = [fireball()];
+  table.proposals = [fireball({ dc: 8 })];
   table.resistant = [ORC];
   const { user } = open("gm");
   const form = await review(user);
+  expect(form.getByText(/DC \d+ now, 8 when sent/)).toBeVisible();
   // The slot belongs to the player.
   expect(form.queryByRole("combobox", { name: "Pay with" })).toBeNull();
   await choose(user, form, "Orc", "Neris");

@@ -42,7 +42,9 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const derived = isDerived(rules, index), extra = rules.extras?.[extraAt(rules, index)];
   const title = extra ? extra.name : self ? `On the ${owner && owner !== "spell" ? "user" : "caster"}` : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
   const dc = dcAt(scale, index), attack = each ? form.attackAt(index) : undefined;
-  const facts = test && [test.kind === "attack" && form.pick.kind === "creatureAction" ? `${titleCase(test.reach)} attack` : testText(test, owner), test.kind === "save" ? dc !== undefined && `DC ${dc}` : attack !== undefined && signed(attack)].filter(Boolean).join(" · ");
+  const sent = form.reviewing && form.proposal ? dcAt({ rules, dc: form.proposal.dc }, index) : undefined;
+  const dcText = dc !== undefined && `DC ${dc}${sent !== undefined && dc !== sent ? ` now, ${sent} when sent` : ""}`;
+  const facts = test && [test.kind === "attack" && form.pick.kind === "creatureAction" ? `${titleCase(test.reach)} attack` : testText(test, owner), test.kind === "save" ? dcText : attack !== undefined && signed(attack)].filter(Boolean).join(" · ");
   const savers = test?.kind === "save" && form.isGm ? rows.flatMap(row => {
     const member = form.memberOf(row.target);
     return member ? [{ row, ...savingThrow(member, test.ability, spell) }] : [];

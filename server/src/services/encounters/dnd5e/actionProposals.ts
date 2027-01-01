@@ -73,8 +73,8 @@ async function submit(db: PoolConnection, run: ActionRun, state: DnD5eEncounterS
   if (!playerMaySend(use.rules, intent)) throw new ValidationError("Send the action without results of saves or HP. The GM records those.");
   const { name, rules, castLevel } = use;
   const dc = rules.steps.some(step => step.test?.kind === "save") ? use.dc : undefined;
-  // Another level, DC or revision makes the GM's answers about another cast.
-  const review = previous?.review && sameJson(previous.intent.source, intent.source) && previous.castLevel === castLevel && previous.dc === dc
+  // Another level or revision makes the GM's answers about another cast.
+  const review = previous?.review && sameJson(previous.intent.source, intent.source) && previous.castLevel === castLevel
     ? carryReview(previous.intent, previous.review, intent) : undefined;
   const aimed = intent.rows.filter(row => rules.steps[row.step].test?.kind === "attack").map(row => row.target.instanceId);
   const seenAc = aimed.length ? await readArmorClasses(db, state, viewer.campaignId, aimed) : undefined;
@@ -115,14 +115,14 @@ export type ApprovedProposal = Pick<StoredProposal, "requesterId" | "castLevel">
 
 /** Called after the campaign and actor locks. Any later refusal rolls back this transition too. */
 export async function approveProposal(db: PoolConnection, state: DnD5eEncounterState, profiles: ReadonlyMap<number, EntityCombatProfile>,
-  campaignId: number, { useId, intent, proposalRevision, controllerRevision, saveDc }: UseActionRequest): Promise<ApprovedProposal | undefined> {
+  campaignId: number, { useId, intent, proposalRevision, controllerRevision }: UseActionRequest): Promise<ApprovedProposal | undefined> {
   const run = { encounterId: state.id, runId: intent.runId };
   const row = await proposals.find(db, run, useId);
   if (!row && proposalRevision === undefined) return;
   // The player chose the action, how to pay for it and what it ends. Everything else is the GM's to change.
   if (!row || row.status !== "pending" || row.revision !== proposalRevision || row.controllerRevision !== controllerRevision ||
       !sameJson(row.intent.actor, intent.actor) || !sameJson(row.intent.source, intent.source) || !sameJson(row.intent.payment, intent.payment) ||
-      !sameJson(row.intent.replaces, intent.replaces) || (row.dc !== undefined && saveDc !== undefined && row.dc !== saveDc)) throw changed();
+      !sameJson(row.intent.replaces, intent.replaces)) throw changed();
   const { requesterId, castLevel } = row;
   const { selected } = await readCampaignAndCurrentEncounter(db, campaignId);
   if (selected !== state.id || !await lockCampaignMembership(db, campaignId, requesterId)) throw unavailable();
