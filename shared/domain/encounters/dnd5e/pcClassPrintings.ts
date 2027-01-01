@@ -70,6 +70,12 @@ export const holdsDemonHunter = (entry: PcClass, linked?: PcCatalogOptionIdentit
   entry.origin.applied?.includes(RANGER_MARK + "Demon Hunter")
   || (linked?.id === entry.origin.catalogId && demonHunterPrinting(linked));
 
+// The class carries the counter for sibling costs. Its only direct subclass earns it at 3.
+// Earlier saves can still have a Ranger subclass from another book. A new fixed
+// link can carry just its ID until the server resolves its printing.
+export const earnsSoulFragments = (entry: PcClass, level = entry.level) =>
+  level >= 3 && (entry.subclass?.book === "WoW" || (entry.subclass?.book === undefined && entry.subclass?.catalogId !== undefined));
+
 /** An acquired mark survives losing catalog access. A name or book alone never identifies a printing. */
 export const classPrintings: readonly ClassPrinting[] = [
   { names: ["Artificer"], printing: artificerPrinting, holds: holdsArtificer },

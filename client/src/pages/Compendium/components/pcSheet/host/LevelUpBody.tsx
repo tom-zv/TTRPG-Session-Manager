@@ -677,7 +677,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
               {hero && <div>
                 <strong>{fixedName} · fixed</strong>
                 <p>{hero === "demonHunter"
-                  ? "At Demon Hunter 3, choose Devourer, Havoc or Vengeance for your spells. Track Soul Fragments by hand."
+                  ? "At Demon Hunter 3, choose Devourer, Havoc or Vengeance for your spells. Your Soul Fragments counter starts then. Manually raise its maximum by one at levels 13 and 17 and restore one fragment when a death qualifies."
                   : "Undead Paladin. Death Coil replaces Lay on Hands. Runeforging starts at Paladin 3."}</p>
                 {!fixedSubclass && !reading && <Button size="sm" onClick={retrySubclass}>Retry subclass</Button>}
                 {early && <label className={styles.choice}><input type="checkbox" checked={!!state.newClass.approved}

@@ -16,6 +16,21 @@ import { pcFeatureDice, pcFeatureDiceMark, pcFeatureDiceTable } from "../pcFeatu
 import { entity, option, runes, rules, runeguard, ID, classOf, withClass, acquire, fresh } from "./fixtures.testSupport.js";
 
 describe("counters on the feature's own class", () => {
+  test("an existing Soul Fragments counter waits for Demon Hunter 3 even with levels in another class", () => {
+    const hero = classOf({ level: 2, origin: { name: "Hero", catalogId: 10, choices: [], applied: ["effect.ranger=Demon Hunter"] },
+      subclass: { name: "Renamed", book: "WoW", catalogId: 11, choices: [] } });
+    const id = "fragments" as PcManualPoolId;
+    const pool: PcPoolDefinition = { id, resourceKey: "soul-fragments", label: "Fragments", source: hero.origin, capacity: 4,
+      scaling: { kind: "formula", by: "proficiency", factor: 0, ability: "wis", minimum: 1, classId: ID }, recovery: [] };
+    const view = (level: number, counter = pool) => {
+      const build = withClass(hero, { classes: [classOf({ id: "other" as PcClassId }), { ...hero, level }], pools: [counter] });
+      return calculatePcSheet(entity, build, { ...initialPcPlayState(), spent: { [id]: 1 } }).pools.find(row => row.id === id);
+    };
+    expect(view(2)).toBeUndefined();
+    expect(view(3)).toMatchObject({ id, capacity: 3, current: 2 });
+    expect(view(2, { ...pool, scaling: undefined })).toMatchObject({ id, current: 3 });
+  });
+
   test("a picked variant adds no second counter beside its feat's; the variant taken on its own has one", () => {
     const counter = { resources: [{ key: "strike", label: "Strike", capacity: { kind: "formula" as const, by: "proficiency" as const, factor: 1 }, recovery: [{ on: "long" as const, kind: "all" as const }] }] };
     const parent = option(860, "feat", "Strike of the Giants", { metadata: counter });

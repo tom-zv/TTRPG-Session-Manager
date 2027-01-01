@@ -1,3 +1,4 @@
+import { earnsSoulFragments, holdsDemonHunter } from "./pcClassPrintings.js";
 import { ebonSpellFilter } from "./pcPaladin/runes.js";
 import { paladinOf } from "./pcPaladin/traits.js";
 import { pcBranchedMark, pcPlainMark } from "./pcBranchMarks.js";
@@ -173,8 +174,16 @@ export function pcPoolUsed(spent: PcPlayState["spent"], pool: Pick<PcPoolView, "
   return pool.scaling || pool.id.startsWith(PC_SPELL_POOL) ? Math.min(count, pool.capacity) : count;
 }
 
+// A class counter acquired before its unlock stays stored, with its ID and spent count, through Undo and retake.
+function waitingForSubclass(pool: PcPoolDefinition, classes: PcBuild["classes"]) {
+  if (pool.resourceKey !== "soul-fragments" || !pool.scaling?.classId) return false;
+  const entry = classes.find(row => row.id === pool.scaling?.classId);
+  return entry && holdsDemonHunter(entry) && !earnsSoulFragments(entry);
+}
+
 /** Keep the saved rules intact. Rest previews, commands and combat start see only unlocked rules. */
 export function pcActiveRecovery(pool: PcPoolDefinition, classes: PcBuild["classes"]) {
+  if (waitingForSubclass(pool, classes)) return [];
   const level = classes.find(entry => entry.id === pool.scaling?.classId)?.level ?? 0;
   return pool.recovery.filter(rule => rule.fromLevel === undefined || level >= rule.fromLevel);
 }
@@ -473,7 +482,9 @@ export function calculatePcSheet(
       ...(casting?.knowsSpells ? { known: true as const } : {}),
     };
   });
-  const ruled = effects.poolRules ? { ...build, pools: pcRuledPools(build, effects.poolRules) } : build;
+  const active = (effects.poolRules ? pcRuledPools(build, effects.poolRules) : build.pools)
+    .filter(pool => !waitingForSubclass(pool, build.classes));
+  const ruled = { ...build, pools: active };
   const { pools, effectiveCasterLevel } = buildPools(ruled, pool => poolCapacity(pool, context),
     withDrainedSlot(build, play, druidSlots(build, play, pcCreatedSlots(build, play))), items);
   artificerRecovery(build, play, attuned, pools);

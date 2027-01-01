@@ -17,6 +17,7 @@ vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/cho
 vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/OptionChooser.js", () => ({ PendingOptionTag: () => null }));
 
 const branch = "branch.spell-package";
+const fragments = (sheet: PcSheet) => sheet.calculated.pools.filter(pool => pool.label === "Soul Fragments");
 const approved = { earlyDemonHunter: true };
 
 async function world() {
@@ -196,6 +197,7 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
     const beforeThree = (sheet: PcSheet) => {
       expect(sheet.build.classes[0].subclass).toMatchObject({ catalogId: app.direct.id, choices: [] });
       expect(sheet.build.features.filter(row => row.category === "subclass")).toEqual([]);
+      expect(fragments(sheet)).toEqual([]);
       expect(spells(sheet)).toEqual(["hunter's mark"]);
     };
     const one = await advance(1);
@@ -212,6 +214,9 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
     expect(spells(third)).toEqual(["fel rush", "hunter's mark", "throw glaive"]);
     expect(third.build.features.filter(row => row.name === "Soul Fragments")).toHaveLength(1);
     expect(third.build.classes[0].subclass?.choices).toMatchObject([{ key: branch, selections: [{ key: "spells-named-havoc" }] }]);
+    expect(fragments(third)).toHaveLength(1);
+    const [{ id, capacity }] = fragments(third);
+    await app.command({ kind: "spendPool", poolId: id, amount: 1, expected: third.revisions }).expect(200);
     if (edit) {
       await app.editDescription(edit);
       for (const row of await app.previewOptions()) options.set(row.id, row);
@@ -219,6 +224,7 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
     await app.command({ kind: "refreshOrigin", originRef: `${edit ?? "subclass"}:${ID}`, expected: { build: third.revisions.build } }).expect(200);
     const updated = (await app.unchanged()).after;
     expect(updated.build.classes[0].origin.applied).toContain("effect.ranger=Demon Hunter");
+    expect(fragments(updated)).toMatchObject([{ id, current: capacity - 1 }]);
     expect(spells(updated)).toEqual(spells(third));
     expect(updated.build.classes[0].subclass?.choices).toEqual(third.build.classes[0].subclass?.choices);
     if (start === "grant") await app.hide(app.direct.id);
@@ -227,11 +233,13 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
     if (start === "grant") await app.hide(app.direct.id, false);
     const undone = await app.read();
     beforeThree(undone);
+    await app.command({ kind: "spendPool", poolId: id, amount: 1, expected: undone.revisions }).expect(409);
     await app.command({ kind: "refreshOrigin", originRef: `subclass:${ID}`, expected: { build: undone.revisions.build } }).expect(200);
     beforeThree(await app.read());
     await app.command({ ...claim, expected: undone.revisions }).expect(409);
     const retaken = await advance(3, start === "xp" ? "Devourer" : "Vengeance");
     expect(spells(retaken)).toEqual(["hunter's mark", "throw glaive", start === "xp" ? "consume soul" : "infernal strike"].sort());
+    expect(fragments(retaken)).toHaveLength(1);
     expect(retaken.build.features.filter(row => row.name === "Soul Fragments")).toHaveLength(1);
     for (const sheet of [third, updated, undone, retaken]) {
       expect(sheet.play.startingGear).toEqual({ firstClass: "gold" });
@@ -257,6 +265,7 @@ describe.skipIf(!existsSync(pinnedData))("Demon Hunter from creation", () => {
     const updated = (await app.unchanged()).after;
     expect(updated.build.classes[0].subclass?.name).toBe("Hunter");
     expect(updated.build.classes[0].subclass?.catalogId).toBe(hidden ? undefined : app.loan.id);
+    expect(fragments(updated)).toEqual([]);
     expect(updated.build.story.alignment).toBe("Neutral");
     const undone = await app.undoLevel(3);
     expect(undone.build.classes[0].subclass).toBeUndefined();
