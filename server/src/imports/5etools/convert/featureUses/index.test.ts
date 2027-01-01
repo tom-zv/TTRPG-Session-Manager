@@ -342,3 +342,17 @@ test("a Sorcerer spell binds at DC 14 during Innate Sorcery and 13 once it ends"
     expect(bound).toMatchObject({ ok: true, use: { dc: running ? 14 : 13 } });
   }
 });
+
+test.each(["careful", "distant", "empowered", "extended", "heightened", "quickened", "seeking", "subtle", "transmuted", "twinned"])(
+  "%s is a priced cast option in each printing", name => {
+    for (const book of ["xphb", name === "seeking" || name === "transmuted" ? "tce" : "phb"]) {
+      const metadata: PcCatalogMetadata = {};
+      featureUseGrants(`optionalFeature:${name} spell|${book}`, metadata);
+      const [use] = metadata.uses!;
+      const amount = name === "heightened" ? book === "xphb" ? 2 : 3 : name === "quickened" || name === "seeking" && book === "tce" ? 2 : 1;
+      expect(use.cost).toEqual({ pool: "sorcery-points", ...name === "twinned" && book === "phb" ? { per: { level: 1 } } : { amount } });
+      expect(use.onCast).toMatchObject({ group: "metamagic" });
+      expect(use.note).toBeTruthy();
+      if (book !== "xphb") expect(use.onCast).not.toHaveProperty("takes");
+    }
+  });

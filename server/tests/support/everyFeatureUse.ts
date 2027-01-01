@@ -1,3 +1,4 @@
+import { castOptionsOf } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
 import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import { spentOn } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -37,6 +38,7 @@ const optionRecords = cached ? (JSON.parse(readFileSync(join(pinnedData, "option
 const TAKERS: { [family: string]: { [book: string]: string } } = {
   "MV:B": { phb: "fighter|phb|battle master|phb", tce: "fighter|phb|battle master|phb", xphb: "fighter|xphb|battle master|xphb", wow: "fighter|xphb|battle master|xphb" },
   RN: { tce: "fighter|phb|rune knight|tce" }, AS: { xge: "fighter|phb|arcane archer|xge", au: "fighter|xphb|arcane archer|au" }, ED: { phb: "monk|phb|four elements|phb" },
+  MM: { phb: "sorcerer|phb", tce: "sorcerer|phb", xphb: "sorcerer|xphb" },
   EI: { xphb: "warlock|xphb", wow: "warlock|xphb", phb: "warlock|phb", xge: "warlock|phb", tce: "warlock|phb" },
 };
 
@@ -64,7 +66,7 @@ function wanted(key: string): Wanted {
     if (cached && !taker) throw new Error(`${key}: this test knows nobody who takes it.`);
     const [klass, book, ...subclass] = (taker ?? "||").split("|");
     // An invocation without a level comes with the first pick: at level 2 before 2024.
-    const first = record?.featureType.includes("EI") && book === "phb" ? 2 : 3;
+    const first = record?.featureType.includes("MM") && book === "xphb" || record?.featureType.includes("EI") && book === "phb" ? 2 : 3;
     return { key, klass, book, subclass: subclass.join("|"), level: record?.prerequisite?.[0].level?.level ?? first };
   }
   if (kind === "feat" || kind === "species" || kind === "lineage") return { key, klass: "fighter", book: "xphb", level: 5, origin: kind === "feat" ? "feats" : key };
@@ -267,7 +269,11 @@ async function tryAll(app: Awaited<ReturnType<typeof importedClass>>, uses: read
       for (const held of own) {
         try {
           if (held.use.onCast) {
-            // pcWinterWalker.int exercises the cast, its payment and the active form together.
+            // The sheetCast and pcWinterWalker tables exercise payment and replay.
+            if (typeof held.use.onCast === "object" && held.use.cost) {
+              const choice = castOptionsOf(sheet, { name: "Light" }, 0).find(row => row.pick.featureId === held.feature.id && row.pick.use === held.use.key);
+              expect(choice?.payers[0]?.label).toBe("Sorcery Points");
+            }
             expect(offeredUses(sheet).some(main => main.use === held.use)).toBe(false);
             continue;
           }

@@ -128,7 +128,41 @@ const OLD_SURGE: FeatureUse[] = [
   { key: "surge-action", name: "Wild Magic Surge: 81-82", note: "One more action on this turn.", steps: [gives(self, { kind: "extraAction" })] },
 ];
 
+/** Only the revised printings change a cast. A legacy option keeps its own instructions and price. */
+const metamagic = (name: string, price: number | "level", note: string, takes?: "bonus action"): FeatureUse[] => [{
+  key: name.toLowerCase(), name: name + " Spell", steps: [], note,
+  onCast: { group: "metamagic", ...((name === "Empowered" || name === "Seeking") && { beside: true }), ...(takes && { takes }) },
+  cost: { pool: "sorcery-points", ...price === "level" ? { per: { level: 1 } } : { amount: price } },
+  ...(takes && { limit: "turn" }),
+}];
+
+const distant = "Double a range of at least 5 feet. Touch reaches 30 feet. Self stays Self.";
+const empowered = "Reroll up to your Charisma modifier in damage dice (minimum one). Keep the new rolls.";
+const seeking = "On a missed spell attack, reroll the d20 and keep the new roll.";
+const transmuted = "Swap one damage type throughout the spell. Choose from acid, cold, fire, lightning, poison and thunder.";
+const careful = "Choose other creatures up to your Charisma modifier (minimum one). They succeed on the save.";
+
 export const sorcerer: ClassUses = {
+  "optionalFeature:careful spell|xphb": metamagic("Careful", 1, careful + " Where a save halves damage, they take none."),
+  "optionalFeature:careful spell|phb": metamagic("Careful", 1, careful + " Apply any damage for a success."),
+  "optionalFeature:distant spell|xphb": metamagic("Distant", 1, distant),
+  "optionalFeature:distant spell|phb": metamagic("Distant", 1, distant),
+  "optionalFeature:empowered spell|xphb": metamagic("Empowered", 1, empowered),
+  "optionalFeature:empowered spell|phb": metamagic("Empowered", 1, empowered),
+  "optionalFeature:extended spell|xphb": metamagic("Extended", 1, "Double a duration of at least a minute, up to 24 hours. Advantage on saves to maintain this spell’s Concentration."),
+  "optionalFeature:extended spell|phb": metamagic("Extended", 1, "Double a duration of at least a minute, up to 24 hours."),
+  "optionalFeature:heightened spell|xphb": metamagic("Heightened", 2, "Choose one target now. It has Disadvantage on every save against this casting."),
+  "optionalFeature:heightened spell|phb": metamagic("Heightened", 3, "One target has Disadvantage on its first save against this casting."),
+  "optionalFeature:quickened spell|xphb": metamagic("Quickened", 2, "An action becomes a Bonus Action. No other spell of level 1 or higher this turn, even without a slot.", "bonus action"),
+  "optionalFeature:quickened spell|phb": metamagic("Quickened", 2, "Use a Bonus Action instead of an action. The only other spell this turn is a cantrip taking an action."),
+  "optionalFeature:seeking spell|xphb": metamagic("Seeking", 1, seeking),
+  "optionalFeature:seeking spell|tce": metamagic("Seeking", 2, seeking),
+  "optionalFeature:subtle spell|xphb": metamagic("Subtle", 1, "Only costly or consumed materials are needed. No words or gestures."),
+  "optionalFeature:subtle spell|phb": metamagic("Subtle", 1, "No words or gestures. Materials still apply."),
+  "optionalFeature:transmuted spell|xphb": metamagic("Transmuted", 1, transmuted),
+  "optionalFeature:transmuted spell|tce": metamagic("Transmuted", 1, transmuted),
+  "optionalFeature:twinned spell|xphb": metamagic("Twinned", 1, "For a spell that gains a creature at a higher level. Resolve one level higher for the same slot."),
+  "optionalFeature:twinned spell|phb": metamagic("Twinned", "level", "Choose a second creature in range for a single-target spell. Self does not qualify."),
   "subclassFeature:bend luck|sorcerer|phb|wild|phb|6|phb": [
     spend("bend-luck", "Bend Luck", "sorcery-points", "reaction", "Just after another creature you see rolls a check, save or attack, add or subtract 1d4.", 2),
   ],
