@@ -59,11 +59,12 @@ export function castingFeatures({ features }: Pick<PcBuild, "features">, { name,
     sentence.includes(name.toLowerCase()) || (cast && !!subject && /\b(?:spells?|cantrips?)\b/.test(sentence) && new RegExp(subject).test(sentence)))).map(row => row.name);
 }
 
-function amountNotes(use: BoundUse, intent: UseIntent): UseNote[] {
+function amountNotes(use: BoundUse, intent: UseIntent, features: readonly string[]): UseNote[] {
   const check = (step: number, result: number, amount: number, critical: boolean, instanceId?: number): UseNote[] => {
     const found = use.rules.steps[step].results[result];
     if (!("amount" in found) || typeof found.amount === "string") return [];
     const { text, min, max } = diceOf(found.amount, use, critical);
+    if (found.kind === "heal" && amount > max && features.some(name => /^(Disciple of Life|Supreme Healing)$/i.test(name))) return [];
     return amount >= min && amount <= max ? [] : [{ step, ...(instanceId !== undefined && { instanceId }), text: `${amount} is outside ${text}.` }];
   };
   return [
@@ -141,6 +142,6 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
         ...(contested.some(row => row.step === step) ? targets.flatMap(id => active(id, step)) : []),
       ];
     }),
-    ...amountNotes(use, intent),
+    ...amountNotes(use, intent, features),
   ];
 }

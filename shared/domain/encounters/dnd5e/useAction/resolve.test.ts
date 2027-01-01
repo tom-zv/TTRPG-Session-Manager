@@ -185,6 +185,16 @@ test("dice and targets grow with the slot, and a cantrip with its caster", () =>
   expect(targetLimit(area, scale())).toBeNull();
 });
 
+test("a healing feature can raise the roll above the printed dice", () => {
+  const rules = { steps: [heal] };
+  const use = intent({ rows: [{ step: 0, target: friend }], totals: [{ step: 0, result: 0, amount: 22 }] });
+  const notes = (features: string[]) => useNotes({ ...scale({ castLevel: 3 }), name: "Cure Wounds", rules, concentration: false,
+    command: null, spends: null }, use, rowsOf(rules, use).steps, [], features).map(note => note.text);
+  expect(notes([])).toContain("22 is outside 2d8+3.");
+  expect(notes(["Disciple of Life"])).toEqual(["May change this: Disciple of Life."]);
+  expect(notes(["Supreme Healing"])).toEqual(["May change this: Supreme Healing."]);
+});
+
 test("notes name what the table should look at and refuse nothing", () => {
   const rules: UseRules = { steps: [{ ...bolt, targets: { who: "creatures", count: { base: 1 }, creatureTypes: ["humanoid"] } }] };
   const use = intent({ rows: [friend, foe].map(target => ({ step: 0, target, outcome: "landed" as const })), totals: [{ step: 0, result: 0, amount: 40 }] });
