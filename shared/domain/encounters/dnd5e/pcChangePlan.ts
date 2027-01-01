@@ -34,7 +34,7 @@ import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.
 import { poolClasses, poolClassUses } from "./pcClassRules.js";
 import { deathKnight } from "./pcPaladin/traits.js";
 import { asiFeatId, asiFeatLevel, PC_OUTSIDE_PREFIX, pcLevelsCoveredBy, pcTotalLevel, pcUncoveredLevels } from "./pcLevels.js";
-import { pcFeatureMasteryThroughLevel, pcMasteryMark } from "./pcMastery.js";
+import { pcFeatureMasteryThroughLevel, pcHeldMasteries, pcMasteryMark, pcMasteryPicks } from "./pcMastery.js";
 import { pcPlainMark } from "./pcBranchMarks.js";
 import { holdsDemonHunter } from "./pcClassPrintings.js";
 import { directDemonHunter, pcSubclassLevel } from "./pcSubclasses.js";
@@ -594,6 +594,7 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   // Undo can take a granting feature while its origin stays (Readiness at 4 of a subclass entered at 3, 08-R8).
   holdHiddenNestedAwards(draft, classId);
   if (level <= 0) {
+    draft.lastRemoves.push({ what: "class", label: entry.origin.name });
     dropOrigin(draft, entry.origin, `class:${classId}`, classId);
     if (entry.subclass) dropSubclass(draft, entry);
     draft.classes = draft.classes.filter(candidate => candidate.id !== classId);
@@ -645,6 +646,7 @@ function withoutSubclass(entry: PcClass): PcClass {
 
 function dropSubclass(draft: Draft, entry: PcClass) {
   if (!entry.subclass) return;
+  if (!draft.replaced) draft.lastRemoves.push({ what: "subclass", label: entry.subclass.name });
   dropOrigin(draft, entry.subclass, `subclass:${entry.id}`, entry.id);
   const arrives = subclassLevel(entry.origin.catalogId !== undefined ? draft.options.get(entry.origin.catalogId) : undefined);
   const record = (draft.input.build.levels ?? []).find(candidate => candidate.classId === entry.id && classLevelOf(draft.input.build, entry, candidate.level) === arrives);
@@ -1746,6 +1748,16 @@ function hasRedactedOwner(draft: Draft, build: PcBuild) {
   return pcTrainingOwners(build).some(({ ref, origin }) => origin.catalogId === undefined && draft.input.catalogStates?.[ref] !== undefined);
 }
 
+/** A weapon can be mastered only once. Read stored marks too, in case the catalog award changed. */
+export function pcLostMasteries(before: PcBuild, after: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): PcChangeRemoval[] {
+  const picks = (build: PcBuild) => new Map([
+    ...pcHeldMasteries(build).map(pick => [pick.weapon, pick.label] as const),
+    ...pcMasteryPicks(build, options).map(pick => [pick.value, pick.label] as const),
+  ]);
+  const kept = picks(after);
+  return [...picks(before)].filter(([weapon]) => !kept.has(weapon)).map(([id, name]) => ({ what: "mastery", id, label: `${name} mastery` }));
+}
+
 function settle(draft: Draft): ChangePlan {
   const { input } = draft;
   const before = input.build;
@@ -1835,6 +1847,7 @@ function settle(draft: Draft): ChangePlan {
     ...spellsOf(before).filter(entry => !spellIds.has(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: entry.name })),
     ...spellsOf(books).filter(entry => unprepared.includes(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: `${entry.name} (no longer prepared)` })),
     ...workshop.losses.map(label => ({ what: "feature" as const, label })),
+    ...pcLostMasteries(before, build, draft.options),
     ...draft.increases, ...supersededRows(before, build, draft.options), ...movement.removes, ...draft.lastRemoves,
   ];
   const drops = {

@@ -181,6 +181,7 @@ test("Undo releases the starting saves only when the starting class leaves, keep
   for (const change of [{ kind: "removeLevels", fromLevel: 4 }, { kind: "class", level: 4, toClassId: RG }] as const) {
     const result = plan(multi, change);
     expect(result.build.saves).toEqual(state.build.saves);
+    expect(labels(result.removes, "class")).toEqual(["Scout"]);
   }
   const held = acquire(guard, state, {}, catalog);
   const undo = plan(held, { kind: "removeLevels", fromLevel: 1 }, catalog);
@@ -188,6 +189,15 @@ test("Undo releases the starting saves only when the starting class leaves, keep
   expect(undo.build.saves.wis?.rank).toBe("proficient");
   expect(labels(undo.removes, "training")).toContain("CON saving throws");
   expect(labels(undo.removes, "training")).not.toContain("WIS saving throws");
+});
+
+test("Undo and moving a level name the subclass that leaves", () => {
+  const state = stoneboundTamsin();
+  const other = "other" as PcClassId;
+  const classes = [...state.build.classes, { id: other, origin: { name: "Scout" }, level: 1, hitDie: 8 as const }];
+  const multi = { ...state, build: { ...state.build, classes, levels: classRecords(...classes) } };
+  expect(labels(plan(state, { kind: "removeLevels", fromLevel: 3 }).removes, "subclass")).toEqual(["Stonebound"]);
+  expect(labels(plan(multi, { kind: "class", level: 3, toClassId: other }).removes, "subclass")).toEqual(["Stonebound"]);
 });
 
 // ─── A subclass ───────────────────────────────────────────────────────────────
@@ -1161,7 +1171,7 @@ describe("removing levels", () => {
     const result = plan(state, { kind: "removeLevels", fromLevel: 3 });
     expect(result.build.classes).toEqual([{ ...withoutKey(tamsin.build.classes[0], "subclass"), level: 2 }]);
     expect(featureNames(result.build)).toEqual(["Rune Sight"]);
-    expect(labels(result.removes)).toEqual(["Rune Ward", "Stone Charge", "Stone Charges", "Shield", "Level 3"]);
+    expect(labels(result.removes)).toEqual(["Rune Ward", "Stone Charge", "Stone Charges", "Shield", "Level 3", "Stonebound"]);
     expect(result.build.pools.map(pool => pool.label)).toEqual(["Rune Charges"]);
     expect(result.entity.hp).toBe(ENTITY.hp - 9);
     expect(result.touchedLevels).toEqual([3]);
@@ -2771,16 +2781,17 @@ describe("weapon mastery answers through Undo and a lost feat (catalog-effects-g
     build: withClasses(classes, { features, training: { ...initialPcBuild(ENTITY).training, weapons: ["Longsword"] } }),
   });
 
-  test("Undo Fighter 16 loses only Handaxe; Undo to 9 loses the fifth pick; neither touches training or lists a removal", () => {
+  test("Undo Fighter 16 loses only Handaxe; Undo to 9 loses the fifth pick; neither touches training", () => {
     const answers = [answer("weapon-mastery-1", "Longsword", "Javelin", "Greatsword"), answer("weapon-mastery-4", "Longbow"), answer("weapon-mastery-10", "Maul"), answer("weapon-mastery-16", "Handaxe")];
     const brakka = trained([{ id: FIGHTER, origin: { ...pcBuildOrigin(fighterClass), choices: answers }, level: 16, hitDie: 10 }]);
     const undo16 = plan(brakka, { kind: "removeLevels", fromLevel: 16 }, catalog);
     expect(undo16.build.classes[0].origin.choices).toEqual(answers.slice(0, 3));
     expect(undo16.build.training).toEqual(brakka.build.training);
-    expect(undo16.removes.filter(row => row.what !== "level")).toEqual([]);
+    expect(labels(undo16.removes, "mastery")).toEqual(["Handaxe mastery"]);
     const undo10 = plan(brakka, { kind: "removeLevels", fromLevel: 10 }, catalog);
     expect(undo10.build.classes[0].origin.choices).toEqual(answers.slice(0, 2));
     expect(undo10.build.training).toEqual(brakka.build.training);
+    expect(labels(undo10.removes, "mastery")).toEqual(["Maul mastery", "Handaxe mastery"]);
   });
 
   test("a Paladin 4 losing the Weapon Master feat taken at 4 loses Glaive and STR +1, keeps Longsword and Javelin and the training", () => {
@@ -2796,6 +2807,7 @@ describe("weapon mastery answers through Undo and a lost feat (catalog-effects-g
     const result = plan(atFour, { kind: "removeLevels", fromLevel: 4 }, catalog);
     expect(result.build.features).toEqual([]);
     expect(labels(result.removes, "feature")).toEqual(["Weapon Master"]);
+    expect(labels(result.removes, "mastery")).toEqual(["Glaive mastery"]);
     expect(result.entity.abilityScores.str).toBe(ENTITY.abilityScores.str);
     expect(result.build.classes[0].origin.choices).toEqual(paladin.origin.choices);
     expect(result.build.training).toEqual(start.build.training);
@@ -2817,6 +2829,7 @@ describe("weapon mastery answers through Undo and a lost feat (catalog-effects-g
     const five = trained([fighter], [feat]);
     const result = plan(five, { kind: "removeLevels", fromLevel: 5 }, options);
     expect(result.build.features).toEqual([{ ...feat, source: { ...feat.source, applied: ["mastery.mastery-1"] }, choices: [answer("mastery-1", "Glaive")] }]);
+    expect(labels(result.removes, "mastery")).toEqual(["Maul mastery"]);
     expect(labels(result.removes, "feature")).toEqual([]);
     expect(result.build.classes[0].origin.choices).toEqual(fighter.origin.choices);
     expect(result.build.training).toEqual(five.build.training);
