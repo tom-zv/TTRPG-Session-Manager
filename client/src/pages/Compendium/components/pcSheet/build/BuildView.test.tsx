@@ -897,6 +897,50 @@ describe("Build is a mode of the sheet", () => {
   });
 });
 
+test.each(["lost", "shared", "hidden", "unread"])("two changed picks name only their own losses with %s benefits", async kind => {
+  const user = userEvent.setup();
+  const base = own(runeguardTamsin);
+  const entry = base.build.classes[0];
+  const choices = ["Invocation", "Style"].map(label => ({ kind: "optionalFeature" as const, key: label, label, level: 2, count: 1, filter: { families: ["EI"] } }));
+  const options = ["Old Invocation", "Old Style", "New Invocation", "New Style"].map((name, i) =>
+    catalogOption({ id: 801 + i, name, kind: "optionalFeature", source: "IRONVALE", origin: "homebrew", families: ["EI"] }));
+  const fire = 'trait.{"kind":"defense","category":"resistances","value":"fire"}';
+  const marks = [fire, 'trait.{"kind":"sense","sense":"blindsight","distance":10,"mode":"absolute"}', "speed.swim.30", "claim.armor:heavy"];
+  const held = choices.map(({ key }, i): PcFeature => ({
+    id: `pick-${i}` as PcFeatureId, name: options[i].name, category: "class", paragraphs: [], choices: [],
+    source: { name: options[i].name, catalogId: options[i].id, applied: i ? marks : [] }, from: { ref: `class:${entry.id}`, choice: key },
+  }));
+  const extra: PcFeature = { id: "other" as PcFeatureId, name: "Other", category: "class", paragraphs: [], choices: [],
+    source: { name: "Other", ...kind === "unread" ? { catalogId: 999 } : {}, ...kind === "shared" ? { applied: [fire] } : {} } };
+  const saved = choices.map(({ key }, i) => ({ key, selections: [{ key: "pick-1", label: options[i].name, catalogId: options[i].id }] }));
+  const sheet = reprojectSheet(base, {
+    entity: { ...base.entity, speeds: { walk: 30, swim: 30 }, senses: ["blindsight 10 ft."], resistances: [{ damageType: "fire" }] },
+    build: { ...base.build, classes: [{ ...entry, origin: { ...entry.origin, choices: saved } }],
+      training: { ...base.build.training, armor: ["Heavy"] }, features: [...base.build.features, ...held, extra] },
+  });
+  if (kind === "hidden") sheet.catalogStates = { [`feature:${extra.id}`]: "current" as const };
+  renderBuild({ sheet }, [{ ...runeguard, choices }, runeSight, runeWard, runicSurge, ...options]);
+  await user.click(screen.getByRole("button", { name: "Build" }));
+  await user.click(await screen.findByRole("button", { name: "Level 2" }));
+  const stop = within(await screen.findByRole("form", { name: "Finished Level 2" }));
+  for (const { label } of choices) {
+    await user.click(await stop.findByRole("button", { name: label }));
+    await user.click(await stop.findByRole("checkbox", { name: `New ${label}` }));
+  }
+  const note = await stop.findByText(/Saving removes: Old Style/);
+  expect(note).not.toHaveTextContent("Old Invocation");
+  if (kind === "hidden") expect(note).toHaveTextContent("Saving removes: Old Style. Checked on save: Heavy proficiency");
+  else if (kind === "unread") expect(note).toHaveTextContent("Checked on save: Proficiencies");
+  else {
+    expect(note).toHaveTextContent("Blindsight 10 ft.");
+    expect(note).toHaveTextContent("Swim speed 30 ft.");
+    if (kind === "shared") expect(note).not.toHaveTextContent("Fire resistance");
+    else expect(note).toHaveTextContent("Fire resistance");
+  }
+  await user.click(stop.getByRole("button", { name: "Invocation" }));
+  expect(await stop.findByText("Saving removes: Old Invocation.")).toBeVisible();
+});
+
 test.each(["spells", "feat", "hidden"])("replacing an invocation previews its %s before saving", async kind => {
   const user = userEvent.setup();
   const base = own(runeguardTamsin);

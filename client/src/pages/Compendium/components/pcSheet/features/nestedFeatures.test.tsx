@@ -155,6 +155,21 @@ test("Divine Order names lost training or the cantrip, leaving the Tempest domai
   expect(change(mage, guard)).toEqual(["Thaumaturge", "Guidance"]);
 });
 
+test.each([60, 30, 10])("changing a role to swim and see %i feet names only reductions", distance => {
+  const build = taken();
+  const [parent, old] = build.features;
+  old.source = { ...old.source, applied: ["speed.swim.30", 'trait.{"kind":"sense","sense":"darkvision","distance":30,"mode":"absolute"}'] };
+  const replacement = { ...sage, metadata: { speeds: { swim: distance }, senses: { darkvision: distance } } };
+  const entity = { ...emptyCaster.entity, speeds: { walk: 30, swim: 30 }, senses: ["darkvision 30 ft."] };
+  const edited = { optionId: order.id, featureId: parent.id, classId: ID, editing: true };
+  const preview = previewAcquire({ build, entity, previous: build }, [edited],
+    { ticks: {}, choices: { [`${order.id}@${ID}@${parent.id}`]: { role: { picks: pick(sage).selections, dirty: true } } } },
+    { ...catalog, options: new Map([...options, [sage.id, replacement]]) });
+  expect(preview.entity.speeds.swim).toBe(distance);
+  expect(preview.entity.senses).toContain(`darkvision ${distance} ft.`);
+  expect(preview.nodes[0].removes.filter(name => name.includes("ft."))).toEqual(distance < 30 ? ["Darkvision 30 ft.", "Swim speed 30 ft."] : []);
+});
+
 test("a new role asks again for the training only the old one gave, and leaves what the player or another feature holds", () => {
   const plate = { kind: "armor" as const, value: "heavy", label: "Heavy" };
   const warden = option(904, "Warden", { metadata: { proficiencies: [plate, { kind: "armor", value: "medium", label: "Medium" }] } });

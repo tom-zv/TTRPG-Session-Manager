@@ -18,13 +18,13 @@ import { PC_INITIATE_ABILITY, pcAbilityFollowers, pcDefaultPackage, pcHeldFeatSo
 import {
   pcAcquireChoices, pcGrantedPackages, pcInitiateAbilities, pcExpertiseOffers, pcExpertiseSkillOf, pcDoubledSkills, pcExpertiseSkills,
 } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
-import { pcAcquireEntity, titleCase } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
+import { pcAcquireEntity, pcReconcileTraits, titleCase } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
 import { pcAbilityIssue } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { pcAddedScaling } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcTrainingClaims, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { pcWithoutLostArmorFormula } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { pcFollowedPackages, pcFollowedPicks, pcFollowerIds, pcFollowers } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
-import { pcDisplacedFeatures, pcGivenUpCopies, pcPickedSpeedOwnerIds, pcWithLineageReplacement, pcWithoutDisplacedBranches, pcWithoutPickedFeatures } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
+import { pcDisplacedFeatures, pcGivenUpCopies, pcPickedSpeedOwnerIds, pcReleasePickedSpeeds, pcWithLineageReplacement, pcWithoutDisplacedBranches, pcWithoutPickedFeatures } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
 import { pcLineageLosses, pcLostTrainingAndTraits } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
 import type { PcChange } from "shared/DTO/pcSheets/changePlan.js";
 import { pcReplacesClassFeature } from "shared/domain/encounters/dnd5e/pcAcquire/classReplacements.js";
@@ -125,6 +125,8 @@ export type AcquireNode = {
   removes: string[];
   /** Redacted picks and feats that an unseen owner may still give. Only the save can tell. */
   checks?: string[];
+  /** A finished stop can edit several saved choices on this node at once. */
+  hiddenPicks?: Map<string, string>;
 };
 
 export type AcquirePreview = {
@@ -374,7 +376,7 @@ function planAcquire(
     return changed ? chain.map(row => row.id) : undefined;
   };
 
-  const replacements = new Map<AcquireNode, LossState>();
+  const replacements = new Map<AcquireNode, { before: LossState; released: LossState }>();
 
   /**
    * Names what a lineage answered here takes from the species the character holds saved (a Tiefling's Infernal Legacy, the
@@ -700,6 +702,7 @@ function planAcquire(
     // A feat that lost its pick here and has no other owner this player can see.
     const checks = featuresBefore.filter(({ id: heldId, from }) => from && build.features.some(kept => kept.id === heldId && pcCopyOwner(kept) === undefined && !kept.sourceParagraphs && kept.category === "feat"))
       .map(entry => entry.name);
+    const hiddenPicks = new Map<string, string>();
     // A redacted pick has no catalog ID. The saved selection's key still distinguishes it from a retained copy.
     for (const answer of saved ?? []) {
       const draft = typed[answer.key];
@@ -708,10 +711,14 @@ function planAcquire(
         if (pick.catalogId !== undefined || draft.picks.some(kept => kept.key === pick.key)) continue;
         const hidden = savedBuild.features.some(entry => entry.from && entry.from.ref === owner && entry.from.choice === answer.key
           && entry.source.catalogId === undefined && entry.name === pick.label && base.states?.[`feature:${entry.id}`]);
-        if (hidden) checks.push(pick.label);
+        if (hidden) {
+          checks.push(pick.label);
+          hiddenPicks.set(pick.label, answer.key);
+        }
       }
     }
     const node: AcquireNode = {
+      ...(hiddenPicks.size ? { hiddenPicks } : {}),
       id, option, removes: [], ...(checks.length ? { checks } : {}), depth, ...(depth > 0 && feature ? { ownerId: feature.id } : {}), ...(openAbilities && feature ? { follows: feature } : {}), fresh, lines, errors, review, given,
       choices: offered.filter(choice => !earlierQuestions.has(choice.key))
         .map(choice => missingDefaults.has(choice.key) ? { ...choice, missingDefault: true } : choice), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)), reached: offered,
@@ -728,7 +735,7 @@ function planAcquire(
         ...draftsFromChoices(reached, item.answered ? [] : openAbilities ? stored.filter(answer => answer.key !== PC_INITIATE_ABILITY) : stored), ...typed,
       },
     };
-    if (gone().length) replacements.set(node, before);
+    if (gone().length) replacements.set(node, { before, released: { build, entity } });
     nodes.push(node);
     if (item.repair && repairId && !repair) lines.push({ id: repairId, line: item.repair, state: "add", ticked: false });
     // A counter that follows an answered ability counts the score this save leaves, so it is read once every line is applied.
@@ -860,9 +867,13 @@ function planAcquire(
     if (change.goes.length || spells.size) tables.push({ name: option.name, goes: change.goes, comes: change.lines.map(line => line.label) });
   }
   // Wait for all the new grants before naming losses. Origin answers leave training release to the server.
-  for (const [node, before] of replacements) {
-    const after = withoutGoneTraining(before.build, build);
-    node.removes = replacementNames(node.removes, before, { build: after.build, entity }, catalog.options);
+  for (const [node, { before, released }] of replacements) {
+    const training = withoutGoneTraining(before.build, build);
+    const losses = featureLosses(before, { build: training.build, entity }, catalog.options, base.states, training.unsure);
+    const own = replacements.size > 1 ? replacementLosses(before, released, catalog.options, base.states, losses) : losses;
+    node.removes = [...new Set([...node.removes, ...own.removes])];
+    const checks = [...new Set([...node.checks ?? [], ...own.checks])];
+    if (checks.length) node.checks = checks;
   }
   if (pcMayChangeHiddenTable(savedBuild, build, catalog.options)) tables.push({ hidden: true });
   return { drafted: drafts, preview: {
@@ -874,17 +885,27 @@ function planAcquire(
 type LossState = { build: PcBuild; entity: PcAcquireEntity };
 
 /** Compare with the settled replacement. A new copy of the same grant has a different local ID. */
-export function featureLosses(before: LossState, after: LossState, options: AcquireCatalog["options"]) {
+export function featureLosses(
+  before: LossState, next: LossState, options: AcquireCatalog["options"], states: PcSheet["catalogStates"], unsure?: UnsureTraining,
+) {
+  const traits = pcReconcileTraits(before.build, next);
+  const after = { build: traits.build, entity: pcReleasePickedSpeeds(before.build, traits, options) };
   const { rows } = pcRemovedEntries(before.build, after.build, options);
   const names = pcLostTrainingAndTraits(before, after);
   for (const tool of before.build.toolExpertise ?? []) {
     if (!after.build.toolExpertise?.includes(tool)) names.push(`${tool} Expertise`);
   }
   for (const sense of before.entity.senses ?? []) {
-    if (!after.entity.senses?.includes(sense)) names.push(titleCase(sense));
+    if (after.entity.senses?.includes(sense)) continue;
+    const range = /^(.+?)\s+(\d+)(.*)$/.exec(sense);
+    if (range && after.entity.senses?.some(text => {
+      const kept = /^(.+?)\s+(\d+)(.*)$/.exec(text);
+      return kept && kept[1].toLowerCase() === range[1].toLowerCase() && Number(kept[2]) >= Number(range[2]);
+    })) continue;
+    names.push(titleCase(sense));
   }
   for (const [mode, distance] of Object.entries(before.entity.speeds)) {
-    if (after.entity.speeds[mode] !== distance) names.push(`${titleCase(mode)} speed ${distance} ft.`);
+    if (distance !== undefined && (after.entity.speeds[mode] ?? 0) < distance) names.push(`${titleCase(mode)} speed ${distance} ft.`);
   }
   const walking = new Set(pcGrantedEffects(after.build).walking.map(entry => entry.mode));
   for (const { mode } of pcGrantedEffects(before.build).walking) {
@@ -892,12 +913,25 @@ export function featureLosses(before: LossState, after: LossState, options: Acqu
   }
   const key = (row: typeof rows[number]) => `${row.what}:${row.label.trim().toLowerCase()}`;
   const returned = new Set(pcRemovedEntries(after.build, before.build, options).rows.map(key));
-  return { rows: rows.filter(row => !returned.has(key(row))), names };
+  const lost = rows.filter(row => !returned.has(key(row)));
+  // An unseen owner could still grant the training or trait. Only the locked save can tell.
+  const hidden = pcTrainingOwners(after.build).some(({ ref, origin }) => origin.catalogId === undefined && states?.[ref]);
+  const checks = hidden ? [...new Set(names.splice(0))] : [];
+  if (unsure) checks.push("Proficiencies");
+  const removes = [...new Set([...lost.map(row => row.label), ...names])];
+  return { after, rows: lost, names, checks, removes };
 }
 
-export function replacementNames(existing: string[], before: LossState, after: LossState, options: AcquireCatalog["options"]) {
-  const { rows, names } = featureLosses(before, after, options);
-  return [...new Set([...existing, ...rows.map(row => row.label), ...names])];
+/** For simultaneous edits, intersect each release with the losses left after all the new grants. */
+export function replacementLosses(
+  before: LossState, next: LossState, options: AcquireCatalog["options"], states: PcSheet["catalogStates"],
+  settled?: { removes: string[]; checks: string[] },
+) {
+  const training = releaseFeatureTraining(before.build, next.build, options);
+  const { removes, checks } = featureLosses(before, { ...next, build: training.build }, options, states, training.unsure);
+  if (!settled) return { removes, checks };
+  const own = new Set([...removes, ...checks]);
+  return { removes: settled.removes.filter(name => own.has(name)), checks: settled.checks.filter(name => own.has(name)) };
 }
 
 /** The mark an origin keeps for a typed answer: `choice.<key>.<text>`, beside the increases it marked as applied. */

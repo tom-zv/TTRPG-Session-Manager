@@ -2,7 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import type { PcClassId, PcManualPoolId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcManualPoolId } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { catalogOption, createFakeCatalog } from "../testSupport/catalogFixtures.js";
@@ -42,6 +42,18 @@ test("finished levels show each increase in the Soul Fragments maximum once", ()
   expect(gains(13)).toEqual(["Soul Fragments 3 → 4"]);
   expect(gains(16)).toEqual([]);
   expect(gains(17)).toEqual(["Soul Fragments 4 → 5"]);
+});
+
+test("Healing Light Dice first grow after the feature is acquired, even with a different counter name", () => {
+  const classId = "warlock" as PcClassId;
+  const source = { name: "Healing Light", catalogId: 37 };
+  const sheet = reprojectSheet(newPc, { build: { ...newPc.build,
+    classes: [{ id: classId, origin: { name: "Warlock" }, level: 4, hitDie: 8 }],
+    features: [{ id: "light" as PcFeatureId, classId, acquiredAtLevel: 3, source, name: source.name, category: "subclass", paragraphs: [], choices: [] }],
+    pools: [{ id: "light-dice" as PcManualPoolId, label: "Healing Light Dice", source, recovery: [], capacity: 0,
+      scaling: { kind: "formula", classId, by: "classLevel", factor: 1, plus: 1 } }],
+  } });
+  expect([2, 3, 4].map(level => levelGains(sheet, classId, level, level))).toEqual([[], [], ["Healing Light Dice 4 → 5"]]);
 });
 
 async function start(available: number, mode: "ready" | "missing" | "stale" | "class" | "subclass" = "ready") {

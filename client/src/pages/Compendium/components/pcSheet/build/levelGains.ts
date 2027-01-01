@@ -1,4 +1,4 @@
-import type { PcCalculatedSheet, PcClassId, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcCalculatedSheet, PcClassId, PcFeatureId, PcPoolView, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcFeatureNumbers } from "shared/domain/encounters/dnd5e/pcFeatureValues.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -16,9 +16,10 @@ const sizedBy = (pool: PcPoolView, classId: PcClassId) => pool.kind === "slot" |
 
 const uses = (pool: PcPoolView | undefined) => pool === undefined ? "0" : pool.unlimited ? "unlimited" : String(pool.capacity);
 
-function classNumbers(classId: PcClassId, calculated: PcCalculatedSheet, build: PcSheet["build"]): Map<string, { label: string; value: string }> {
+function classNumbers(classId: PcClassId, calculated: PcCalculatedSheet, build: PcSheet["build"], earlier: PcSheet["build"]): Map<string, { label: string; value: string }> {
   const numbers = new Map<string, { label: string; value: string }>();
   for (const pool of calculated.pools) {
+    if (pool.kind === "manual" && !earlier.pools.some(entry => entry.id === pool.id)) continue;
     if (sizedBy(pool, classId)) numbers.set(`pool:${pool.id}`, { label: pool.kind === "pact" ? "Pact Magic slots" : pool.label, value: uses(pool) });
     if (pool.kind === "pact" && pool.classId === classId) numbers.set(`pactLevel:${pool.id}`, { label: "Pact Magic slot level", value: String(pool.slotLevel) });
   }
@@ -31,7 +32,7 @@ function classNumbers(classId: PcClassId, calculated: PcCalculatedSheet, build: 
     if (row?.limit !== undefined) numbers.set(`prepared:${source.id}`, { label: row.known ? "Spells known" : "Prepared spells", value: String(row.limit) });
     if (row?.cantripLimit !== undefined) numbers.set(`cantrips:${source.id}`, { label: "Cantrips", value: String(row.cantripLimit) });
   }
-  for (const feature of build.features.filter(entry => entry.classId === classId)) {
+  for (const feature of earlier.features.filter(entry => entry.classId === classId)) {
     pcFeatureNumbers(feature, build, calculated).forEach((value, index) =>
       numbers.set(`feature:${feature.id}:${index}`, { label: feature.name, value }));
   }
@@ -53,25 +54,39 @@ function buildAt(build: PcSheet["build"], characterLevel: number): PcSheet["buil
   };
 }
 
+function earlierGrants(build: PcSheet["build"], level: number, awards?: ReadonlyMap<PcFeatureId, number | undefined>) {
+  const features = build.features.filter(feature => (awards?.get(feature.id) ?? feature.acquiredAtLevel ?? 0) < level);
+  const pools = build.pools.filter(pool => {
+    const source = pool.source.catalogId;
+    const owners = build.features.filter(feature => source === undefined ? feature.poolIds?.includes(pool.id) : feature.source.catalogId === source);
+    return owners.length === 0 || owners.some(feature => features.includes(feature));
+  });
+  return { ...build, features, pools };
+}
+
 /**
  * The changes `characterLevel` made by taking the class from `classLevel - 1` to `classLevel`, as "Action Surge 1 → 2".
  * Ability scores, items and the proficiency bonus stay as they are on both sides, so a number that moves only with the
  * character level is not the class's gain.
  */
-export function levelGains(sheet: PcSheet, classId: PcClassId, classLevel: number, characterLevel: number, added: readonly string[] = []): string[] {
+export function levelGains(sheet: PcSheet, classId: PcClassId, classLevel: number, characterLevel: number,
+  history?: { previous: PcSheet["build"] } | { awardLevels: ReadonlyMap<PcFeatureId, number | undefined> }): string[] {
   if (classLevel < 2) return [];
   const then = buildAt(sheet.build, characterLevel);
+  // Drafts know exactly which IDs existed. For recorded levels follow the source, not a counter's display name
+  // or a later feature that merely spends it.
+  const earlier = history && "previous" in history ? history.previous : earlierGrants(then, characterLevel, history?.awardLevels);
   const at = (level: number) => ({ ...then, classes: then.classes.map(entry => entry.id === classId ? { ...entry, level } : entry) });
   const calculate = (build: PcSheet["build"]) => calculatePcSheet(sheet.entity, build, sheet.play, sheet.inventory.items);
   const afterBuild = at(classLevel);
   const after = calculate(afterBuild);
   const beforeBuild = { ...at(classLevel - 1), proficiencyOverride: after.proficiency };
-  const before = classNumbers(classId, calculate(beforeBuild), beforeBuild);
+  const before = classNumbers(classId, calculate(beforeBuild), beforeBuild, earlier);
   const changed = new Map<string, string[]>();
-  for (const [key, { label, value }] of classNumbers(classId, after, afterBuild)) {
+  for (const [key, { label, value }] of classNumbers(classId, after, afterBuild, earlier)) {
     // A counter the lower level did not have yet (a first slot of a new level) was at none.
     const was = before.get(key)?.value ?? (key.startsWith("pool:") ? "0" : undefined);
-    if (was === value || added.includes(label)) continue;
+    if (was === value) continue;
     // Entries that show one number (a die every maneuver rolls) are named together.
     const change = was === undefined ? value : `${was} → ${value}`;
     changed.set(change, [...new Set([...changed.get(change) ?? [], label])]);
@@ -88,8 +103,8 @@ export function proficiencyGain(build: PcSheet["build"], level: number): string 
 }
 
 /** Proficiency accompanies a class gain, but never fills a gap in the class progression on its own. */
-export function levelSummaryGains(sheet: PcSheet, classId: PcClassId, classLevel: number, level: number, added: readonly string[]) {
-  const gains = levelGains(sheet, classId, classLevel, level, added);
+export function levelSummaryGains(sheet: PcSheet, classId: PcClassId, classLevel: number, level: number, history: Parameters<typeof levelGains>[4]) {
+  const gains = levelGains(sheet, classId, classLevel, level, history);
   const bonus = proficiencyGain(sheet.build, level);
   return gains.length && bonus ? [...gains, bonus] : gains;
 }

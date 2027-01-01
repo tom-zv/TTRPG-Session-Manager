@@ -971,9 +971,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     ...(exchanges?.labels.length ? [{ group: "Mystic Arts", lines: exchanges.labels }] : []),
   ];
   if (ready && !preview.loading && nextEntry?.origin.catalogId !== undefined) {
-    const added = summaryGroups(preview, summaryExtra).flatMap(group => group.lines);
     const gains = levelSummaryGains({ ...sheet, build: preview.build, entity: { ...sheet.entity, ...preview.entity } },
-      nextEntry.id, nextEntry.level, newLevel, added);
+      nextEntry.id, nextEntry.level, newLevel, { previous });
     if (gains.length) summaryExtra.push({ group: "Automatic", lines: gains });
   }
   // Closed, the summary still says what the level gives, in words (owner's eye).

@@ -1,11 +1,9 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
-import { isPcOriginText, pcTrainingOwnerIds, pcTrainingOwners } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcOriginText, pcTrainingOwnerIds } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { withoutRetiredPools } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcCopyOwner, pcHeirOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
-import { pcReconcileTraits } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
-import { pcReleasePickedSpeeds } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -208,16 +206,11 @@ export function RemoveConfirm({ feature, onClose, onRemoved }: { feature: PcFeat
   const details = (catalog?.useDetails ?? noDetails)(pcTrainingOwnerIds(sheet.build));
   const training = releaseFeatureTraining(sheet.build, without, details.options);
   const released = useReleasedIncreases(sheet, { build: training.build });
-  const traits = pcReconcileTraits(sheet.build, { build: released.build, entity: { ...sheet.entity, abilityScores: released.scores } });
-  const after = { build: traits.build, entity: pcReleasePickedSpeeds(sheet.build, traits, details.options) };
-  const { rows, names } = featureLosses(sheet, after, details.options);
+  const { after, rows, names, checks } = featureLosses(sheet, { build: released.build, entity: { ...sheet.entity, abilityScores: released.scores } },
+    details.options, sheet.catalogStates, training.unsure);
   const notes = removalNotes(rows, sheet.build);
-  const checks = without.features.filter(kept => pcCopyOwner(kept) === undefined && sheet.build.features.some(held => held.id === kept.id && held.from?.ref === `feature:${feature.id}` && !held.sourceParagraphs)).map(entry => entry.name);
-  // A redacted owner can still supply a benefit. Only the locked save can tell.
-  const hidden = pcTrainingOwners(without).some(({ ref, origin }) => origin.catalogId === undefined && sheet.catalogStates?.[ref]);
-  if (hidden) checks.push(...new Set(names.splice(0)));
+  checks.unshift(...without.features.filter(kept => pcCopyOwner(kept) === undefined && sheet.build.features.some(held => held.id === kept.id && held.from?.ref === `feature:${feature.id}` && !held.sourceParagraphs)).map(entry => entry.name));
   if (feature.source.catalogId === undefined && sheet.catalogStates?.[`feature:${feature.id}`]) checks.push(`Benefits of ${feature.name}`);
-  if (training.unsure) checks.push("Proficiencies");
   if (released.unread) checks.push("Ability scores");
   // A feature that raised Constitution gives back the hit points its levels got from it.
   const { vitals, changed, loading } = useSavedVitals(sheet, released, after, NO_ANSWERS);

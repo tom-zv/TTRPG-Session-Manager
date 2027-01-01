@@ -27,7 +27,7 @@ import { isBound, PcSheetAdapterContext, usePcSheetAdapter, type PcSheetAdapter 
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import {
-  acquireItemId, changedAcquisitions, replacementNames, releaseFeatureTraining, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
+  acquireItemId, changedAcquisitions, replacementLosses, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
 } from "../features/acquireDraft.js";
 import { RemoveConfirm } from "../features/FeatureEditing.js";
 import { FeaturePreview } from "../play/FeaturePreview.js";
@@ -235,19 +235,24 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     return stored ? [{ ...answer, kind: "answered" as const, item, choice, stored }] : [];
   });
   // Do not acquire a displaced feature again through its own unfinished decisions.
-  const displaced = new Set(editable.flatMap(({ item, choice }) => {
+  const byChoice = new Map<string, PcFeatureId[]>();
+  const displaced = new Set(editable.flatMap(({ item, choice, key }) => {
     const draft = answers.choices[acquireItemId(item)]?.[choice.key];
     if (!draft?.dirty) return [];
     const owner = item.optionId === entry?.origin.catalogId ? `class:${item.classId}` as const : `subclass:${item.classId}` as const;
     const givenUp = new Set(pcGivenUpCopies(previous, owner, [{ key: choice.key, selections: draft.picks }]).map(feature => feature.id));
-    return previous.features.filter(feature => feature.from?.ref === owner && feature.from.choice === choice.key
+    const ids = previous.features.filter(feature => feature.from?.ref === owner && feature.from.choice === choice.key
       && feature.source.catalogId !== undefined && !feature.sourceParagraphs
       && (givenUp.has(feature.id) || !draft.picks.some(pick => pick.catalogId === feature.source.catalogId))).map(feature => feature.id);
+    byChoice.set(key, ids);
+    return ids;
   }));
   const heldOptions = (catalog?.useDetails ?? noDetails)(pcHeirOptionIds(previous, previous.features.filter(({ id }) => displaced.has(id))));
   // A progression without packages uses the ordinary feature removal path. Release only
   // copies linked to this precise award, preserving manual text and other awards.
-  const released = displaced.size ? pcWithoutLostPicks(previous, [...displaced].reduce((build, id) => releaseFeature(build, id, heldOptions.options, sheet.catalogStates), sized)) : sized;
+  const release = (ids: PcFeatureId[], start: PcBuild) =>
+    pcWithoutLostPicks(previous, ids.reduce((build, id) => releaseFeature(build, id, heldOptions.options, sheet.catalogStates), start));
+  const released = displaced.size ? release([...displaced], sized) : sized;
   // A reopened decision answered here is a standard answer: its note, and its outside feature, go in the same save
   // (design §5). The preview and the request both start without them.
   const resets = answeredResets(decisions, reopened, answers);
@@ -273,9 +278,14 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const { preview, refresh } = useStandardPreview(catalog, { build: dropped.build, entity: { ...sheet.entity, abilityScores: dropped.scores }, previous }, allItems, answers);
   // The preview starts after release, so it cannot see the old pick or its grants. Resolve training for the note only.
   const owners = (catalog?.useDetails ?? noDetails)(displaced.size ? [...new Set([...pcTrainingOwnerIds(previous), ...pcTrainingOwnerIds(preview.build)])] : []);
-  const losses = displaced.size && !preview.loading
-    ? replacementNames([], sheet, { build: releaseFeatureTraining(previous, preview.build, owners.options).build, entity: preview.entity }, owners.options)
-    : [];
+  const losses = displaced.size && !preview.loading ? replacementLosses(sheet, preview, owners.options, sheet.catalogStates) : undefined;
+  // Attribute losses to the row that released them, after excluding everything the final draft gives back.
+  const rowLosses = (key: string) => {
+    const ids = byChoice.get(key);
+    if (!ids?.length || !losses) return undefined;
+    if (byChoice.size === 1) return losses;
+    return replacementLosses(sheet, { build: release(ids, previous), entity: sheet.entity }, owners.options, sheet.catalogStates, losses);
+  };
   // Held options' lines are earlier here, so only what a feat or subclass taken here adds can be a twin.
   const twins = typedTwins(preview.nodes, previous);
   const nodeOf = (item: AcquireItem): AcquireNode | undefined => preview.nodes.find(node => node.id === acquireItemId(item));
@@ -451,6 +461,8 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       typed = choice.kind === "manual" ? undefined : typedFor(decision.item, choice.key);
       if (answered && typed) retyped.push({ item: decision.item, key: choice.key });
       const has = heldByBuild(preview.build, draft?.picks ?? []);
+      const lost = draft?.dirty ? rowLosses(decision.key) : undefined;
+      const checks = node.checks?.filter(name => !node.hiddenPicks?.has(name) || node.hiddenPicks.get(name) === choice.key);
       workspace = (<>
         <HeldPicks choice={choice} classId={nodeClassId(preview.build, node)} />
         <ChoiceChooser
@@ -470,7 +482,8 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           owner={node.option}
           classId={nodeClassId(preview.build, node)}
         />
-        {draft?.dirty && <RemovesNote names={[...new Set([...node.removes, ...losses])]} checks={node.checks} />}
+        {draft?.dirty && <RemovesNote names={[...new Set([...node.removes, ...lost?.removes ?? []])]}
+          checks={[...new Set([...checks ?? [], ...lost?.checks ?? []])]} />}
       </>);
     } else if (view?.state === "add") {
       answered = view.ticked;
@@ -721,7 +734,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   // A level the plan records nothing for may still have raised a counter, a die or a number the sheet applies by itself:
   // the row says what. Only a class linked to the Compendium knows its levels; a typed one is asked.
   const raised = useMemo(() => entry?.origin.catalogId !== undefined && classLevel !== undefined
-    ? levelSummaryGains(sheet, entry.id, classLevel, stop.level, acquired.map(feature => feature.name)) : [], [entry, classLevel, sheet, stop.level, acquired]);
+    ? levelSummaryGains(sheet, entry.id, classLevel, stop.level, { awardLevels: status.awardLevels }) : [], [entry, classLevel, sheet, stop.level, status.awardLevels]);
   // A level with nothing recorded is a decision of its own: what it gave is added from its row.
   const bare = hole && raised.length === 0;
   if (hole && raised.length > 0) rows.push({
