@@ -1023,3 +1023,12 @@ test("an answer without its type is still asked for it once its reason has gone"
   await send(user, form);
   expect((await sentIntent()).rows[0].extra).toEqual([{ damageType: "cold", amount: 8, from: "effect:minor#0.0", result: 0 }]);
 });
+
+test("a spell that deals no damage is offered none by a reason", async () => {
+  table.sheet = changed({ source: "Radiant Soul", id: "radiantSoul", rows: [{ kind: "add", to: "damage", amount: 3, type: "radiant", only: { with: ["spell"] }, when: "once on each of your turns" }] });
+  const { user } = open("phone");
+  const form = await useSpell(user, "Cure Wounds");
+  await choose(user, form, "Neris");
+  expect(form.getByRole("textbox", { name: "Healing" })).toBeVisible();
+  expect(form.queryByText(/Radiant Soul/)).toBeNull();
+});

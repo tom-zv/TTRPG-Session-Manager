@@ -30,14 +30,14 @@ export interface DealtResult { result: number; type?: string }
 export interface UseCount extends HitCount { dealt?: DealtResult }
 export interface UseHits { attack: { bonus: number; dice: ChangeDice[]; calls: HitCall[] }; damage: { counts: UseCount[]; calls: HitCall[] } }
 
-/** `deals`: the damage results that the row gets. Without one of them nothing adds to the damage, unless the step has none to begin with. */
+/** `deals`: the damage results that the row gets. Without one of them nothing adds to the damage, unless it is an attack that has none to begin with. */
 export function hitsOfUse(step: UseStep, hitter: UseHitter, { target, ticked, deals }: Pick<HitQuestion, "target" | "ticked"> & { deals: readonly DealtResult[] }): UseHits {
   const { reasons, number, id = "use", abilities, told } = hitter, kinds = kindsOf(step, hitter), none = { counts: [], calls: [] };
   if (!kinds.length) return { attack: { bonus: 0, dice: [], calls: [] }, damage: none };
   const question: HitQuestion = { attack: { id, with: kinds, abilities }, reasons, number, ticked, ...(target !== undefined && { target }) };
   const { total, dice, calls } = attackNumber(0, question);
   const known = typeof told === "number" ? told : told ? attackNumber(0, { ...question, target: undefined, ticked: undefined }).total : 0;
-  const damage = deals.length || step.results.every(({ kind }) => kind !== "damage") ? damageNumbers(deals.map(({ type }): DamagePart => ({ dice: [], flat: 0, ...(type && { type }) })), question) : none;
+  const damage = deals.length || step.test?.kind === "attack" && step.results.every(({ kind }) => kind !== "damage") ? damageNumbers(deals.map(({ type }): DamagePart => ({ dice: [], flat: 0, ...(type && { type }) })), question) : none;
   return { attack: { bonus: total - known, dice, calls }, damage: { calls: damage.calls, counts: damage.counts.map((count): UseCount => {
     const { part, type, types } = count, open = [...new Set(deals.flatMap(({ type }) => type ?? []))];
     return { ...count, dealt: deals.at(part ?? 0), ...(part === undefined && !type && !types && open.length > 1 && { types: open }) };
