@@ -11,7 +11,7 @@ import type {
   PcCatalogAssignmentQuery, PcCatalogChoice, PcCatalogChoiceInput, PcCatalogEdition, PcCatalogKind, PcCatalogLinkedOption, PcCatalogMetadata, PcCatalogOptionAuthoring,
   PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogOrigin, PcCatalogPlacement, PcCatalogReferenceInput, PcCatalogRelationKind, PcCatalogSection, PcCatalogSectionInput,
 } from "shared/DTO/pcCatalog/types.js";
-import type { PcCatalogContent, PcCatalogImportRow, PcCatalogStoredSection } from "src/imports/5etools/convert/pc-catalog-converter.js";
+import { reprintKeys, type PcCatalogContent, type PcCatalogImportRow, type PcCatalogStoredSection } from "src/imports/5etools/convert/pc-catalog-converter.js";
 
 export interface PcCatalogVisibility {
   /** Null represents the GM's global library context. */
@@ -453,6 +453,33 @@ async function withPrintedGrantKeys(executor: SqlExecutor, metadata: PcCatalogMe
   }) };
 }
 
+/**
+ * For each of these feats and optional features, the ones the import names as its other printings: its `reprintedAs`, or
+ * theirs. Never by name, and none where the GM edited either record or the option that asks (`ownerId`).
+ */
+export async function readPcPrintings(executor: SqlExecutor, ids: readonly number[], ownerId: number): Promise<Map<number, number[]>> {
+  if (!ids.length) return new Map();
+  const read = async (where: string, values: (number | string)[]) => {
+    const [rows] = await executor.execute<(RowDataPacket & { id: number; kind: PcCatalogKind; import_key: string; reprinted: unknown })[]>(
+      `SELECT id, kind, import_key, upstream->'$.reprintedAs' AS reprinted FROM dnd5e.pc_catalog_options
+       WHERE kind IN ('feat', 'optionalFeature') AND import_key IS NOT NULL AND deleted_at IS NULL AND locally_edited = 0
+         AND NOT EXISTS (SELECT 1 FROM dnd5e.pc_catalog_options WHERE id = ? AND locally_edited = 1) AND (${where})`,
+      [ownerId, ...values],
+    );
+    return rows.map(row => ({ id: row.id, key: row.import_key, reprints: reprintKeys(row.kind, row.reprinted) }));
+  };
+  const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
+  // The asked records and every one that names a reprint; then those the asked ones name, which name none themselves.
+  const named = await read(`id IN (${marks(ids)}) OR JSON_CONTAINS_PATH(upstream, 'one', '$.reprintedAs')`, [...ids]);
+  const asked = named.filter(record => ids.includes(record.id));
+  const keys = [...new Set(asked.flatMap(record => record.reprints))];
+  const records = keys.length ? [...new Map([...named, ...await read(`import_key IN (${marks(keys)})`, keys)].map(record => [record.id, record])).values()] : named;
+  return new Map(asked.flatMap(record => {
+    const other = records.filter(entry => record.reprints.includes(entry.key) || entry.reprints.includes(record.key)).map(entry => entry.id);
+    return other.length ? [[record.id, other]] : [];
+  }));
+}
+
 export async function readPcCatalogOption(
   query: PcCatalogVisibility & { optionId: number },
   executor: SqlExecutor = dnd5ePool,
@@ -512,6 +539,10 @@ export async function readPcCatalogOption(
   const chosen = new Set(choices.flatMap(choice => "positions" in choice ? choice.positions : []));
   const unavailableFeat = row.kind === "background" && rows.some(entry => entry.relation === "grant" && entry.target_kind === "feat"
     && !chosen.has(entry.position!) && (entry.target_id === null ? entry.target_key !== null : Boolean(entry.target_unavailable || entry.target_hidden)));
+  const printings = await readPcPrintings(executor, [...new Set([...chosen].flatMap(position => {
+    const target = targets.get(position);
+    return target?.kind === "feat" || target?.kind === "optionalFeature" ? [target.id] : [];
+  }))], query.optionId);
   return {
     ...projectPcCatalogIdentity(row),
     // The option's own parent, without the players' mark: a hidden parent hides this option from them too.
@@ -527,7 +558,8 @@ export async function readPcCatalogOption(
     choices: choices.flatMap<PcCatalogChoice>(choice => {
       if (!("positions" in choice)) return [choice];
       const { positions, ...definition } = choice;
-      const options = positions.flatMap(position => targets.get(position) ?? []);
+      const options = positions.flatMap(position => targets.get(position) ?? [])
+        .map(target => printings.has(target.id) ? { ...target, printings: printings.get(target.id)! } : target);
       return options.length >= definition.count ? [{ ...definition, options }] : [];
     }),
     references,

@@ -112,7 +112,13 @@ export function pcDisplacedFeatures(
     const choice = option.choices.find(entry => entry.key === key);
     if (!choice) return owner.startsWith("feature:");
     return choice.branch !== undefined && inSelected(selected)(choice) && isLinkedChoice(choice)
-      && !choice.options.some(target => target.id === feature.source.catalogId);
+      && !choice.options.some(target => target.id === feature.source.catalogId) && !reprintOf(feature, key);
+  };
+  // The held feature is another printing of a target the choice offers now, which the import only swapped.
+  const reprintOf = ({ source: { catalogId } }: PcFeature, key: string, among?: ReadonlySet<number>) => {
+    const choice = option.choices.find(entry => entry.key === key);
+    return catalogId !== undefined && choice !== undefined && "options" in choice
+      && choice.options.some(target => (!among || among.has(target.id)) && target.printings?.includes(catalogId));
   };
   const selects = (answer: PcFeatureChoice, feature: PcFeature) =>
     answer.selections.some(pick => pick.catalogId !== undefined && pick.catalogId === feature.source.catalogId);
@@ -134,7 +140,7 @@ export function pcDisplacedFeatures(
     if (from?.ref !== owner) return false;
     if ((keys.has(from.choice) && !sharedWith(feature, from.choice)) || retargeted(feature, from.choice)) return true;
     const kept = accepted?.get(from.choice);
-    if (kept && (feature.source.catalogId === undefined || !kept.has(feature.source.catalogId))
+    if (kept && (feature.source.catalogId === undefined || !kept.has(feature.source.catalogId)) && !reprintOf(feature, from.choice, kept)
       && !(stored.some(answer => answer.key === from.choice && selects(answer, feature)) && (owner.startsWith("feature:") || fits(from.choice, kept)))) return true;
     const answer = linkedKeys.has(from.choice) ? answers.find(entry => entry.key === from.choice) : undefined;
     return answer !== undefined && !selects(answer, feature);

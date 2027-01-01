@@ -75,7 +75,7 @@ import {
   pcFixedIdentity, pcHoldsTraining, pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory, pcPickLabelIdentity } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { isPcMissingLine, pcRemovedByHand, pcReviewLines, pcReviewOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js";
 import { playerOptionRecord } from "src/api/compendium/pcCatalog/playerOptionRecord.js";
-import { findAssignablePcOption, readPcCatalogOption, readPcGrantLinks, readVisiblePcOptionIds } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { findAssignablePcOption, readPcCatalogOption, readPcGrantLinks, readPcPrintings, readVisiblePcOptionIds } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { repeatedPrinting } from "./spellPrintings.js";
 import { fetchListOptionIds, fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { expandedSpellIds } from "src/api/compendium/spells/spellService.js";
@@ -1147,6 +1147,32 @@ export class BuildResolver {
     }
   }
 
+  /**
+   * The picks a choice offers only as another printing, as the import names them: a listed target's, or for a family
+   * choice one that still fits the family (a 2024 style feat for the 2014 optional feature, and back). They stay.
+   */
+  private async reprintedPicks(
+    definition: PcCatalogChoice, ownerId: number, picks: readonly PcFeatureChoiceSelection[],
+  ): Promise<Set<PcFeatureChoiceSelection>> {
+    const reprinted = new Set<PcFeatureChoiceSelection>();
+    for (const pick of picks) {
+      const { catalogId } = pick;
+      if (catalogId === undefined) continue;
+      if ("options" in definition) {
+        if (definition.options.every(target => target.id !== catalogId) && definition.options.some(target => target.printings?.includes(catalogId))) reprinted.add(pick);
+      } else if (definition.kind === "feat" || definition.kind === "optionalFeature") {
+        const family = { ...definition, filter: { families: definition.filter.families } };
+        const held = await this.option(catalogId);
+        if (!held || pcFitsFamily(family, held)) continue;
+        for (const id of (await readPcPrintings(this.connection, [catalogId], ownerId)).get(catalogId) ?? []) {
+          const other = await this.option(id);
+          if (other && pcFitsFamily(family, other)) reprinted.add(pick);
+        }
+      }
+    }
+    return reprinted;
+  }
+
   /** The held feats an option reads, by ID: those this viewer's campaign shows, or with `owned` also the hidden ones. */
   async heldFeats(option: PcCatalogOptionDetail, build: PcBuild, owned = false): Promise<Map<number, PcCatalogOptionDetail>> {
     const options = new Map<number, PcCatalogOptionDetail>();
@@ -1240,9 +1266,11 @@ export class BuildResolver {
       const branch = definition && pcChoiceBranch(detail, definition);
       const inactive = branch && pcSelectedBranches(detail, stored).get(branch.groupId) !== branch.alternativeId;
       const judge = definition && await this.heldDefinition(definition, detail, judged);
+      const reprinted = definition ? await this.reprintedPicks(definition, detail.id, judged) : new Set<PcFeatureChoiceSelection>();
       const fit = async (selections: PcFeatureChoiceSelection[]) => {
         try {
-          await this.choice(...weightedPart(judge!, { ...choice, selections }), undefined, choice.key, detail, entry);
+          const asked = selections.filter(selection => !reprinted.has(selection));
+          await this.choice(...weightedPart(judge!, { ...choice, selections: asked }), undefined, choice.key, detail, entry);
           return true;
         } catch (error) {
           if (!(error instanceof ValidationError)) throw error;

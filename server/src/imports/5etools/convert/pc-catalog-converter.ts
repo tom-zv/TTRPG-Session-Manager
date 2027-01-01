@@ -270,7 +270,7 @@ function offerReprints(rows: PcCatalogImportRow[], index: ReadonlyMap<string, In
   const reprints = (key: string): PcCatalogImportRow[] => {
     const input = index.get(key);
     if (!input || planned.has(key)) return [];
-    return asArray(input.raw.reprintedAs).flatMap(value => planned.get(reprintTarget(input, value)?.key ?? "") ?? []);
+    return asArray(input.raw.reprintedAs).flatMap(value => planned.get(reprintTarget(input.identity.kind, value)?.key ?? "") ?? []);
   };
   for (const row of rows) {
     row.content.choices = row.content.choices.map((choice): PcCatalogStoredChoice => {
@@ -297,11 +297,16 @@ function offerReprints(rows: PcCatalogImportRow[], index: ReadonlyMap<string, In
   }
 }
 
+/** The catalog keys a record's `reprintedAs` names, by the record's kind. */
+export function reprintKeys(kind: PcCatalogKind, reprintedAs: unknown): string[] {
+  return asArray(reprintedAs).flatMap(value => reprintTarget(kind, value)?.key ?? []);
+}
+
 /** The option a `reprintedAs` entry names, or undefined for an item, a spell or a malformed entry. */
-function reprintTarget(row: InputRow, value: unknown): Identity | undefined {
+function reprintTarget(own: PcCatalogKind, value: unknown): Identity | undefined {
   const uid = text(isRecord(value) ? value.uid : value);
   const tag = text(isRecord(value) ? value.tag : undefined)?.toLowerCase();
-  const kind = tag ? KIND_BY_TAG.get(tag) : row.identity.kind === "lineage" ? "species" : row.identity.kind;
+  const kind = tag ? KIND_BY_TAG.get(tag) : own === "lineage" ? "species" : own;
   return uid && kind ? decodeUid(kind, uid) : undefined;
 }
 
@@ -313,7 +318,7 @@ function reprintProjection(row: InputRow): UpstreamRecord {
       const [name, source] = uid.split("|").map(part => part.trim());
       return name ? [`${name}|${source || (tag === "item" ? "DMG" : "PHB")}`] : [];
     }
-    const target = reprintTarget(row, value);
+    const target = reprintTarget(row.identity.kind, value);
     return target ? [`${target.name}|${target.source}`] : [];
   });
   return { source: row.identity.source, reprintedAs };
@@ -538,7 +543,7 @@ export function readPcOptionPrintings(inputs: PcCatalogInputs, filter: SourceFil
     if (printings.has(key)) continue;
     printings.set(key, {
       key, kind, name: displayName(name), source, kept: kept.has(key),
-      reprints: asArray(input.raw.reprintedAs).flatMap(value => reprintTarget(input, value)?.key ?? []),
+      reprints: reprintKeys(input.identity.kind, input.raw.reprintedAs),
       ...(kind === "lineage" && input.parent ? { species: input.parent.name } : {}),
     });
   }

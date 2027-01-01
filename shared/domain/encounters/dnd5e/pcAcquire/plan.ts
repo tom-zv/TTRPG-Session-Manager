@@ -148,14 +148,15 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     : heldCount(target.id, pcGrantClassId(option.kind, target.kind, grantClass));
   const seen = new Map<number, number>();
   const pairTargets = new Set<number>();
-  const addFeature = (target: { id: number; name: string; kind: PcCatalogKind; repeatable?: boolean; once?: boolean }, level: number | undefined, choice?: string, copy = 1) => {
+  const addFeature = (target: { id: number; name: string; kind: PcCatalogKind; repeatable?: boolean; once?: boolean; printings?: number[] }, level: number | undefined, choice?: string, copy = 1) => {
     // A pick is released by its owner and choice. Another answer's copy cannot satisfy it.
     let detail: string;
     let present: boolean;
     if (choice !== undefined) {
       detail = pcPickDetail(choice, target.id, copy);
-      present = build.features.filter(feature => feature.source.catalogId === target.id
-        && feature.from?.choice === choice && feature.from.ref === owner).length >= copy
+      // Another printing of the target held for this choice is the pick already.
+      present = build.features.filter(({ source: { catalogId }, from }) => (catalogId === target.id
+        || (catalogId !== undefined && target.printings?.includes(catalogId))) && from?.choice === choice && from.ref === owner).length >= copy
         // One feat for every species, background and feature that names it, unless it can repeat.
         || (target.once === true && (copy > 1 || pcHoldsSharedFeat(build, target.id)));
       // A printed feature or its replacement, or an armor model: a copy held from before it was a choice counts, so
@@ -178,7 +179,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     });
   };
   /** A feature's pick of another one the choice lists and shows, or takes by family. Its level is the choice's, else the parent's own. */
-  const addFeaturePick = (choice: PcCatalogChoice, target: { id: number; name: string; kind: PcCatalogKind; hidden?: boolean; repeatable?: boolean }, copy?: number) => {
+  const addFeaturePick = (choice: PcCatalogChoice, target: { id: number; name: string; kind: PcCatalogKind; hidden?: boolean; repeatable?: boolean; printings?: number[] }, copy?: number) => {
     if (target.hidden || target.id === option.id || !pcPickIsFeature(option.kind, target.kind)) return;
     addFeature({ ...target, once: target.kind === "feat" && !pcMayRepeat(target) }, choice.level ?? held?.level ?? option.level, choice.key, copy);
   };

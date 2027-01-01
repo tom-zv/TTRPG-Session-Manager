@@ -42,6 +42,11 @@ export interface PcCatalogLinkedOption extends PcCatalogOptionIdentity {
    * option), so it cannot be given to a character there. Absent when it can, and in every player read.
    */
   hidden?: true;
+  /**
+   * A choice's target only: the feats and optional features the import names as its other printings (`reprintedAs`,
+   * either way). A held answer to the choice that links one of them is an answer with this target.
+   */
+  printings?: number[];
   /** A feat that can be taken more than once, by its own `metadata.repeatable`. */
   repeatable?: true;
 }
