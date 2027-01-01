@@ -7,7 +7,7 @@ import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/roster
 import { expect, test, vi } from "vitest";
 import type { RowDataPacket } from "mysql2";
 import type { Socket } from "socket.io-client";
-import type { PcClassId, PcCondition, PcFeatureId, PcManualPoolId, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcRecoveryRule, PcCondition, PcFeatureId, PcManualPoolId, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent, OpeningHpChoice } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -167,6 +167,48 @@ test("legacy authority reads and recovers the earliest current running copy and 
   await other.apply(hp(1));
   await other.apply(await reviewed(other.id, "endCombat"));
   expect((await f.read()).vitals.currentHp).toBe(10);
+});
+
+test("hiding a class keeps the manual counter's rest and combat-start recovery visible without its catalog links", async () => {
+  const f = await fixture();
+  const { build } = await f.read();
+  const created = await asToken(f.http.post("/api/dnd5e/pc-options"), f.gm.token)
+    .send({ kind: "class", name: "Warden", description: "Private class notes.", placement: "global" }).expect(201);
+  const { id: catalogId } = created.body as { id: number };
+  const source = { name: "Warden", catalogId };
+  const classId = "warden" as PcClassId;
+  const id = "fragments" as PcManualPoolId;
+  const allowanceId = "restore" as PcManualPoolId;
+  const recovery: PcRecoveryRule[] = [
+    { on: "long", kind: "all" },
+    { on: "short", kind: "fixed", amount: 1, fromLevel: 15 },
+    { on: "short", kind: "optional", allowance: "restore", fromLevel: 15 },
+    { on: "initiative", kind: "fixed", amount: 1, whenEmpty: true, fromLevel: 15 },
+  ];
+  await withTransaction(dnd5ePool, db => storePcBuild(db, f.entityId, {
+    ...build, startingClassId: classId, levels: Array.from({ length: 15 }, (_, i) => ({ level: i + 1, classId, spells: [] })),
+    classes: [{ id: classId, origin: { ...source, choices: [] }, level: 15, hitDie: 10 }],
+    pools: [
+      { id, label: "Fragments", source, capacity: 4, resourceKey: "fragments", recovery },
+      { id: allowanceId, label: "Restore", source, capacity: 1, resourceKey: "restore", recovery: [{ on: "long", kind: "all" }] },
+    ],
+  }, 1));
+  await f.command({ kind: "spendPool", poolId: id, amount: 4, expected: (await f.read()).revisions }).expect(200);
+  await asToken(f.http.put(`/api/dnd5e/pc-options/${catalogId}/visibility`), f.gm.token).send({ hidden: true }).expect(200);
+  const empty = await f.read();
+  const counter = (sheet: PcSheet) => sheet.calculated.pools.find(pool => pool.id === id)!;
+  expect(empty.build.classes[0].origin.catalogId).toBeUndefined();
+  expect(empty.build.pools[0].source.catalogId).toBeUndefined();
+  expect(counter(empty).source.catalogId).toBeUndefined();
+  expect(counter(empty)).toMatchObject({ current: 0, recovery });
+  expect(empty.calculated.optionalRecoveries).toMatchObject([{ poolId: id, allowanceId, restores: 3 }]);
+  await f.command({ kind: "rest", rest: { kind: "short", completed: true }, expected: empty.revisions }).expect(200);
+  const rested = await f.read();
+  expect(counter(rested).current).toBe(1);
+  await f.command({ kind: "spendPool", poolId: id, amount: 1, expected: rested.revisions }).expect(200);
+  const board = await f.board("Valley");
+  await board.apply(addEntity(f.entityId), start);
+  expect(counter(await f.read())).toMatchObject({ current: 1, recovery });
 });
 
 test("Ever-Ready Shot offers one spent shot on each Start, never on a late arrival", async () => {

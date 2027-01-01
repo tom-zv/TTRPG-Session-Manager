@@ -17,7 +17,7 @@ import type {
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
-import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, pcFollowPreparation, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, pcActiveRecovery, pcFollowPreparation, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_ITEM_PICK_MARK } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
 import { paladinView } from "shared/domain/encounters/dnd5e/pcPaladin/state.js";
 import { markUnpublished } from "./pcSpellPrintings.js";
@@ -34,7 +34,7 @@ import { wizardBeastChoices } from "./wizardBeastModel.js";
 import { withWizardPages } from "./wizardVolumes.js";
 import { wizardSpellViews } from "shared/domain/encounters/dnd5e/pcWizard/state.js";
 import { pcSpellMarks, pcSpellRights } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
-import { recoveryOfferViews } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
+import { recoveryOfferViews, shortRestRecoveries } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { pcReplacedReferences } from "shared/domain/encounters/dnd5e/pcAcquire/classReplacements.js";
 import { readPcCatalogOption, readPcCatalogOptionStates, readPcGrantLinks, readVisiblePcOptionIds } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { playerOptionRecord } from "src/api/compendium/pcCatalog/playerOptionRecord.js";
@@ -464,6 +464,16 @@ export async function project(
   const project = workshop?.project;
   if (project?.itemId && !(await fetchArtificerItems(connection, context.campaignId, { ids: [project.itemId] })).length) {
     sheet.play = { ...sheet.play, artificer: { ...sheet.play.artificer!, project: { ...project, itemId: undefined } } };
+  }
+  // A hidden source can be the only link to the class that unlocks a manual counter's recovery.
+  // Resolve against the saved links, keeping the redacted sources on the view.
+  if (row.build?.pools.some(pool => !pool.scaling)) {
+    for (const held of row.build.pools) {
+      if (held.scaling || !held.recovery.some(rule => rule.fromLevel !== undefined)) continue;
+      const pool = sheet.calculated.pools.find(entry => entry.id === held.id);
+      if (pool) pool.recovery = pcActiveRecovery(held, row.build.classes, row.build.features);
+    }
+    sheet.calculated.optionalRecoveries = shortRestRecoveries(row.build, sheet.calculated.pools);
   }
   // Redaction can make a borrower and the granting feature look like the same source.
   if (row.build && sheet.play.offers?.length) {
