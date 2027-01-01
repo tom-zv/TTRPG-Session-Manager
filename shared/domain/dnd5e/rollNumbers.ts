@@ -1,4 +1,4 @@
-import { settledHit, type AttackCard, type HitCall, type HitCount, type HitQuestion, type HitReason } from "./hitNumbers.js";
+import { settledHit, weight, type AttackCard, type HitCall, type HitCount, type HitQuestion, type HitReason } from "./hitNumbers.js";
 import { once } from "./reasons.js";
 import { hitAmountText, isRollChange, type RollChange, type ChangeDice } from "./statChange.js";
 
@@ -17,9 +17,11 @@ export interface RollReason extends HitReason {
   rows: readonly RollChange[];
 }
 
-interface Part { group?: string; cover?: true; order?: number }
+interface Part { group?: string; copy?: number; cover?: true; order?: number }
 export interface RollCard extends AttackCard {
   own: number;
+  /** A tick can make a copy that lost before the choice the stronger one. */
+  before?: Pick<RollCard, "counts" | "lost">;
   counts: (HitCount & Part)[];
   calls: (HitCall & Part)[];
 }
@@ -34,19 +36,30 @@ export function applies(row: RollChange, { to, skill, ability, purpose, monk }: 
 
 /** Choices belong to this roll alone. Compare the amounts after selecting, including the bearer's own aura or cover. */
 export function withCalls(card: RollCard, ticked: readonly string[]): RollCard {
-  const lost = [...card.lost];
+  const base = card.before ?? card, lost = [...base.lost];
   const choices = card.calls.flatMap(({ when: _when, amount, ...call }) => amount !== undefined && ticked.includes(call.key) ? [{ ...call, amount }] : []);
   // Ticking a line does not make it the latest cast. Restore the board order before comparing equal amounts.
-  const parts = [...card.counts, ...choices];
+  const parts = [...base.counts, ...choices];
   if (choices.length) parts.sort((a, b) => (a.order ?? -1) - (b.order ?? -1));
-  const counts = once(parts, part => part.group ?? part, ({ amount }) =>
-    typeof amount === "number" ? amount : amount.count * (amount.sides + 1) / 2, ({ source }, why) => lost.push({ source, why }), part => part.order !== undefined);
-  return { ...card, counts, lost, total: counts.reduce((total, { amount }) => total + (typeof amount === "number" ? amount : 0), card.own),
+  // Rows of one copy add together. A group such as cover always chooses a single row.
+  const copies = new Map<string, RollCard["counts"]>();
+  for (const part of parts) {
+    const key = part.copy === undefined ? part.key : `${part.copy}:${part.group}`;
+    const rows = copies.get(key);
+    if (rows) rows.push(part);
+    else copies.set(key, [part]);
+  }
+  const counts = once([...copies.values()], rows => rows[0].group ?? rows,
+    rows => rows.reduce((sum, row) => sum + weight(row.amount), 0),
+    ([{ source }], why) => lost.push({ source, why }), rows => rows[0].order !== undefined).flat();
+  const before = card.calls.length && counts.length < parts.length ? { counts: base.counts, lost: base.lost } : undefined;
+  return { ...card, ...(before && { before }), counts, lost, total: counts.reduce((total, { amount }) => total + (typeof amount === "number" ? amount : 0), card.own),
     dice: counts.flatMap(({ amount }) => typeof amount === "number" ? [] : [amount]) };
 }
 
 export function withoutCover(card: RollCard) {
-  return withCalls({ ...card, counts: card.counts.filter(part => !part.cover), calls: card.calls.filter(part => !part.cover) }, []);
+  const { counts, lost } = card.before ?? card;
+  return withCalls({ ...card, before: undefined, lost, counts: counts.filter(part => !part.cover), calls: card.calls.filter(part => !part.cover) }, []);
 }
 
 /** Ranks are settled with training before asking for a number. An override includes the permanent terms. */
@@ -71,7 +84,7 @@ export function rollNumber(own: number, question: RollQuestion, reasons: readonl
       const key = `${i}.${j}`, same = row.group ?? row.rule ?? id;
       if (same && !groups.has(same)) groups.set(same, String(groups.size));
       const group = same && groups.get(same);
-      const part = { key, source, ...(reason.running && { order: i }), ...(group && { group }), ...(row.group === "cover" && { cover: true as const }) };
+      const part = { key, source, ...(reason.running && { order: i }), ...(group && { group }), ...(group && !row.group && rows.length > 1 && { copy: i }), ...(row.group === "cover" && { cover: true as const }) };
       if (amount === undefined || row.when) {
         const unknown = amount === undefined && (row.only?.proficient ? "+ proficiency if proficient without expertise" : hitAmountText(row.amount));
         card.calls.push({ ...part, ...(amount !== undefined && { amount }), when: [unknown, row.when].filter(Boolean).join(", ") });

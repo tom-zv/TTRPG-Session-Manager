@@ -135,7 +135,7 @@ export interface PcModifierInput {
 
 /** One active effect of a carried item. Unequipping or unattuning the row removes it. */
 export interface PcItemModifier {
-  /** The same linked item on two rows still provides one DC bonus. */
+  /** Two copies of the same linked item still give their bonuses only once. */
   itemId?: PcInventoryRow["itemId"];
   /** Restricts an active spell bonus without changing the catalog's generic effect. */
   castingItem?: PcCastingItem;

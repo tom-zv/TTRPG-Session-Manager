@@ -13,6 +13,15 @@ test("only a stronger nearby aura replaces the bearer's own, for this roll", () 
   expect(card.total).toBe(7);
 });
 
+test("a group still chooses just one row, even within one reason", () => {
+  const card = rollNumber(1, { to: "save", ability: "dex" }, [{ source: "Wall", id: "wall", rows: [
+    { kind: "add", to: "save", group: "cover", amount: 2 },
+    { kind: "add", to: "save", group: "cover", amount: 5, when: "three-quarters" },
+  ] }]);
+  expect(card.total).toBe(3);
+  expect(withCalls(card, [card.calls[0].key]).total).toBe(6);
+});
+
 test("checks, initiative, death and concentration each hear only their own rows", () => {
   const rows: RollChange[] = [
     { kind: "add", to: "check", amount: { count: 1, sides: 4 }, only: { skills: ["stealth"] } },

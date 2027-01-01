@@ -105,7 +105,7 @@ function reaches({ with: kinds, abilities, reach, types }: HitLimits, reason: Hi
 }
 
 /** Dice weigh their average. */
-const weight = (amount: number | ChangeDice) => typeof amount === "number" ? amount : amount.count * (amount.sides + 1) / 2;
+export const weight = (amount: number | ChangeDice) => typeof amount === "number" ? amount : amount.count * (amount.sides + 1) / 2;
 const isNumber = (amount: number | ChangeDice): amount is number => typeof amount === "number";
 const isDice = (amount: number | ChangeDice): amount is ChangeDice => typeof amount !== "number";
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);

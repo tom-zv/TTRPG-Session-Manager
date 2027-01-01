@@ -9,11 +9,26 @@ import type { PcBoardChanges } from "./pcArmor.js";
 import type { PcHitContext } from "./pcHits.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 
+/** One reason per physical copy, with its own rows. A second copy competes by catalog ID or name. */
+export function itemRolls(modifiers: readonly PcItemModifier[], accepts: (effect: RollChange, modifier: PcItemModifier) => boolean): RollReason[] {
+  const copies = new Map<string, { source: string; id: string; rows: RollChange[] }>();
+  for (const modifier of modifiers) {
+    const { effect, item, rowId, itemId, featureId } = modifier;
+    if (!isRollChange(effect) || !accepts(effect, modifier)) continue;
+    const key = `${rowId} ${featureId ?? ""}`;
+    const id = featureId ? `feature:${featureId}` : itemId ? `item:#${itemId}` : `item:${item.trim().toLowerCase()}`;
+    const copy = copies.get(key) ?? { source: item, id, rows: [] };
+    copy.rows.push(effect);
+    copies.set(key, copy);
+  }
+  return [...copies.values()];
+}
+
 /** Read each choice and amount on the body wearing the items. A neighbour receives a number, never a reference to their own Charisma. */
 export function heldRolls({ changes = [] }: PcVitalEffects, modifiers: readonly PcItemModifier[], items: readonly PcInventoryRow[],
   { abilities, proficiency }: PcHitContext): RollReason[] {
   const attuned = items.filter(item => item.copy?.attuned).length;
-  const reasons = changes.flatMap(({ source, id, choices, rows }) => {
+  const reasons: RollReason[] = changes.flatMap(({ source, id, choices, rows }) => {
     const held = rows.filter(isRollChange).flatMap((row): RollChange[] => {
       const picked = row.only?.picked;
       if (!picked) return [row];
@@ -23,12 +38,7 @@ export function heldRolls({ changes = [] }: PcVitalEffects, modifiers: readonly 
     });
     return held.length ? [{ source, id, rows: held }] : [];
   });
-  for (const { effect, item, rowId, featureId } of modifiers) {
-    if (!isRollChange(effect) || effect.to === "dc") continue;
-    const linked = items.find(row => row.rowId === rowId)?.itemId;
-    reasons.push({ source: item, id: featureId ? `feature:${featureId}` : linked ? `item:#${linked}` : `item:${item.trim().toLowerCase()}`,
-      rows: [effect] });
-  }
+  reasons.push(...itemRolls(modifiers, effect => effect.to !== "dc"));
   return reasons.map(reason => ({ ...reason, rows: reason.rows.map(row => {
     if (row.rank) return row;
     const amount = settledHit(row.amount, of => of === "proficiency" ? proficiency : of === "classLevel" ? 0 : abilities[of], {});

@@ -49,12 +49,18 @@ type Viewer = { campaignId: number; isGm: boolean; userId?: number };
 
 /** Only the table knows who is in range. No private equipment, choices or name of the owner goes with a line. */
 export function outward(reasons: readonly HitReason[], name: string, disguised: boolean): BoardChange[] {
-  return reasons.flatMap(({ source, rows, id }) => rows.flatMap((row): BoardChange[] => {
-    if (!("reach" in row) || !row.reach || row.kind !== "add") return [];
-    const when = [`within ${row.reach} ft of ${name}`, row.when].filter(Boolean).join(", ");
-    const label = disguised ? name : `${source} (${name})`;
-    return [{ source: label, id: "rule" in row && row.rule || id || source, rows: [{ ...row, when }] }];
-  }));
+  return reasons.flatMap(({ source, rows, id }) => {
+    const lines = new Map<string, BoardChange>();
+    for (const row of rows) {
+      if (!("reach" in row) || !row.reach || row.kind !== "add") continue;
+      const when = [`within ${row.reach} ft of ${name}`, row.when].filter(Boolean).join(", ");
+      const key = "rule" in row && row.rule || id || source;
+      const line: BoardChange = lines.get(key) ?? { source: disguised ? name : `${source} (${name})`, id: key, rows: [] };
+      line.rows.push({ ...row, when });
+      lines.set(key, line);
+    }
+    return [...lines.values()];
+  });
 }
 
 /** Read the sheets in one batch. A bearer is calculated before any lines from other creatures are considered. */

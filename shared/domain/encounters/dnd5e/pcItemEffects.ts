@@ -1,5 +1,5 @@
 import { sameJson } from "shared/domain/sameJson.js";
-import { isArmorChange, isHitChange } from "shared/domain/dnd5e/statChange.js";
+import { isArmorChange, isHitChange, isRollChange } from "shared/domain/dnd5e/statChange.js";
 import type { ItemEffect, ItemEffectRequirement, ItemSpellCost, ItemWielder } from "shared/domain/dnd5e/item.js";
 import type {
   PcAbility, PcAttack, PcAttackId, PcBuild, PcCalculatedSheet, PcInventoryRow, PcItemModifier, PcItemPoolId, PcItemSpell,
@@ -88,7 +88,7 @@ export function projectItemEffects(
       if (castingItem && !castingItemActive(row, build?.classes ?? [])) continue;
       if (effect.kind === "spell") projection.spells.push({ row, effect });
       else projection.modifiers.push({ rowId: row.rowId, item: row.name, effect,
-        ...(effect.kind === "add" && effect.to === "dc" && row.itemId && { itemId: row.itemId }), ...(castingItem && { castingItem }) });
+        ...(isRollChange(effect) && row.itemId && { itemId: row.itemId }), ...(castingItem && { castingItem }) });
     }
   }
   projection.modifiers.push(...pcItemPickModifiers(picks));

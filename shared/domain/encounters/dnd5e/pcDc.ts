@@ -1,6 +1,7 @@
 import type { PcAbility, PcBuild, PcCalculatedSheet, PcClass, PcSpellSource } from "shared/DTO/pcSheets/types.js";
-import { rollNumber, type RollReason } from "shared/domain/dnd5e/rollNumbers.js";
+import { rollNumber } from "shared/domain/dnd5e/rollNumbers.js";
 import { castingItemReaches } from "./pcCastingItems.js";
+import { itemRolls } from "./pcRolls.js";
 import { classCasting } from "./pcClassRules.js";
 
 export type DcNumbers = Pick<PcCalculatedSheet, "abilities" | "proficiency" | "itemModifiers"> & Partial<Pick<PcCalculatedSheet, "rolls">>;
@@ -15,9 +16,7 @@ interface DcSource {
 
 /** Which item rows speak to this caster is separate from eligibility to wear the item. */
 export function pcDc({ abilities, proficiency, itemModifiers, rolls = [] }: DcNumbers, { ability, caster, override, adjustment = 0, spell, monk }: DcSource) {
-  const items: RollReason[] = itemModifiers.flatMap(({ effect, castingItem, item, itemId, featureId }) =>
-    effect.kind === "add" && effect.to === "dc" && castingItemReaches(castingItem, caster)
-      ? [{ source: item, id: featureId ? `feature:${featureId}` : itemId ? `item:#${itemId}` : `item:${item.trim().toLowerCase()}`, rows: [effect] }] : []);
+  const items = itemRolls(itemModifiers, (effect, { castingItem }) => effect.to === "dc" && castingItemReaches(castingItem, caster));
   const purpose = spell ? caster?.origin.name === "Druid" ? "druid" : "spell" : undefined;
   const base = override ?? 8 + proficiency + (ability ? abilities[ability].modifier : 0) + adjustment;
   return rollNumber(base, { to: "dc", ability, purpose, monk, typed: override !== undefined },

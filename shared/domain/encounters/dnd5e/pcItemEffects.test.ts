@@ -1,3 +1,5 @@
+import { withCalls } from "shared/domain/dnd5e/rollNumbers.js";
+import { pcDc } from "./pcDc.js";
 import { spellAttackBonus, weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { describe, expect, test } from "vitest";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
@@ -206,6 +208,24 @@ describe("ability scores, saves and checks", () => {
     expect(initiative.total).toBe(3);
     expect(passivePerception.total).toBe(12);
   });
+});
+
+test("one copy gives all its rows even when only the other copy's conditional line is chosen", () => {
+  const stone = worn("Stone", [
+    { kind: "add", to: "check", amount: 1 }, { kind: "add", to: "initiative", amount: 2 },
+    { kind: "add", to: "save", amount: 1 }, { kind: "add", to: "save", amount: 2, only: { abilities: ["con"] } },
+    { kind: "add", to: "save", amount: 4, when: "against disarming" },
+    { kind: "add", to: "dc", amount: 1 }, { kind: "add", to: "dc", amount: 2, only: { purpose: "spell" } },
+  ], { itemId: 11 });
+  const sheet = calculate([stone, { ...stone, rowId: "second", name: "Another" }]);
+  expect(sheet.initiative.total).toBe(2 + 1 + 2);
+  expect(pcDc(sheet, { spell: true }).total).toBe(8 + 3 + 1 + 2);
+  const { card } = sheet.saves.con;
+  expect(card.total).toBe(1 + 1 + 2);
+  const chosen = withCalls(card, [card.calls[1].key]);
+  expect(chosen.total).toBe(card.total + 4);
+  expect(chosen.counts.map(row => row.source)).toEqual(["Another", "Another", "Another"]);
+  expect(withCalls(card, card.calls.map(row => row.key)).total).toBe(chosen.total);
 });
 
 describe("what makes an effect apply", () => {
