@@ -17,6 +17,7 @@ import { LevelTable } from "./LevelTable.js";
 import { keyFacts } from "./optionFacts.js";
 import { mayHaveSpellList, optionPage, ownFeature, type LevelGroup, type PageBlock, type PageLine } from "./optionPageModel.js";
 import { OptionName } from "./OptionName.js";
+import { answerText } from "../answerText.js";
 import styles from "./OptionReader.module.css";
 
 type Reader = { detail: PcCatalogOptionDetail; catalog: PcCatalogAdapter };
@@ -72,7 +73,7 @@ export function OptionReader({ detail, catalog }: Reader) {
       {(detail.kind === "species" || detail.kind === "lineage") && <Children catalog={catalog} parent={detail} kind="lineage" title="Lineages" named={page.lineages} />}
       {mayHaveSpellList(detail) && <SpellList key={detail.id} catalog={catalog} id={detail.id} />}
       {detail.metadata.uses?.map(use => (
-        <Part key={use.key} title={use.name} mark={<span className={styles.meta}>{["Use in a fight", use.timing, ...termsOfUse(use)].filter(Boolean).join(" · ")}</span>}>
+        <Part key={use.key} title={use.name} mark={<span className={styles.meta}>{["Use in a fight", use.branch && `Only with ${answerText(use, detail.metadata)}`, use.timing, ...termsOfUse(use)].filter(Boolean).join(" · ")}</span>}>
           <UseRulesLines rules={use} owner="feature" className={[detail, detail.parent].find(option => option?.kind === "class")?.name} />
         </Part>
       ))}

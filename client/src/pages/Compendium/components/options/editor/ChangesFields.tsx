@@ -7,17 +7,9 @@ import { useEditorState } from "../../sheetEditor/SheetEditContext.js";
 import { RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
 import { Group } from "./EditorParts.js";
 import { optionHost } from "./model/changeHosts.js";
-import type { OptionDraft } from "./model/optionDraft.js";
+import { answerText } from "../answerText.js";
 import { useOptionEdit } from "./OptionEditContext.js";
 import styles from "./OptionEditor.module.css";
-
-type Entry = NonNullable<OptionDraft["changes"]>[number];
-
-/** The answer that a change belongs to, by its names. */
-function answerText({ branch }: Entry, { groups = [] }: OptionDraft): string | undefined {
-  const group = branch && groups.find(({ id }) => id === branch.groupId);
-  return branch && (group?.alternatives.find(({ id }) => id === branch.alternativeId)?.label ?? branch.alternativeId);
-}
 
 /** One row, checked when it is done. The answer that it belongs to stays with it. */
 function ChangeEditor({ index }: { index?: number }) {
