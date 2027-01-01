@@ -68,6 +68,23 @@ test('a sustained shrink keeps the pre-drop set while old small dumps expire and
   expect(await backupStatus(directory)).not.toMatch(/under half/);
 });
 
+test('after a long shutdown the size warning runs for six UTC months from the first small backup', async () => {
+  const file = (date: string) => backupSetPaths(directory, new Date(date)).complete;
+  const good = file('2026-12-25');
+  await writeFile(good, dump.repeat(4));
+  await writeFile(file('2027-07-10'), dump);
+  expect(await backupStatus(directory)).toMatch(/under half/);
+
+  vi.setSystemTime(new Date('2027-12-31'));
+  await writeFile(file('2027-12-31'), dump);
+  expect(await backupStatus(directory)).toMatch(/under half/);
+  vi.setSystemTime(new Date('2028-01-01'));
+  await writeFile(file('2028-01-01'), dump);
+  await pruneBackupSets(directory, 1);
+  expect(await backupStatus(directory)).not.toMatch(/under half/);
+  expect(await fs.readFile(good, 'utf8')).toBe(dump.repeat(4));
+});
+
 test('a future timestamp cannot displace monthly history or hide the actual age in either directory', async () => {
   vi.setSystemTime(day(51));
   const monthly = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(2027, -i, 0)));
@@ -193,11 +210,18 @@ test('a set pruned during listing does not hide the remaining set or cause a war
   expect(status).not.toContain(path.basename(gone));
 });
 
-test('a failed inspection stops pruning before any backup is deleted', async () => {
-  for (const date of [1, 2, 3]) await writeFile(backupSetPaths(directory, day(date)).complete, dump);
-  const before = await readdir(directory);
-  vi.spyOn(fs, 'lstat').mockRejectedValueOnce(Object.assign(new Error('read failed'), { code: 'EIO' }));
-
-  await expect(pruneBackupSets(directory, 1)).rejects.toMatchObject({ code: 'EIO' });
-  expect(await readdir(directory)).toEqual(before);
+test('a metadata error skips only that set and leaves it on disk when other backups expire', async () => {
+  const [unreadable, expired, newest] = [1, 2, 3].map(date => backupSetPaths(directory, day(date)).complete);
+  for (const file of [unreadable, expired, newest]) await writeFile(file, dump);
+  const lstat = fs.lstat;
+  vi.spyOn(fs, 'lstat').mockImplementation(async (file, options) => {
+    if (file === unreadable) throw Object.assign(new Error('metadata unavailable'), { code: 'EIO' });
+    return lstat(file, options);
+  });
+  const status = await backupStatus(directory);
+  expect(status).toContain(path.basename(unreadable));
+  expect(status).toContain('metadata unavailable');
+  expect(status).toContain(newest);
+  expect(await pruneBackupSets(directory, 1)).toEqual([expired]);
+  expect(await fs.readFile(unreadable, 'utf8')).toBe(dump);
 });

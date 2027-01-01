@@ -33,15 +33,15 @@ async function fileNames(directory: string): Promise<string[]> {
 
 /** Inspect only the tail, even for a very large dump. A footer does not guarantee restorable SQL. */
 async function inspectDump(file: string): Promise<{ size: number } | { problem: string }> {
-  const stats = await fs.lstat(file);
-  if (!stats.isFile()) return { problem: 'not a regular file' };
-  if (!stats.size) return { problem: 'empty file' };
   try {
+    const stats = await fs.lstat(file);
+    if (!stats.isFile()) return { problem: 'not a regular file' };
+    if (!stats.size) return { problem: 'empty file' };
     return await hasClosingLine(file, stats.size)
       ? { size: stats.size }
       : { problem: 'missing final -- Dump completed line' };
   } catch (error) {
-    // Metadata failures above still stop pruning. An unreadable tail only excludes this file.
+    // Listing quietly skips a concurrent removal and reports other errors against this file.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw error;
     return { problem: `cannot read dump: ${error instanceof Error ? error.message : String(error)}` };
   }
@@ -128,11 +128,12 @@ function sizeDrops(sets: BackupSet[]) {
     largestNewer = Math.max(largestNewer, sets[i - 1].size);
     if (sets[i].size <= largestNewer * 2) continue;
     protectedSets.add(sets[i]);
-    // Age the warning out, never the last good copy.
-    if (monthOf(sets[0]) - monthOf(sets[i]) <= MONTHS_KEPT) {
-      warning ??= i === 1
-        ? 'The newest backup is under half the size of the one before. Older sets are kept. Check the database.'
-        : 'Backups are still under half their earlier size. Older sets are kept. Check the database.';
+    // Count from the first surviving small dump. The preceding backup may predate a long shutdown.
+    if (!warning && monthOf(sets[0]) - monthOf(sets[i - 1]) < MONTHS_KEPT) {
+      const change = i === 1
+        ? 'The newest backup is under half the size of the one before.'
+        : 'Backups are still under half their earlier size.';
+      warning = `${change} The backup just before the drop is protected. Check the database.`;
     }
   }
   return { protectedSets, warning };
