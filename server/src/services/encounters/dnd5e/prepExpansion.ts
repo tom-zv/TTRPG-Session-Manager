@@ -74,7 +74,7 @@ async function loadTemplates(db: SqlExecutor, encounterId: number, ids: Set<numb
   const rows = await readPrepTemplates(db, encounter.campaign_id);
   return new Map(rows.filter(row => ids.has(row.templateId)).map(row => {
     const { templateId, role, hp, hpFormula, name, dexterity, printedInitiative, partyMember } = row;
-    return [templateId, { role, hp, hpFormula, name, partyMember, printedInitiative, dexterity: knownScore(dexterity) }];
+    return [templateId, { role, hp, hpFormula, name, partyMember, printedInitiative, numbers: undefined, dexterity: knownScore(dexterity) }];
   }));
 }
 
@@ -106,7 +106,7 @@ async function planPrep(
   // Dexterity after they leave the party list or the catalog.
   const templates = await loadTemplates(db, state.id, new Set(additions.map(pick => pick.templateId)));
   const present = await getCombatProfiles([...new Set(draft.entityStates.map(member => member.templateId))], db);
-  const facts = new Map([...templates, ...present.map(({ id, role, name, printedInitiative, dexterity }) => [id, { role, name, printedInitiative, dexterity: dexterity ?? null }] as const)]);
+  const facts = new Map([...templates, ...present.map(({ id, role, name, printedInitiative, dexterity, numbers }) => [id, { role, name, printedInitiative, numbers, dexterity: dexterity ?? null }] as const)]);
   const events: DnD5eEncounterEvent[] = [];
   function apply(values: ResolvedRosterChange) {
     const event = { type: "rosterChange", values } as const;

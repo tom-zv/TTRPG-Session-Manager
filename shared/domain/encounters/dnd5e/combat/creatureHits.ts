@@ -16,9 +16,27 @@ export function printedKinds(text: string): AttackKind[] {
   return /\bspell attack\b/i.test(text) ? all.filter(isSpellKind) : /\bweapon attack\b/i.test(text) ? all.filter(kind => !isSpellKind(kind)) : all;
 }
 
+const PROFICIENCY = /^\+?(\d+)$/, RATING = /^(\d+)(?:\/\d+)?$/;
+
+/** The numbers of a creature, from its stat block. Its Proficiency Bonus goes by its Challenge Rating. Undefined where the block does not say. */
+export const creatureNumber = ({ abilityScores, cr, printedDetails }: CreatureNumbers): HitQuestion["number"] => of => {
+  if (of === "classLevel") return undefined;
+  if (of !== "proficiency") {
+    const score = abilityScores?.[of];
+    return score == null || !Number.isFinite(score) ? undefined : scoreModifier(score);
+  }
+  const line = printedDetails?.proficiencyBonus?.trim();
+  if (line) {
+    const printed = PROFICIENCY.exec(line);
+    return printed ? Number(printed[1]) : undefined;
+  }
+  const rating = RATING.exec(cr?.trim() ?? "");
+  return rating ? 2 + Math.floor(Math.max(0, (cr!.includes("/") ? 0 : Number(rating[1])) - 1) / 4) : undefined;
+};
+export type CreatureNumbers = { abilityScores?: Partial<DnD5eEntityDetails["abilityScores"]> } & Pick<DnD5eEntityDetails, "cr" | "printedDetails">;
+
 /** The question about one attack of a creature. Its text names no ability, and its printed numbers are the base. */
-export const creatureQuestion = ({ abilityScores }: Pick<DnD5eEntityDetails, "abilityScores">, reasons: readonly HitReason[], kinds: readonly AttackKind[]): HitQuestion => ({
+export const creatureQuestion = (creature: CreatureNumbers, reasons: readonly HitReason[], kinds: readonly AttackKind[]): HitQuestion => ({
   attack: { id: "printed", with: kinds, abilities: ABILITY_KEYS }, reasons,
-  // An effect holds settled numbers.
-  number: of => of === "proficiency" || of === "classLevel" ? 0 : scoreModifier(abilityScores[of]) ?? 0,
+  number: creatureNumber(creature),
 });

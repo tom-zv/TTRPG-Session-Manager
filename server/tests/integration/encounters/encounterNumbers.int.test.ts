@@ -1,12 +1,13 @@
 import { knight } from "shared/domain/encounters/dnd5e/pcPaladin/fixtures.testSupport.js";
+import { pcChangeMark } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import { expect, test, vi } from "vitest";
 import type { EncounterNumbers } from "shared/DTO/encounterNumbers.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { LifecycleReview } from "shared/domain/encounters/dnd5e/lifecycle.js";
-import type { StatChange } from "shared/domain/dnd5e/statChange.js";
+import type { ArmorAdd, StatChange } from "shared/domain/dnd5e/statChange.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import { addEntity, removeEntity } from "../../fixtures/encounters.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
@@ -16,12 +17,12 @@ import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.j
 import { startSocketServer, waitForEvent } from "../../support/socket.js";
 
 /** Lin (0) of the player, Orin (1) of nobody at the table, and a Skulk (2), in a running fight. */
-async function table() {
+async function table(charisma = 10) {
   const { gm, player, campaign, send, createEntity, createItem, joinParty } = await createCompendium();
   const scope = `?campaignId=${campaign.id}`;
   const stranger = await createPlayer();
   const member = async (name: string) => {
-    const id = (await createEntity(name, { role: "pc" })).templateId;
+    const id = (await createEntity(name, { role: "pc", abilityScores: { str: 10, dex: 12, con: 12, int: 10, wis: 10, cha: name === "Orin" ? charisma : 10 } })).templateId;
     await joinParty(id);
     return id;
   };
@@ -296,6 +297,22 @@ test("a nearby Paladin grants a choice, once per bearer, only while able and in 
   expect(await calls()).toHaveLength(1);
   await board.send({ type: "setHidden", values: { targetId: 1, hidden: true } });
   expect(await calls()).toEqual([]);
+});
+
+test("Armor Class for those nearby is the number of its bearer, or a question, and once only", async () => {
+  const { gm, numbers, sheet, give, orin } = await table(16);
+  const build = { ...knight().build, armor: { ...knight().build.armor, manual: null } }, row: ArmorAdd = { kind: "add", to: "ac", amount: { of: "cha" }, reach: 10 };
+  build.features.push({ id: "ward" as PcFeature["id"], name: "Warding", category: "feat", choices: [], paragraphs: [], source: { name: "Warding", catalogId: 99, applied: [pcChangeMark(row)] } });
+  await withTransaction(dnd5ePool, db => storePcBuild(db, orin, build, 1));
+  const [lin, own] = (await numbers(gm.token)).map(entry => entry.card);
+  expect([own!.counts, own!.calls]).toEqual([[{ source: "Warding", amount: 3 }], []]);
+  expect(lin!.calls).toEqual([{ source: "Warding (Orin)", amount: 3, when: "within 10 ft of Orin" }]);
+  expect((await sheet()).calculated.ac.card.calls).toEqual(lin!.calls);
+
+  // Of a creature whose Proficiency Bonus nobody wrote down the table is asked, and never for the reader's own.
+  await give("Gloom", 2, { ...row, amount: { of: "proficiency" } });
+  const asked = (await numbers())[0].card!.calls.find(part => part.source.startsWith("Gloom"));
+  expect(asked).toEqual({ source: "Gloom (Skulk)", when: "plus Proficiency Bonus of Skulk, within 10 ft of Skulk" });
 });
 
 test("the GM alone reads which copy of a character the sheet belongs to", async () => {

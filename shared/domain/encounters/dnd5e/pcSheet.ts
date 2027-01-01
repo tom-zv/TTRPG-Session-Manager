@@ -55,7 +55,7 @@ import { pcClassPreparations, pcPreparationViews } from "./pcClassPreparations.j
 import { arcaneRecoveryUses, extraPrepared, volumePreparations, wizardVolumeBuild, wizardVolumePlay } from "./pcWizard/volumes.js";
 import { reconcileWizards, wizardSpellViews } from "./pcWizard/state.js";
 import { pcWornRows } from "./pcTypedArmor.js";
-import { pcArmorClass, type PcArmorBody, type PcBoardChanges } from "./pcArmor.js";
+import { pcArmorAuras, pcArmorClass, type PcArmorBody, type PcBoardChanges } from "./pcArmor.js";
 import { extraMonkWeapons } from "./pcMonk/kensei.js";
 import { reconcileMonk } from "./pcMonk/state.js";
 import { availableBrewPools } from "./pcMonk/brewing.js";
@@ -400,7 +400,7 @@ export function calculatePcSheet(
     + pcItemMaximum(build, itemModifiers).reduce((sum, { amount }) => sum + amount, 0);
   const jack = pcJackOfAllTrades(build, effects);
   const attuned = items.filter(item => item.copy?.attuned).length;
-  const rolls = heldRolls(effects, itemModifiers, items, { abilities: modifiers, proficiency });
+  const rolls = heldRolls(effects, itemModifiers, items, build, { abilities: modifiers, proficiency });
   const totalFor = (ability: PcAbility, old: string | undefined, input: PcModifierInput | undefined, rank: PcRank | undefined,
     to: "save" | "check" | "initiative", skill?: PcSkill) =>
     calculatePcModifier(ability, scores[ability], proficiency, { totalOverride: old, ...input }, rank, { to, ability, skill }, rolls);
@@ -437,6 +437,7 @@ export function calculatePcSheet(
     plain: forUnarmed, dedicated: extraMonkWeapons(build, items, pcDedicatedRow(build, items, effects.weaponRules ?? new Set())?.rowId),
   }) : [];
   const hitContext: PcHitContext = { abilities: modifiers, proficiency };
+  const armorAuras = pcArmorAuras(effects, wornRows, hitContext);
   for (const { row, gear } of monkEquipment(items).active) if (gear.kind === "belt") rolls.push({ source: row.name, id: "dragonhide-belt",
     rows: [{ kind: "add", to: "dc", amount: gear.bonus, only: { purpose: "monk" } }] });
   const numbers = { abilities, proficiency, level, itemModifiers, rolls: [...rolls, ...rollReasons(board?.changes ?? [])] };
@@ -485,7 +486,7 @@ export function calculatePcSheet(
   });
   const limit = pcAttunementLimit(build);
   return {
-    level, proficiency, derivedProficiency, abilities, skills, saves, checks, rolls,
+    level, proficiency, derivedProficiency, abilities, skills, saves, checks, rolls, ...(armorAuras.length && { armorAuras }),
     death: rollNumber(0, { to: "save", purpose: "death" }, rolls), concentration: saves.con.card,
     ...(paladinOf(build)?.traits.coil && { creatureType: "undead" as const }),
     ...(untrainedArmor && { untrainedArmor }),

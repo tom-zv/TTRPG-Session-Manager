@@ -20,7 +20,7 @@ export function pcDc({ abilities, proficiency, itemModifiers, rolls = [] }: DcNu
   const purpose = spell ? caster?.origin.name === "Druid" ? "druid" : "spell" : undefined;
   const base = override ?? 8 + proficiency + (ability ? abilities[ability].modifier : 0) + adjustment;
   return rollNumber(base, { to: "dc", ability, purpose, monk, typed: override !== undefined },
-    [...items, ...rolls], of => of === "proficiency" ? proficiency : of === "classLevel" ? caster?.level ?? 0 : abilities[of].modifier);
+    [...items, ...rolls], of => of === "proficiency" ? proficiency : of === "classLevel" ? caster?.level : abilities[of].modifier);
 }
 
 /** A spell override belongs to that spell alone. A list or companion never borrows its first spell's number. */

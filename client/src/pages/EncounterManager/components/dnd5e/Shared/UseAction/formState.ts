@@ -21,7 +21,7 @@ import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/pri
 import { castingFeatures, isCountedAlready, useNotes as notesOn, type NotedMember } from "shared/domain/encounters/dnd5e/useAction/notes.js";
 import { isForWeapon, hitsOfUse, type DealtResult, type UseHitter } from "shared/domain/encounters/dnd5e/useAction/hits.js";
 import { creatureQuestion, printedKinds } from "shared/domain/encounters/dnd5e/combat/creatureHits.js";
-import { spellAttackId } from "shared/domain/encounters/dnd5e/pcHits.js";
+import { sheetNumber, spellAttackId } from "shared/domain/encounters/dnd5e/pcHits.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { reachesNow } from "shared/domain/encounters/dnd5e/useAction/later.js";
 import { allows, appliesDirectly, effectAt, extraAt, gets, isConditional, isDerived, isFriend, ownSteps, partOf, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -135,9 +135,9 @@ function attackNow(props: FormProps, bound: BoundUse) {
 function hitterOf(props: FormProps, bound: BoundUse, isSpell: boolean): UseHitter | undefined {
   const { actor, sheet, reasonsOf = sheet, pick } = props;
   if (reasonsOf) {
-    const { abilities, proficiency, hits } = reasonsOf.calculated;
+    const { hits } = reasonsOf.calculated;
     const copies = copiesOf(props, bound), known = unique(copies.flatMap(({ ability }) => ability ?? [])), [copy] = copies;
-    return { reasons: hits, number: of => of === "proficiency" ? proficiency : of === "classLevel" ? 0 : abilities[of].modifier,
+    return { reasons: hits, number: sheetNumber(reasonsOf.calculated),
       abilities: known.length ? known : ABILITY_KEYS, isSpell, ...(copies.length === 1 && { id: spellAttackId(copy.sourceId, copy.id) }), ...(isSpell && bound.attack !== undefined && { told: true as const }) };
   }
   if (!actor.hits?.length) return undefined;

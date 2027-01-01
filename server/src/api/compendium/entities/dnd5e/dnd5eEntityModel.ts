@@ -1,3 +1,4 @@
+import type { CreatureNumbers } from "shared/domain/encounters/dnd5e/combat/creatureHits.js";
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import {
@@ -727,6 +728,8 @@ export type EntityCombatProfile = EntityControllers & {
   /** Null or absent when no score is known. Decides which creature may roll for a shared turn. */
   dexterity?: number | null;
   printedInitiative?: string;
+  /** What an amount that goes by the creature's own numbers is worked out from. */
+  numbers?: CreatureNumbers;
 };
 
 /** A stored ability score, or null where the JSON holds none. */
@@ -741,7 +744,7 @@ export function printedInitiative(details: unknown) {
 export async function getCombatProfiles(ids: number[], db: SqlExecutor = dnd5ePool): Promise<EntityCombatProfile[]> {
   if (!ids.length) return [];
   const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT e.id, c.name, e.hp, e.current_hp, e.role, e.settings, e.ability_scores, e.printed_details, c.controller_revision, ${CONTROLLER_IDS_SELECT} AS controller_user_ids
+    `SELECT e.id, c.name, e.hp, e.current_hp, e.role, e.settings, e.ability_scores, e.cr, e.printed_details, c.controller_revision, ${CONTROLLER_IDS_SELECT} AS controller_user_ids
      FROM dnd5e.entities e
      JOIN core.entities c ON c.id = e.id
      WHERE e.id IN (${ids.map(() => "?").join(",")})`, ids,
@@ -755,6 +758,7 @@ export async function getCombatProfiles(ids: number[], db: SqlExecutor = dnd5ePo
     settings: readJsonObjectColumn(row.settings),
     printedInitiative: printedInitiative(row.printed_details),
     dexterity: knownScore(readJsonObjectColumn(row.ability_scores).dex),
+    numbers: { abilityScores: readJsonObjectColumn(row.ability_scores), cr: row.cr ?? undefined, printedDetails: readJsonObjectColumn(row.printed_details) },
     controllerRevision: row.controller_revision,
     controllerUserIds: readJsonNumberArrayColumn(row.controller_user_ids),
   }));
@@ -769,7 +773,7 @@ export async function getDamageRules(ids: number[], db: SqlExecutor): Promise<Ma
   const list = ids.map(() => "?").join(",");
   // Include the template inputs needed for the sheet calculation, without loading prose, spells or actions.
   const [entities] = await db.execute<(RowDataPacket & DnD5eEntityDB)[]>(
-    `SELECT e.id, c.name, c.created_at, e.role, e.hp, e.ac, e.printed_details, e.speeds, e.size, e.alignment, e.ability_scores, e.saves, e.skills, e.passive_perception,
+    `SELECT e.id, c.name, c.created_at, e.role, e.hp, e.ac, e.printed_details, e.speeds, e.size, e.alignment, e.ability_scores, e.cr, e.saves, e.skills, e.passive_perception,
             e.source, e.import_key IS NOT NULL AS imported, e.locally_edited
      FROM dnd5e.entities e JOIN core.entities c ON c.id = e.id WHERE e.id IN (${list})`, ids,
   );

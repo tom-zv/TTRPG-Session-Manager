@@ -2,10 +2,11 @@ import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
 import { exhaustionRolls, rollExtra, rollNotes, rollReasons } from "shared/domain/dnd5e/rollNumbers.js";
 import { hitAmountText } from "shared/domain/dnd5e/statChange.js";
 import { changesNow } from "./changesNow.js";
+import { creatureNumber, type CreatureNumbers } from "./creatureHits.js";
 import { initiativeCard } from "./rollsNow.js";
 import type { RosterState } from "./rosterTypes.js";
 
-type Roller = Pick<EncounterPrepTemplate, "role"> & Partial<Pick<EncounterPrepTemplate, "dexterity" | "printedInitiative" | "name">>;
+type Roller = Pick<EncounterPrepTemplate, "role"> & Partial<Pick<EncounterPrepTemplate, "dexterity" | "printedInitiative" | "name">> & { numbers?: CreatureNumbers };
 type RollDie = (sides: number) => number;
 
 function die(sides: number, rollDie: RollDie): number {
@@ -63,7 +64,7 @@ export function rollNpcInitiative(
 ): number | null {
   if (!template || template.role === "pc") return null;
   const reasons = turn ? [...rollReasons(changesNow(turn.state.effects, turn.roller.instanceId)), ...exhaustionRolls(turn.roller.exhaustion)] : [];
-  const card = initiativeCard(template.dexterity, template.printedInitiative, reasons);
+  const card = initiativeCard(template.dexterity, template.printedInitiative, reasons, creatureNumber(template.numbers ?? { ...(template.dexterity != null && { abilityScores: { dex: template.dexterity } }) }));
   if (!card) return null;
   const natural = die(20, rollDie), more = rollExtra(card.dice, sides => die(sides, rollDie));
   const total = natural + card.total + more.total;

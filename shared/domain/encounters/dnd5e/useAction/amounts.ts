@@ -1,10 +1,10 @@
 import { MAX_WHOLE } from "../../../shapeChecks.js";
-import { settledHit } from "../../../dnd5e/hitNumbers.js";
+import { settledHit, type HitQuestion } from "../../../dnd5e/hitNumbers.js";
 import { settledAmount } from "../../../dnd5e/reasons.js";
 import { printedAmount } from "../pcFeatureValues.js";
 import { withAmounts } from "../../../dnd5e/settledEffect.js";
 import { isArmorChange, isHitChange, isHitPointChange, isRollChange, type AskedAmount, type StatChange } from "../../../dnd5e/statChange.js";
-import type { AddedNumber, Amount, Growing, LastingEffect, UseRules, UseStep } from "../../../dnd5e/useRules.js";
+import type { Amount, Growing, LastingEffect, UseRules, UseStep } from "../../../dnd5e/useRules.js";
 
 /** What the numbers of a cast grow with. */
 export interface UseScale {
@@ -38,13 +38,13 @@ export function grown({ base, perLevel = 0 }: Growing, { level, castLevel, chara
 export interface HolderNumbers {
   /** Without a `count` it is the plain number in `plus`. */
   dice?: { count: number; faces: number; plus: number };
-  number: (of: AddedNumber["of"]) => number;
+  number: HitQuestion["number"];
 }
 
 /** A feature's amount in plain dice and a number. Dice can be lowered. Without them it is at least nothing, and never more than can be recorded. */
 export function plainAmount({ printed, plus, atLeast, ...own }: Amount, { dice: card, number }: HolderNumbers): Amount {
   const dice = printed && card?.count ? { base: card.count, sides: card.faces } : own.dice;
-  const added = (own.flat?.base ?? 0) + (printed && card ? card.plus : 0) + (plus ?? []).reduce((sum, { of, times = 1 }) => sum + Math.floor(number(of) * times), 0);
+  const added = (own.flat?.base ?? 0) + (printed && card ? card.plus : 0) + (plus ?? []).reduce((sum, { of, times = 1 }) => sum + Math.floor((number(of) ?? 0) * times), 0);
   const flat = Math.min(MAX_WHOLE, Math.max(atLeast ?? (dice ? -MAX_WHOLE : 0), added));
   return { ...own, ...(dice && { dice }), ...((flat || own.flat || !dice) && { flat: { base: flat } }) };
 }

@@ -83,7 +83,7 @@ export interface PcVitalEffects {
   hp?: (HitPointBonus & { classId?: PcClassId })[];
   armor?: (PcArmorFormula & { classGranted: boolean })[];
   /** What an owner's option changes about the character, once however many owners hold that option. */
-  changes?: { source: string; id: string; rows: PcOwnChange[]; choices?: PcOrigin["choices"]; feature?: PcFeature }[];
+  changes?: { source: string; id: string; rows: PcOwnChange[]; choices?: PcOrigin["choices"]; feature?: PcFeature; classId?: PcClassId }[];
   mediumArmorDexterity?: number;
   size?: SizeByLevel;
 }
@@ -165,7 +165,7 @@ export function pcVitalEffects(build: PcBuild, owners = pcEffectOwners(build)): 
         const row = pcMarkedChange(mark);
         if (!row || (changed.get(identity) ?? owner) !== owner) continue;
         if (changed.has(identity)) effects.changes!.at(-1)!.rows.push(row);
-        else (effects.changes ??= []).push({ source: origin.name, id: `option:${typeof identity === "object" ? identity.name.trim().toLowerCase() : identity}`, rows: [row], ...(owner.choices?.length && { choices: owner.choices }), ...(owner.feature && { feature: owner.feature }) });
+        else (effects.changes ??= []).push({ source: origin.name, id: `option:${typeof identity === "object" ? identity.name.trim().toLowerCase() : identity}`, rows: [row], ...(owner.choices?.length && { choices: owner.choices }), ...(owner.feature && { feature: owner.feature }), ...(classId && { classId }) });
         changed.set(identity, owner);
       } else if (mark.startsWith("effect.armor=")) {
         const entry = pcArmorFormula(mark.slice("effect.armor=".length));

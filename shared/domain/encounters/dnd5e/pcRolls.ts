@@ -1,23 +1,22 @@
-import type { PcAbility, PcCalculatedModifier, PcCalculatedSheet, PcInventoryRow, PcItemModifier, PcModifierInput, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
-import { applies, exhaustionRolls, rollNumber, rollReasons, type RollQuestion, type RollReason } from "shared/domain/dnd5e/rollNumbers.js";
-import { settledHit } from "shared/domain/dnd5e/hitNumbers.js";
+import type { PcAbility, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcInventoryRow, PcItemModifier, PcModifierInput, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
+import { applies, exhaustionRolls, heldRoll, rollNumber, rollReasons, type RollQuestion, type RollReason } from "shared/domain/dnd5e/rollNumbers.js";
 import { isRollChange, type RollChange } from "shared/domain/dnd5e/statChange.js";
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { itemCopies } from "./pcItemEffects.js";
 import { pcSkillOf } from "./pcTraining.js";
 import type { PcVitalEffects } from "./pcVitals.js";
 import type { PcBoardChanges } from "./pcArmor.js";
-import type { PcHitContext } from "./pcHits.js";
+import { classLevelOf, numberOf, sheetNumber, type PcHitContext } from "./pcHits.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 
 export const itemRolls = (modifiers: readonly PcItemModifier[], accepts: (effect: RollChange, modifier: PcItemModifier) => boolean): RollReason[] =>
   itemCopies(modifiers, (effect, modifier): effect is RollChange => isRollChange(effect) && accepts(effect, modifier));
 
-/** Read each choice and amount on the body wearing the items. A neighbour receives a number, never a reference to their own Charisma. */
+/** Read each choice and amount on the body wearing the items, and the level of the class that a feature belongs to. A neighbour receives a number, never a reference to their own Charisma. */
 export function heldRolls({ changes = [] }: PcVitalEffects, modifiers: readonly PcItemModifier[], items: readonly PcInventoryRow[],
-  { abilities, proficiency }: PcHitContext): RollReason[] {
+  build: Pick<PcBuild, "classes">, context: PcHitContext): RollReason[] {
   const attuned = items.filter(item => item.copy?.attuned).length;
-  const reasons: RollReason[] = changes.flatMap(({ source, id, choices, rows }) => {
+  const reasons: RollReason[] = changes.flatMap(({ source, id, choices, rows, classId }) => {
     const held = rows.filter(isRollChange).flatMap((row): RollChange[] => {
       const picked = row.only?.picked;
       if (!picked) return [row];
@@ -25,16 +24,11 @@ export function heldRolls({ changes = [] }: PcVitalEffects, modifiers: readonly 
       const skills = answer?.selections.flatMap(({ key }) => pcSkillOf(key.replace(/^skill:/i, "")) ?? []) ?? [];
       return skills.length ? [{ ...row, only: { skills } }] : [];
     });
-    return held.length ? [{ source, id, rows: held }] : [];
+    const classLevel = classLevelOf(build, classId);
+    return held.length ? [{ source, id, rows: held, ...(classLevel !== undefined && { classLevel }) }] : [];
   });
   reasons.push(...itemRolls(modifiers, effect => effect.to !== "dc"));
-  return reasons.map(reason => ({ ...reason, rows: reason.rows.map(row => {
-    if (row.rank) return row;
-    const amount = settledHit(row.amount, of => of === "proficiency" ? proficiency : of === "classLevel" ? 0 : abilities[of], {});
-    if (typeof amount !== "number") return row;
-    const { positive, perAttuned, ...rest } = row;
-    return { ...rest, amount: (positive ? Math.max(0, amount) : amount) * (perAttuned ? attuned : 1) };
-  }) }));
+  return reasons.map(reason => ({ ...reason, rows: reason.rows.map(row => heldRoll(row, numberOf(context), reason, attuned)) }));
 }
 
 function legacyTotal(text: string): number | string {
@@ -45,7 +39,7 @@ function legacyTotal(text: string): number | string {
 
 export function proficientCheck(sheet: PcCalculatedSheet, ability: PcAbility) {
   return rollNumber(sheet.abilities[ability].modifier + sheet.proficiency,
-    { to: "check", ability, rank: "proficient" }, sheet.rolls, () => sheet.proficiency);
+    { to: "check", ability, rank: "proficient" }, sheet.rolls, sheetNumber(sheet));
 }
 
 const RANKS: readonly PcRank[] = ["none", "half", "proficient", "expertise"];
@@ -70,7 +64,7 @@ export function calculatePcModifier(ability: PcAbility, score: number, bonus: nu
 export function applyLiveRolls(sheet: PcCalculatedSheet, board: PcBoardChanges | undefined, exhaustion: number) {
   const running = [...rollReasons(board?.changes ?? []), ...exhaustionRolls(exhaustion)];
   const reasons = [...sheet.rolls, ...running];
-  const number = () => sheet.proficiency;
+  const number = sheetNumber(sheet);
   function apply(row: PcCalculatedModifier, question: RollQuestion) {
     const typed = row.override !== undefined, own = typed ? typeof row.override === "number" ? row.override : 0
       : row.abilityModifier + row.proficiency + row.adjustment;

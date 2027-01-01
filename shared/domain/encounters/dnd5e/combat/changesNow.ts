@@ -28,8 +28,11 @@ function sameAs({ snapshot: { name, variant }, preset }: EffectApplication) {
   const mastery = preset?.kind === "item" && MASTERY_IDENTITIES.get(preset.key);
   if (mastery) return mastery;
   const part = variant && `: ${variant.name}`, whole = part && name.endsWith(part) ? name.slice(0, -part.length) : name;
-  return `effect:${whole.split(" — ").at(-1)!.trim().toLowerCase()}`;
+  return effectName(whole);
 }
+
+/** What a feature changes all the time and the effect that carries its name are the same thing too. */
+export const effectName = (name: string) => `effect:${name.split(" — ").at(-1)!.trim().toLowerCase()}`;
 
 const isForCaster = (row: StatChange) => isHitChange(row) && row.of === "caster";
 const countsInNumber = (row: StatChange) => isSpeedChange(row) || isArmorChange(row) || isHitChange(row) || isRollChange(row) || isHitPointChange(row);

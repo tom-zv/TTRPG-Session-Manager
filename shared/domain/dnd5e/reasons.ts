@@ -4,11 +4,12 @@ import type { AskedAmount } from "./statChange.js";
 
 type PlainAmount<Of> = number | { of: Of; times?: number; atLeast?: 1 } | AskedAmount;
 
-/** Undefined while somebody still has to type it. */
-export function settledAmount<Of extends string>(amount: PlainAmount<Of>, number: (of: Of) => number): number | undefined {
+/** Undefined while somebody still has to type it, or where nobody knows the number of its bearer. Neither is a 0. */
+export function settledAmount<Of extends string>(amount: PlainAmount<Of>, number: (of: Of) => number | undefined): number | undefined {
   if (typeof amount === "number") return amount;
   if ("ask" in amount) return undefined;
-  return Math.max(amount.atLeast ?? -Infinity, Math.floor(number(amount.of) * (amount.times ?? 1)));
+  const value = number(amount.of);
+  return value === undefined ? undefined : Math.max(amount.atLeast ?? -Infinity, Math.floor(value * (amount.times ?? 1)));
 }
 
 /**

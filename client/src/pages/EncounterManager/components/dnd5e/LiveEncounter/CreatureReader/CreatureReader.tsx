@@ -7,6 +7,7 @@ import type { DnD5eEntity, DnD5eEntityDetails, EntitySpellcasting } from "shared
 import { creatureRules, TRAIT_SECTION } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { listedSpell, listedSpells, sourceNames } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import type { UsePick } from "../../Shared/UseAction/useDraft.js";
+import { creatureNumber } from "shared/domain/encounters/dnd5e/combat/creatureHits.js";
 import { rollNotes, rollNumber, rollText } from "shared/domain/dnd5e/rollNumbers.js";
 import { printedBonus, type BoardRolls } from "shared/domain/encounters/dnd5e/combat/rollsNow.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -124,7 +125,7 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
   const sections = buildEntitySections(entity);
   const ordered = [...primary.flatMap(key => sections.filter(section => section.key === key)),
     ...sections.filter(section => !primary.includes(section.key))];
-  const reasons = rolls?.reasons ?? [];
+  const reasons = rolls?.reasons ?? [], number = creatureNumber(entity);
   const skills = { ...entity.skills }, keys = Object.keys(skills);
   const printed = new Set(keys.map(pcSkillOf));
   const named = new Set(reasons.flatMap(reason => reason.rows.flatMap(row => row.only?.skills ?? [])));
@@ -134,11 +135,11 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
     if (!skill) continue;
     const ability = PC_SKILL_ABILITIES[skill], own = printedBonus(skills[key], entity.abilityScores?.[ability]);
     if (own === undefined) continue;
-    const card = rollNumber(own, { to: "check", skill, ability }, reasons);
+    const card = rollNumber(own, { to: "check", skill, ability }, reasons, number);
     if (card.counts.length || card.calls.length) skills[key] = [rollText(card), rollNotes(card)].filter(Boolean).join(" · ");
   }
   const passivePerception = entity.passivePerception == null ? undefined : rollNumber(entity.passivePerception,
-    { to: "check", ability: "wis", skill: "perception", purpose: "passive" }, reasons).total;
+    { to: "check", ability: "wis", skill: "perception", purpose: "passive" }, reasons, number).total;
   const lines = buildEntityInfoLines({ ...entity, skills, passivePerception });
   const info = (lower: boolean) => lines.filter(line => details.has(line.label) === lower)
     .map(line => <div key={line.label}><b>{line.label}:</b> {line.items.join(", ")}</div>);
@@ -146,7 +147,7 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onUs
     const score = entity.abilityScores[key];
     const mod = scoreModifier(score);
     const save = rolls?.saves[key];
-    const check = rollNumber(mod, { to: "check", ability: key }, reasons);
+    const check = rollNumber(mod, { to: "check", ability: key }, reasons, number);
     return { key, score, mod: formatSignedNumber(mod), check, save: save ? rollText(save) : formatSignedValue(entity.saves?.[key] ?? mod) };
   });
 

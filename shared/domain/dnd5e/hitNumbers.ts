@@ -1,5 +1,5 @@
 import { once, settledAmount } from "./reasons.js";
-import { askedText, hitLimitText, isHitChange, type AttackKind, type ChangeDice, type HitAmount, type HitChange, type HitLimits, type StatChange } from "./statChange.js";
+import { askedText, hitAmountText, hitLimitText, isHitChange, type AttackKind, type ChangeDice, type HitAmount, type HitChange, type HitLimits, type StatChange } from "./statChange.js";
 import type { AddedNumber } from "./useRules.js";
 
 // The one place that adds up what an attack rolls and deals, for one attack at a time. The sheet, the board and the use form
@@ -49,7 +49,8 @@ export interface HitQuestion {
     typed?: "numbers" | "total";
   };
   reasons: readonly HitReason[];
-  number: (of: AddedNumber["of"]) => number;
+  /** A number of whoever has the reasons. Undefined where nobody knows it, which the table then has to say. */
+  number: (of: AddedNumber["of"]) => number | undefined;
   /** Whom it is made against, where that is known. */
   target?: number;
   /** The quiet lines that count this time, by `key`. */
@@ -74,6 +75,9 @@ export function settledHit(amount: HitAmount, number: HitQuestion["number"], { c
   const level = amount.by === "slot" ? slot : classLevel;
   return level === undefined ? undefined : amount.steps.filter(([from]) => from <= level).at(-1)?.[1];
 }
+
+/** A number that nobody knows here, in words. */
+const unknownText = (amount: HitAmount) => typeof amount === "object" && "printed" in amount ? "its number is not known" : hitAmountText(amount);
 
 const isSpell = (kind: AttackKind) => kind === "spell" || kind === "meleeSpell" || kind === "rangedSpell";
 const isMelee = (kind: AttackKind) => kind === "meleeWeapon" || kind === "unarmed" || kind === "meleeSpell";
@@ -133,12 +137,12 @@ function reasonsFor(to: HitChange["to"], { attack, reasons, number, target, tick
       }
       const key = `${name}#${copy}.${index}`;
       const when = [
-        amount === undefined && typeof row.amount === "object" && "ask" in row.amount && askedText(row.amount),
+        amount === undefined && (typeof row.amount === "object" && "ask" in row.amount ? askedText(row.amount) : unknownText(row.amount)),
         reach === "unknown" && hitLimitText(open), reason.on && target === undefined && `against ${reason.on.name}`, row.when,
       ].filter(Boolean).join(", ");
       if (amount === 0) continue;
       if (amount !== undefined && (!when || ticked?.has(key))) counted.push({ key, row, amount });
-      else calls.push({ key, source: reason.source, ...(amount !== undefined && { amount }), ...typesOf(row), when: when || "its number is not known" });
+      else calls.push({ key, source: reason.source, ...(amount !== undefined && { amount }), ...typesOf(row), when });
     }
     if (counted.length) parts.push({ reason, rows: counted });
   }

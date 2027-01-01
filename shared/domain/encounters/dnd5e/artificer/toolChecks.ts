@@ -1,6 +1,7 @@
 import type { PcAbility, PcSheet, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { GAMING_SETS, MUSICAL_INSTRUMENTS } from "../pcTools.js";
 import { rollNumber } from "shared/domain/dnd5e/rollNumbers.js";
+import { sheetNumber } from "../pcHits.js";
 import { artificerState, planName, transformedTool, type Artificer } from "./rules.js";
 
 type Use = [task: string, dc: number];
@@ -49,6 +50,6 @@ export function checkTerms(sheet: PcSheet, tool: { name: string; ability: PcAbil
   const proficiency = calculated.proficiency * (expert ? 2 : 1);
   const modifier = calculated.abilities[tool.ability].modifier;
   const own = modifier + proficiency + (extra?.adjustment ?? 0);
-  const card = rollNumber(own, { to: "check", skill, ability: tool.ability, rank: extra?.rank }, calculated.rolls, () => calculated.proficiency);
+  const card = rollNumber(own, { to: "check", skill, ability: tool.ability, rank: extra?.rank }, calculated.rolls, sheetNumber(calculated));
   return { modifier, proficiency, advantage, expert, other: card.total - modifier - proficiency, bonus: card.total, card };
 }

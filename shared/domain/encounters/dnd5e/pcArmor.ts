@@ -1,13 +1,15 @@
 import type {
   PcAbility, PcBuild, PcCalculatedArmorFormula, PcCalculatedSheet, PcInventoryRow, PcItemModifier,
 } from "shared/DTO/pcSheets/types.js";
-import { armorClass, UNARMORED, wornMeets, type ArmorAnswer, type ArmorOffer, type ArmorReason, type StatCard } from "shared/domain/dnd5e/armorClass.js";
+import { armorClass, heldArmor, UNARMORED, wornMeets, type ArmorAnswer, type ArmorOffer, type ArmorReason, type StatCard } from "shared/domain/dnd5e/armorClass.js";
+import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
 import { isArmorChange, WORN_TEXT, type ArmorChange } from "shared/domain/dnd5e/statChange.js";
 import { isArmorBase, isArmorRow, isShieldRow, pcItemWielder, pcWornArmor, projectItemEffects } from "./pcItemEffects.js";
 import { pcItemPicks } from "./pcItemPicks.js";
 import { pcWornRows } from "./pcTypedArmor.js";
+import { numberOf, type PcHitContext } from "./pcHits.js";
 import { pcArmorWearer, type PcVitalEffects } from "./pcVitals.js";
-import type { BoardChange } from "./combat/changesNow.js";
+import { effectName, type BoardChange } from "./combat/changesNow.js";
 
 // What a character's sheet says about Armor Class: the base it uses, and each thing that adds to it as a reason with rows.
 // `armorClass` does the sum. Training, a Tortle's shell and which formula is picked are settled here.
@@ -78,16 +80,31 @@ function itemReasons({ rows, shell }: Base, { items, itemModifiers, build, effec
   }));
 }
 
-/** What features add. `ignored`: worn armor does not reach the character, so for a feature it is not worn. */
-function featureReasons(effects: PcVitalEffects, rows: readonly PcInventoryRow[], shell?: true): ArmorReason[] {
+/**
+ * What features add. `ignored`: worn armor does not reach the character, so for a feature it is not worn.
+ * `running`: what the board adds. A feature is the same thing as the running effect of its name, and two features of one name stay two.
+ */
+function featureReasons(effects: PcVitalEffects, rows: readonly PcInventoryRow[], shell?: true, running: readonly { id?: string }[] = []): ArmorReason[] {
   const { armor, shield } = pcWornArmor(rows);
   const worn = { armor: new Set<string>(shell ? [] : armor), shield };
-  return (effects.changes ?? []).flatMap(({ source, rows }) => rows.filter(isArmorChange).map((row): ArmorReason => {
-    if (row.kind === "atLeast" || row.needs === undefined) return { source, rows: [row] };
-    const { needs, ...change } = row;
-    return { source, rows: [change], ...(!wornMeets(needs, worn) && { barred: `counts ${WORN_TEXT[needs]}` }) };
-  }));
+  const ids = new Set(running.map(({ id }) => id));
+  return (effects.changes ?? []).flatMap(({ source, id: own, rows }) => {
+    const name = effectName(source), id = ids.has(name) ? name : own, held: ArmorChange[] = [], barred: ArmorReason[] = [];
+    for (const row of rows.filter(isArmorChange)) {
+      const { needs, ...change } = row.kind === "atLeast" ? { ...row, needs: undefined } : row;
+      if (wornMeets(needs, worn)) held.push(change);
+      else barred.push({ source, id, rows: [change], barred: `counts ${WORN_TEXT[needs!]}` });
+    }
+    return [...held.length ? [{ source, id, rows: held }] : [], ...barred];
+  });
 }
+
+/** What features add for those nearby. They get a number of the bearer and never look at their own armor for it. */
+export const pcArmorAuras = (effects: PcVitalEffects, rows: readonly PcInventoryRow[], context: PcHitContext): HitReason[] =>
+  featureReasons(effects, rows).flatMap(({ source, rows, barred }) => {
+    const near = barred ? [] : rows.filter(row => isArmorChange(row) && row.kind === "add" && row.reach !== undefined);
+    return near.length ? [{ source, id: effectName(source), rows: near.map(row => heldArmor(row, numberOf(context))) }] : [];
+  });
 
 function solve(base: Base, input: ArmorInput, lasting?: number): ArmorAnswer & { items: ItemRows } {
   const { abilities, proficiency, effects, board } = input;
@@ -97,11 +114,11 @@ function solve(base: Base, input: ArmorInput, lasting?: number): ArmorAnswer & {
   return { items, ...armorClass({
     own: base.own,
     reasons: [
-      ...shield ? [shield] : [], ...items.keys(), ...base.more ?? [], ...featureReasons(effects, rows, shell),
+      ...shield ? [shield] : [], ...items.keys(), ...base.more ?? [], ...featureReasons(effects, rows, shell, board?.changes),
       ...(board?.changes ?? []).map(({ source, id, rows }): ArmorReason => ({ source, id, rows, running: true })),
     ],
     worn: { armor: equipment.armor, shield: equipment.shield || shield !== undefined },
-    number: of => of === "proficiency" ? proficiency : abilities[of],
+    number: numberOf({ abilities, proficiency }),
     typed: { lasting, fight: board?.typed },
   }) };
 }

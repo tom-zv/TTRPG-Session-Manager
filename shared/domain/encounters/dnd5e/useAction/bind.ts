@@ -17,7 +17,7 @@ import { castTiming } from "../pcConcentration.js";
 import { pcCastTiming } from "../pcCastingTime.js";
 import { pcMonk } from "../pcMonk/grants.js";
 import { pcFeaturePrint, type PcFeaturePrint } from "../pcFeatureValues.js";
-import { spellAttackId } from "../pcHits.js";
+import { sheetNumber, spellAttackId } from "../pcHits.js";
 import { previewPcSheetCommand } from "../pcResources.js";
 import { linkedPayer } from "../pcSpellGrants.js";
 import { answeredEffect, askedNumbers, heldEffect, plainAmount, type HolderNumbers, type UseScale } from "./amounts.js";
@@ -256,7 +256,7 @@ function readUse(sheet: PcSheet, { featureId, use: key, option: read }: Omit<Use
   if ((["dice", "dc", "attack"] as const).some(kind => needs[kind] && print[kind] === undefined)) return refuse(`The sheet shows no number for ${use.name}. Update the feature on the sheet, or choose the class it follows.`);
   const classLevel = build.classes.find(({ id }) => id === feature.classId)?.level;
   if (classLevel === undefined && needsClassLevel(use)) return refuse(`${use.name} goes by the level of a class. Choose the class it follows on the sheet.`);
-  const number: HolderNumbers["number"] = of => of === "classLevel" ? classLevel ?? 0 : of === "proficiency" ? calculated.proficiency : calculated.abilities[of].modifier;
+  const number: HolderNumbers["number"] = of => of === "classLevel" ? classLevel : sheetNumber(calculated)(of);
   const shown = use.effect?.shows && print.dice ? ` ${diceText(print.dice)}` : "";
   const owner: UseOwner = { kind: "feature", ...read, key, name: `${use.name}${shown}`, concentration: !!use.concentration };
   return { ok: true, feature, use, print, needs, owner, rules: withNumbers(use, { dice: print.dice, number }) } as const;

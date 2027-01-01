@@ -1,4 +1,4 @@
-import type { PcAbility, PcAttack, PcBuild, PcCalculatedAttack, PcClass, PcDamageValue, PcInventoryRow, PcItemModifier, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAttack, PcBuild, PcCalculatedAttack, PcCalculatedSheet, PcClass, PcClassId, PcDamageValue, PcInventoryRow, PcItemModifier, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { attackNumber, damageNumbers, type AttackCard, type DamageCard, type DamagePart, type HitQuestion, type HitReason } from "shared/domain/dnd5e/hitNumbers.js";
 import { isHitChange, type AttackKind, type ChangeDice, type HitChange } from "shared/domain/dnd5e/statChange.js";
 import { castingItemReaches } from "./pcCastingItems.js";
@@ -30,8 +30,12 @@ export interface PcHitContext {
   proficiency: number;
 }
 
-const numberOf = ({ abilities, proficiency }: PcHitContext): HitQuestion["number"] => of =>
-  of === "proficiency" ? proficiency : of === "classLevel" ? 0 : abilities[of];
+/** The numbers of a character. The level of a class is known only beside the feature that it belongs to. */
+export const numberOf = ({ abilities, proficiency }: PcHitContext): HitQuestion["number"] => of =>
+  of === "proficiency" ? proficiency : of === "classLevel" ? undefined : abilities[of];
+/** The same, from a whole sheet. */
+export const sheetNumber = ({ abilities, proficiency }: Pick<PcCalculatedSheet, "abilities" | "proficiency">): HitQuestion["number"] => of =>
+  of === "proficiency" ? proficiency : of === "classLevel" ? undefined : abilities[of].modifier;
 
 const ANY_ATTACK: readonly AttackKind[] = ["meleeWeapon", "rangedWeapon", "unarmed", "meleeSpell", "rangedSpell"];
 const WEAPONS: readonly AttackKind[] = ["meleeWeapon", "rangedWeapon"];
@@ -74,11 +78,14 @@ export function pcItemHits(
   return [...rows.values()];
 }
 
+/** The level in the class that a feature belongs to. Undefined for one that belongs to none. */
+export const classLevelOf = (build: Pick<PcBuild, "classes">, classId: PcClassId | undefined) => build.classes.find(entry => entry.id === classId)?.level;
+
 /** What the options that the character holds add, with the class level and the number on the card of the feature that holds each. */
-export const pcFeatureHits = ({ changes = [] }: PcVitalEffects, build: PcBuild, numbers: Parameters<typeof pcFeaturePrint>[2]): HitReason[] => changes.flatMap(({ source, id, rows, feature }) => {
+export const pcFeatureHits = ({ changes = [] }: PcVitalEffects, build: PcBuild, numbers: Parameters<typeof pcFeaturePrint>[2]): HitReason[] => changes.flatMap(({ source, id, rows, feature, classId }) => {
   const hits = rows.filter(isHitChange);
   if (!hits.length) return [];
-  const classLevel = build.classes.find(entry => entry.id === feature?.classId)?.level, printed = feature && printedAmount(pcFeaturePrint(feature, build, numbers));
+  const classLevel = classLevelOf(build, classId), printed = feature && printedAmount(pcFeaturePrint(feature, build, numbers));
   return [{ source, id, rows: hits, later: true as const, ...(classLevel !== undefined && { classLevel }), ...(printed !== undefined && { printed }) }];
 });
 

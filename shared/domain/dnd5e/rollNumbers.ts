@@ -1,4 +1,4 @@
-import { settledHit, weight, type AttackCard, type HitCall, type HitCount, type HitQuestion, type HitReason } from "./hitNumbers.js";
+import { settledHit, weight, type AttackCard, type HitCall, type HitCount, type HitHolder, type HitQuestion, type HitReason } from "./hitNumbers.js";
 import { once } from "./reasons.js";
 import { hitAmountText, isRollChange, type RollChange, type ChangeDice } from "./statChange.js";
 
@@ -62,8 +62,16 @@ export function withoutCover(card: RollCard) {
   return withCalls({ ...card, before: undefined, lost, counts: counts.filter(part => !part.cover), calls: card.calls.filter(part => !part.cover) }, []);
 }
 
+/** The row with the numbers of whoever has it. What nobody knows stays a question. */
+export function heldRoll<Row extends RollChange>(row: Row, number: HitQuestion["number"], holder: HitHolder, attuned = 1): Row {
+  const amount = row.rank ? undefined : settledHit(row.amount, number, holder);
+  if (amount === undefined) return row;
+  const { positive, perAttuned, ...rest } = row;
+  return { ...rest, amount: typeof amount !== "number" ? amount : (positive ? Math.max(0, amount) : amount) * (perAttuned ? attuned : 1) } as Row;
+}
+
 /** Ranks are settled with training before asking for a number. An override includes the permanent terms. */
-export function rollNumber(own: number, question: RollQuestion, reasons: readonly RollReason[], number: HitQuestion["number"] = () => 0): RollCard {
+export function rollNumber(own: number, question: RollQuestion, reasons: readonly RollReason[], number: HitQuestion["number"] = () => undefined): RollCard {
   const card: RollCard = { own, total: own, dice: [], counts: [], calls: [], lost: [] };
   const groups = new Map<string, string>();
   for (const [i, reason] of reasons.entries()) {
