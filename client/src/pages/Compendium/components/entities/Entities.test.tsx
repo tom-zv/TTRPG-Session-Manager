@@ -750,7 +750,7 @@ describe("GM create and edit", () => {
     await user.click(within(details()).getByRole("checkbox", { name: /Featured NPC/ }));
     await saveEdits(user);
 
-    expect(saves.updated[0]?.data).not.toHaveProperty("settings");
+    expect(saves.updated).toEqual([]);
     expect(saves.patched).toEqual([{ id: mara.templateId, patch: { compendium: { featured: true } } }]);
     expect(listedNames()).toEqual(["Mara"]);
     expect(within(details()).getByText(/Featured NPC/)).toBeVisible();

@@ -177,7 +177,7 @@ describe("traits and actions in edit mode", () => {
       drake.actions![1],
       drake.actions![2],
     ]);
-    expect(data.traits).toEqual(drake.traits);
+    expect(data.traits).toBeUndefined();
   });
 
   test("what an action leaves is added from its options, stays with it in another section, and is gone once nothing is left of it", async () => {
@@ -370,7 +370,7 @@ describe("traits and actions in edit mode", () => {
 
     await fill(user, sheet.getByRole("textbox", { name: "Name of Bite, Actions" }), "Snap{Enter}");
     const data = await save(user, puts);
-    expect(data.traits).toEqual(drake.traits);
+    expect(data.traits).toBeUndefined();
     expect(data.actions?.[0]).toMatchObject({ name: "Snap" });
   });
 
@@ -443,7 +443,7 @@ describe("traits and actions in edit mode", () => {
     await user.click(sheet.getByRole("button", { name: "Edit Armor Class, 12" }));
     await user.keyboard("13{Enter}");
     const data = await save(user, puts);
-    expect(data.actions).toEqual(drake.actions);
+    expect(data).toEqual({ ac: 13 });
   });
 
   test("Move up, Move down and Move to section in the entry options move the entry, and focus stays on its options", async () => {

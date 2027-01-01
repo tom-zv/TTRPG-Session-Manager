@@ -21,6 +21,7 @@ import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compen
 import { SheetEditContext, type EditorBuffer } from "../../sheetEditor/SheetEditContext.js";
 import { SheetEditorToolbar } from "../../sheetEditor/SheetEditorToolbar.js";
 import { useRecordEditor, type IssueFocusTools, type RecordRejection } from "../../sheetEditor/useRecordEditor.js";
+import { sameValue } from "../../sheetEditor/sheetDraft.js";
 import { EntitySheet } from "../EntitySheet.js";
 import { MAX_PASSIVE_PERCEPTION } from "./editors/fieldLimits.js";
 import {
@@ -70,7 +71,6 @@ export type EntityEditorHandle = {
 
 type AcknowledgedStatWrite = {
   id: number;
-  signature: string;
   entity: DnD5eEntityDetails;
   renamed?: RenameResult;
 };
@@ -159,57 +159,56 @@ const focusIssue = (targetId: string, exactId: string, { presentation, focusLive
   jumpToEditor(targetId, exactId);
 };
 
+type CheckedDraft =
+  | { ok: false; issues: EntityWriteIssue[] }
+  | { ok: true; create: true; value: CreateEntityRequest }
+  /** `value` is null when the draft changed nothing a PUT carries. */
+  | { ok: true; create: false; id: number; value: UpdateEntityRequest | null };
+
+/**
+ * The fields this draft changed from the copy it started from: the PUT body. A field left out stays as
+ * stored, so what was saved elsewhere while the draft was open is not undone. Settings go by their own
+ * PATCH. Printed lines have no editor and are left out: the server drops those whose number changed.
+ */
+const changedFields = (state: EntityDraftState): Partial<EntityDraft> => {
+  const base: Record<string, unknown> = getEntityDraftWrite(state.base);
+  const draft = getEntityDraftWrite(state);
+  const changed: Partial<EntityDraft> = Object.fromEntries(Object.entries(draft).filter(([key, value]) =>
+    key !== "settings" && key !== "printedDetails" && value !== undefined && !sameValue(value, base[key])));
+  if (draft.role === "pc" && state.base.draft.role === "pc") {
+    // A character's typed passive Perception goes out when it or the mode changed, null when a typed one became automatic. An
+    // automatic one stays out: the sheet follows the scores and skills itself, and a player may have typed one meanwhile.
+    const automatic = state.modes.passivePerception === "auto";
+    if (state.modes.passivePerception !== state.base.modes.passivePerception) changed.passivePerception = automatic ? null : draft.passivePerception;
+    else if (automatic) delete changed.passivePerception;
+  }
+  return changed;
+};
+
 const withoutSettings = (draft: EntityDraft): Partial<EntityDraft> => {
   const data: Partial<EntityDraft> = { ...draft };
   delete data.settings;
   return data;
 };
 
-type CheckedDraft =
-  | { ok: false; issues: EntityWriteIssue[] }
-  | { ok: true; create: true; value: CreateEntityRequest }
-  | { ok: true; create: false; id: number; value: UpdateEntityRequest };
-
-/** A player character's values that its sheet, or an item it carries, can change behind an open draft. */
-const PC_CALCULATED_FIELDS = ["hp", "ac", "saves", "skills", "passivePerception"] as const;
-
-/**
- * 10-R8: a character's calculated values go out only when this draft changed them. A draft opened
- * before an item change elsewhere still holds the old AC and saves; sending them back unchanged would
- * store them as overrides of the new ones. An old maximum HP would no longer match the credit stored for the items.
- */
-const withoutUnchangedPcValues = (data: Partial<EntityDraft>, state: EntityDraftState): Partial<EntityDraft> => {
-  if (data.role !== "pc" && state.base.draft.role !== "pc") return data;
-  const base = getEntityDraftWrite(state.base);
-  const kept = { ...data };
-  for (const key of PC_CALCULATED_FIELDS) {
-    if (JSON.stringify(kept[key]) === JSON.stringify(base[key])) delete kept[key];
-  }
-  if (data.role === "pc" && state.base.draft.role === "pc") {
-    // A typed number goes out when it or the mode changed, null when a typed one became automatic. An automatic one stays
-    // out: the sheet follows the scores and skills itself, and a player may have typed one since the draft was opened.
-    const automatic = state.modes.passivePerception === "auto";
-    if (state.modes.passivePerception !== state.base.modes.passivePerception) kept.passivePerception = automatic ? null : data.passivePerception;
-    else if (automatic) delete kept.passivePerception;
-  }
-  return kept;
-};
-
-/** The request Save would send, checked by the shared validator. */
+/** The request Save would send. The whole draft is checked by the shared validator, and the changed fields go out. */
 const validateDraft = (state: EntityDraftState): CheckedDraft => {
-  const write = getEntityDraftWrite(state);
   if (state.target === "new") {
-    const result = validateDnD5eEntityWrite(createInput(write), "create", entityVocabulary());
+    const result = validateDnD5eEntityWrite(createInput(getEntityDraftWrite(state)), "create", entityVocabulary());
     return result.ok ? { ok: true, create: true, value: result.value } : result;
   }
-  const result = validateDnD5eEntityWrite(withoutUnchangedPcValues(withoutSettings(write), state), "update", entityVocabulary());
-  return result.ok ? { ok: true, create: false, id: state.target, value: result.value } : result;
+  const result = validateDnD5eEntityWrite(withoutSettings(getEntityDraftWrite(state)), "update", entityVocabulary());
+  if (!result.ok) return result;
+  const checked: Record<string, unknown> = result.value;
+  const changed = Object.entries(changedFields(state)).map(([key, value]) => [key, value === null ? null : checked[key]]);
+  const value: UpdateEntityRequest | null = changed.length > 0 ? Object.fromEntries(changed) : null;
+  return { ok: true, create: false, id: state.target, value };
 };
 
 /**
  * Edit mode for the Compendium sheet: the toolbar (changes, issues, Undo and Redo, Cancel, Save),
  * and the save rules. An imported entity is edited in place (it becomes "Edited"; Reset restores it). Save validates the whole
- * draft first; an existing template is PUT without its settings, followed by a PATCH of only the
+ * draft first; an existing template is PUT with the fields the draft changed, followed by a PATCH of only the
  * settings that changed. A new entity is POSTed with its settings.
  */
 export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(function EntityEditor(
@@ -266,21 +265,15 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
         return;
       }
       const id = checked.id;
-      const signature = JSON.stringify({ data: checked.value });
-      let acknowledged = saveProgress.acknowledged;
-      let saved: DnD5eEntityDetails;
-      let renamed: RenameResult | undefined;
-      if (acknowledged?.id === id && acknowledged.signature === signature) {
-        ({ entity: saved, renamed } = acknowledged);
-      } else {
-        ({ entity: saved, renamed } = await update.mutateAsync({
-          id,
-          data: checked.value,
-          campaignId: viewer.campaignId,
-        }));
-        acknowledged = { id, signature, entity: saved, renamed };
-        dispatch({ type: "acknowledge", snapshot: acceptedSnapshot(current, saved) });
+      // An earlier PUT of this draft is its base now, so a retry of the settings alone sends no second one.
+      let acknowledged = saveProgress.acknowledged?.id === id ? saveProgress.acknowledged : undefined;
+      if (checked.value) {
+        const stored = await update.mutateAsync({ id, data: checked.value, campaignId: viewer.campaignId });
+        acknowledged = { id, entity: stored.entity, renamed: stored.renamed };
+        dispatch({ type: "acknowledge", snapshot: acceptedSnapshot(current, stored.entity) });
       }
+      let saved = acknowledged?.entity ?? entity;
+      const renamed = acknowledged?.renamed;
       const settings = changedSettings(current.base.draft.settings ?? undefined, draft.settings ?? undefined);
       if (settings) {
         try {
@@ -289,7 +282,7 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
         } catch (error) {
           onSaveProgress({
             pending: false,
-            error: `The stat block was saved, but the behaviour settings were not: ${(error as Error).message}`,
+            error: `${acknowledged ? "The stat block was saved, but the behaviour settings were not" : "The behaviour settings were not saved"}: ${(error as Error).message}`,
             acknowledged,
           });
           return;

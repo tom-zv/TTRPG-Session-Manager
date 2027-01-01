@@ -940,14 +940,14 @@ describe("Step 15 corrections", () => {
       expect(await save(user, requests)).toEqual({ skills: { perception: "+7" }, passivePerception: sent });
     });
 
-    test("an NPC sends the number shown, changed or not", async () => {
+    test("an NPC sends neither while neither changed", async () => {
       const user = userEvent.setup();
       const requests = await open(user, { role: "npc", skills: { perception: "+2" }, passivePerception: 12 });
-      expect(await save(user, requests)).toEqual({ skills: { perception: "+2" }, passivePerception: 12 });
+      expect(await save(user, requests)).toEqual({});
     });
   });
 
-  test("10-R8: a changed maximum HP or Armor Class still goes out for a character, and a creature's save keeps sending its values", async () => {
+  test("10-R8: a changed maximum HP or Armor Class still goes out for a character", async () => {
     const user = userEvent.setup();
     const bram = template(17, "Bram", { role: "pc", hp: 54, ac: 15 });
     const requests = serveCatalog([bram, goblin]);
@@ -961,5 +961,67 @@ describe("Step 15 corrections", () => {
     await user.click(toolbar().getByRole("button", { name: "Save" }));
     await waitFor(() => expect(requests.puts).toHaveLength(1));
     expect(requests.puts[0].body.data).toMatchObject({ hp: 50, ac: 16 });
+  });
+});
+
+describe("a save sends only what the draft changed", () => {
+  const leaves = { steps: [], effect: { duration: { kind: "manual" as const }, conditions: [{ name: "grappled" as const }] } };
+  const claw = { name: "Claw", description: "Melee attack.", actionType: "action", use: leaves };
+  const drake = template(21, "Drake", {
+    role: "npc", creatureType: "dragon", hp: 30, ac: 13,
+    traits: [{ name: "Stench", description: "It reeks.", use: leaves }],
+    actions: [claw, { ...claw, name: "Bite" }],
+    spellcasting: [{ name: "Spellcasting", descriptions: [], frequencyGroups: [{ frequency: "will", spells: [{ name: "Light" }] }] }],
+  });
+
+  const open = async (user: User, options?: Parameters<typeof serveCatalog>[1]) => {
+    const requests = serveCatalog([drake], options);
+    render(`/compendium?entity=${drake.templateId}`);
+    await startEditing(user, "Drake");
+    return requests;
+  };
+  const save = async (user: User, requests: Requests) => {
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(requests.puts).toHaveLength(1));
+    return requests.puts[0].body.data;
+  };
+
+  test("one changed number goes out alone, without the spells, traits and actions the editor opened", async () => {
+    const user = userEvent.setup();
+    const requests = await open(user);
+    await setAc(user, 13, 15);
+    expect(await save(user, requests)).toEqual({ ac: 15 });
+  });
+
+  test("a field the GM cleared is sent as cleared", async () => {
+    const user = userEvent.setup();
+    const requests = await open(user);
+    await user.click(details().getByRole("button", { name: /^Edit Type/ }));
+    const type = within(await screen.findByRole("dialog", { name: /Edit Type/ }));
+    await replaceText(user, type.getByRole("combobox", { name: "Creature type" }), "");
+    await user.click(type.getByRole("button", { name: "Done" }));
+    expect(await save(user, requests)).toEqual({ creatureType: null });
+  });
+
+  test("a changed action list keeps what the other actions leave", async () => {
+    const user = userEvent.setup();
+    const requests = await open(user);
+    await user.click(details().getByRole("button", { name: /^Edit Name of Claw, Actions$/ }));
+    await replaceText(user, details().getByRole("textbox", { name: /^Name of Claw, Actions$/ }), "Rake{Enter}");
+    const data = await save(user, requests);
+    expect(Object.keys(data)).toEqual(["actions"]);
+    expect(data.actions).toMatchObject([{ name: "Rake", use: claw.use }, { name: "Bite", use: claw.use }]);
+  });
+
+  test("a change of settings alone sends no stat block", async () => {
+    const user = userEvent.setup();
+    const requests = await open(user);
+    await setAc(user, 13, 15);
+    await setAc(user, 15, 13);
+    await user.click(details().getByRole("checkbox", { name: /death saves/ }));
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(currentUrl()).toBe(`/compendium?entity=${drake.templateId}`));
+    expect(requests.patches).toHaveLength(1);
+    expect(requests.puts).toEqual([]);
   });
 });

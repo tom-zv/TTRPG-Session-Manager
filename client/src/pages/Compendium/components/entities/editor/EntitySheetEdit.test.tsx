@@ -138,8 +138,8 @@ describe("sheet edit mode", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0].data).toMatchObject({ ac: 15, hp: 1 });
-    expect(puts[0].data.printedDetails).toEqual({ ...spirit.printedDetails, ac: undefined });
+    // The printed lines are left out: the server drops the Armor Class line with the number (entityPrintedDetails.int.test.ts).
+    expect(puts[0].data).toEqual({ ac: 15 });
     expect(validateDnD5eEntityWrite(puts[0].data, "update").ok).toBe(true);
   });
 
@@ -465,7 +465,7 @@ describe("review corrections: toolbar and an open editor (04-R1)", () => {
 
     await user.click(within(scope()).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(lastPut(puts).data).toMatchObject({ ac: 15, speeds: { walk: 30 } });
+    expect(lastPut(puts).data).toEqual({ ac: 15 });
   });
 });
 
@@ -686,7 +686,7 @@ describe("review corrections: proficiency row keys (04-R4)", () => {
 describe("review corrections: settings in the preview (04-R5)", () => {
   beforeEach(() => installMatchMedia(1280, { pointer: "coarse" }));
 
-  test("a settings toggle is a draft edit, and Save PATCHes only that setting after a PUT without settings", async () => {
+  test("a settings toggle is a draft edit, and Save PATCHes only that setting, with no PUT", async () => {
     const user = userEvent.setup();
     const puts = serveCatalog();
     renderSheet(mara.templateId);
@@ -700,8 +700,7 @@ describe("review corrections: settings in the preview (04-R5)", () => {
     await user.click(within(scope()).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(patches).toHaveLength(1));
-    expect(puts).toHaveLength(1);
-    expect(puts[0]?.data).not.toHaveProperty("settings");
+    expect(puts).toEqual([]);
     expect(patches[0]).toEqual({ id: mara.templateId, body: { compendium: { featured: true } } });
   });
 
@@ -723,8 +722,7 @@ describe("review corrections: settings in the preview (04-R5)", () => {
     await user.click(within(scope()).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(patches).toHaveLength(1));
-    expect(puts).toHaveLength(1);
-    expect(puts[0]?.data).not.toHaveProperty("settings");
+    expect(puts).toEqual([]);
     expect(patches[0]).toEqual({ id: mara.templateId, body: { combat: { deathSaves: false } } });
   });
 });

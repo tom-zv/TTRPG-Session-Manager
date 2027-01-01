@@ -56,3 +56,12 @@ test("the import gives a creature of the book what its actions leave, and passes
   expect(await run()).toMatchObject({ skipped: 1 });
   expect((await find()).actions).toMatchObject([{ use: hold }]);
 });
+
+test("a save that leaves the lists out keeps the spells, and what the traits and actions leave", async () => {
+  const t = await createCompendium();
+  const spellcasting = [{ name: "Spellcasting", descriptions: [], frequencyGroups: [{ frequency: "will", spells: [{ name: "Light" }] }] }];
+  const drake = await t.createEntity("Drake", { actions: [claw], traits: [{ name: "Stench", description: "It reeks.", use: hold }], spellcasting });
+  await t.send("put", `/entities/${drake.templateId}`, { data: { hp: 44 } }).expect(200);
+  const { body } = await t.send("get", `/entities/${drake.templateId}`).expect(200);
+  expect(body).toMatchObject({ entity: { hp: 44, actions: [{ use: hold }], traits: [{ use: hold }], spellcasting } });
+});

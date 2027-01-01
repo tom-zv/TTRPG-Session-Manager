@@ -45,17 +45,20 @@ export const createSheetDraftState = <Draft, Modes>(snapshot: SheetDraftSnapshot
   history: { past: [], future: [] },
 });
 
-/** The snapshot as a write sees it: record key order is irrelevant, arrays keep their order. */
-const encodeSnapshot = <Draft, Modes>({ draft, modes }: SheetDraftSnapshot<Draft, Modes>): string =>
-  JSON.stringify({ draft, modes }, (_, value: unknown) =>
-    isPlainObject(value)
-      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
-      : value
+/** A value as a write sees it: record key order is irrelevant, arrays keep their order. */
+const encode = (value: unknown): string | undefined =>
+  JSON.stringify(value, (_, part: unknown) =>
+    isPlainObject(part)
+      ? Object.fromEntries(Object.keys(part).sort().map(key => [key, part[key]]))
+      : part
   );
+
+/** Whether two values would write the same. */
+export const sameValue = (left: unknown, right: unknown): boolean => encode(left) === encode(right);
 
 /** Whether two snapshots would write the same record. */
 const sameSnapshot = <Draft, Modes>(left: SheetDraftSnapshot<Draft, Modes>, right: SheetDraftSnapshot<Draft, Modes>): boolean =>
-  encodeSnapshot(left) === encodeSnapshot(right);
+  sameValue({ draft: left.draft, modes: left.modes }, { draft: right.draft, modes: right.modes });
 
 const restoreSnapshot = <Draft, Modes, State extends SheetDraftState<Draft, Modes>>(
   state: State,
