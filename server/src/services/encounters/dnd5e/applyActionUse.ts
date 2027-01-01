@@ -1,11 +1,11 @@
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import type { EffectContext } from "shared/DTO/effects/types.js";
-import { endsWhole, heldConcentration, keptOff, projectEffects, spellRiders, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { endsWhole, heldConcentration, keptOff, projectEffects, spellRiders, type EffectChange, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { metKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
-import { useOf, type SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { useOf, type EffectsState, type SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { noticeOf } from "shared/domain/encounters/dnd5e/combat/followUps.js";
-import { fullHpNow } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
+import { fullHpNow, hitPointCandidates } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { EXTRA_ACTION, slotMark } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -80,6 +80,10 @@ function batchesOf(hits: readonly Hit[]): Hit[][] {
   return batches;
 }
 
+const isHeld = ({ manual, applications }: HeldConcentration) => manual || applications.length > 0;
+const raisesMaximum = (effects: EffectsState | undefined, { applications }: HeldConcentration) =>
+  !!effects?.applications.some(app => applications.some(({ id }) => id === app.id) && app.recipients.some(row => hitPointCandidates(row.instanceId, { applications: [app] }).length));
+
 /** Runs a use on the locked board and fills in what the record keeps of each step. Any refusal takes the whole use back. */
 export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEvent[] {
   const { request, use, record } = plan;
@@ -95,6 +99,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   /** The application that this use concentrates on. */
   let started: number | undefined;
   let carried = false;
+  /** The concentration that this use replaces raises a maximum. It goes in the same step as what takes its place, so that Hit Points move once. */
+  let replacing = false;
   /** Whether this use gave its one more action. */
   let gave = false;
   /** The effects that the use itself has left so far. */
@@ -193,7 +199,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     const dc = dcAt(use, step);
     const next = now.nextId;
     const useOfThis = extra === undefined ? useId() : undefined;
-    const apply = (reached: typeof targets, endsWith?: number) => run(board.effect({ type: "apply", source: caster, ...applied, ...(active && { active }), targets: reached, ...(endsWith !== undefined && { endsWith }), ...(useOfThis !== undefined && { useId: useOfThis }),
+    const swaps = replacing && !!preset.concentration && !follows;
+    const apply = (reached: typeof targets, endsWith?: number) => run(board.effect({ type: "apply", source: caster, ...applied, ...(active && { active }), targets: reached, ...(swaps && { concentration: "replace" as const }), ...(endsWith !== undefined && { endsWith }), ...(useOfThis !== undefined && { useId: useOfThis }),
       ...(follows && { overrides: { concentration: false,
         ...(holds && { endsWhen: [...new Set([...preset.endsWhen ?? [], "sourceConcentrationEnds" as const])] }) } }),
     }, dc === undefined ? {} : { sourceDC: dc }));
@@ -206,6 +213,7 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
         if (main) apply(group, main.id);
       }
     } else apply(targets);
+    if (swaps) replacing = false;
     if (extra === undefined) left.push(...effectsNow().applications.filter(app => app.id >= next).map(app => app.id));
     if (preset.concentration && !follows) started = heldConcentration(effectsNow(), caster).applications.at(0)?.id ?? -1;
   }
@@ -266,7 +274,11 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
   if (use.turnSlot) run(board.step(slotMark(find(caster), use.name)));
   if (use.limit !== undefined) run(board.step({ type: "setSpend", values: { targetId: caster, kind: use.limit, used: true, thisTurn: true } }));
   // The earlier concentration ends with the use itself, whatever anyone's save says.
-  if (intent.replaces) run(board.effect({ type: "endConcentration", instanceId: caster }));
+  const endEarlier = () => run(board.effect({ type: "endConcentration", instanceId: caster }));
+  if (intent.replaces) {
+    replacing = raisesMaximum(opening, heldConcentration(effectsNow(), caster));
+    if (!replacing) endEarlier();
+  }
   for (const step of plan.steps) {
     const { test, rows } = step;
     const kept: typeof record.steps[number] = { step: step.step, test: test?.kind ?? null, damage: [],
@@ -279,6 +291,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
       settle(step, [row], kept, kept.rows[at]);
     }
   }
+  // Nothing took its place, or it ended on the way.
+  if (replacing && isHeld(heldConcentration(effectsNow(), caster))) endEarlier();
   // So that the same creature is noticed if it meets this part of the effect again in this turn.
   if (intent.source.kind === "laterStep" && intent.source.moment !== "ends") {
     const { applicationId } = intent.source;
