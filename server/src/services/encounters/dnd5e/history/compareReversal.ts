@@ -313,7 +313,9 @@ export function compareReversal({ before, after, targets, history, viewer, profi
   const simple = targets.length === 1 && recipients.size === 1 && !!before.effects && !!action.occurrence && !effects.holds &&
     main.every(({ kind, instanceId }) => SIMPLE[kind] !== undefined && SIMPLE[kind] === family && recipients.has(instanceId!)) &&
     outcomes.filter(({ kind }) => kind === "effect").length <= 1;
-  return { review: !simple || unsaid || (!viewer.isGm && !outcomes.length), outcomes };
+  // What paid from the bag is looked at first, also by someone who is given no figures of it.
+  const charged = targets.some(({ sheetUse }) => sheetUse?.artificer?.charge);
+  return { review: !simple || unsaid || charged || (!viewer.isGm && !outcomes.length), outcomes };
 }
 
 /** What a combatant's turn has left on both sides, also a turn that is over. A spend past what there is changes nothing

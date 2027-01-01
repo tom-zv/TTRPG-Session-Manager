@@ -187,6 +187,19 @@ test("Undo of Aid puts both numbers back and Redo gives them again, and a hit si
   expect(previewReversal(game.context, "undo", aid.operationId)).toMatchObject({ ok: false, reason: "dependency", blockerId: hit.operationId });
 });
 
+test("a hit that charges paid for is reviewed, and one without their figures is given none", () => {
+  const game = fight(), hit = game.act(damage(1, 2));
+  const item = { build: 1, charge: { rowId: "lamp", itemId: 7, before: { current: 6, max: 6 }, after: { current: 4, max: 6 } } };
+  hit.sheetUse = { entityId: 100, instanceId: 0, pools: [], use: { name: "Lamp", spell: false, costs: [] }, artificer: item };
+  // Judged as if they may not read the sheet: no line comes with it.
+  game.context.mayReadCast = () => true;
+  game.context.artificerOf = () => ({ buildRevision: 1, attunementLimit: 3, items: [{ rowId: "lamp", name: "Lamp", itemId: 7, quantity: 1, copy: { charges: item.charge.after } }] as never });
+  for (const viewer of [gm, player]) {
+    const { review, outcomes } = game.compare("undo", hit, viewer);
+    expect([review, outcomes.map(({ kind }) => kind)]).toEqual([true, ["hp"]]);
+  }
+});
+
 test("A turn is one outcome, with the round, who acts and the count, and the reaction it gave back", () => {
   const game = fight();
   game.act(reactionMark(game.context.state, 1));

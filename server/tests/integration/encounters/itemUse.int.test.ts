@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { Item, ItemInput } from "shared/domain/dnd5e/item.js";
 import type { ItemUse } from "shared/domain/dnd5e/itemUse.js";
+import type { RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { carriedUses, itemCastOf } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import type { UseActionRequest, UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
@@ -108,6 +109,36 @@ test("a charged item saves against its own DC, pays from one copy of the stack, 
   const used = [];
   for (let turn = 0; turn < 8 && used.at(-1) === undefined; turn += 1) used.push(await spent());
   expect(used.at(-1)).toMatch(/charge/i);
+});
+
+test("charges are told in the review, for one use and for two of one copy together, and nobody puts them back unseen", async () => {
+  const t = await itemTable();
+  const beam: ItemUse = { key: "flash", name: "Flash", timing: "bonus action", cost: { charges: 2 }, steps: [{ targets: one, test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 2, sides: 4 } } }] }] };
+  await t.editLamp([beam]);
+  await t.send({ type: "setCurrentHp", values: { targetId: ORIN, hp: 5 } });
+  const heal = async () => t.accept(await t.useItem("flash", { rows: [t.row(ORIN)], totals: [{ step: 0, result: 0, amount: 3 }] }));
+  const charges = (outcomes: { kind: string }[] | undefined) => outcomes?.filter(({ kind }) => kind === "resource");
+  const line = (before: number, after: number) => [{ kind: "resource", instanceId: LIN, name: expect.any(String), subject: "Sun Lamp charges", before, after }];
+  const told = async (operation: string, who = t.gm) => { const found = (await t.entry(operation, who))?.correction; return found?.ok ? [found.review, charges(found.outcomes)] : found; };
+  const first = await heal();
+  expect(await told(first)).toEqual([true, line(4, 6)]);
+  expect(await t.undo(first, true)).toBe(true);
+  expect(await told(first)).toEqual([true, line(6, 4)]);
+  expect(await t.undo(first, true)).toBe(true);
+
+  // The copy that was split off is the one that pays again.
+  const copy = (await t.sheet()).inventory.items.find(({ copy: state }) => state?.charges)!, next = await t.useItem("flash", { rows: [t.row(ORIN)], totals: [{ step: 0, result: 0, amount: 1 }] });
+  await t.accept({ ...next, intent: { ...next.intent, source: { ...next.intent.source, rowId: copy.rowId } as never } });
+  const group = async (kind: "rewind" | "redo") => {
+    const { body } = await asToken(t.http.get(`/api/dnd5e/encounters/${t.encounterId}/history/${first}/rewind-preview`), t.gm.token).query({ kind }).expect(200);
+    const review = body as RewindPreview;
+    if (!review.ok) throw new Error(JSON.stringify(body));
+    return review;
+  };
+  const rewind = await group("rewind");
+  expect([rewind.review, charges(rewind.outcomes)]).toEqual([true, line(2, 6)]);
+  expect(await t.correct(t.table, rewind.preview)).toEqual({ success: true });
+  expect(charges((await group("redo")).outcomes)).toEqual(line(6, 2));
 });
 
 test("the last of an attuned item comes back at its place with what it does for its bearer, unless another copy is attuned by then", async () => {

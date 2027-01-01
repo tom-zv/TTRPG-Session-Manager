@@ -301,7 +301,7 @@ function actionResults(action: ActionRecord, recorded: CombatEventRecord[], name
 }
 
 /** A reversal that would be accepted now. */
-type Accepted = Pick<Extract<ReturnType<typeof previewReversal>, { ok: true }>, "preview" | "targets" | "restored" | "pools">;
+type Accepted = Pick<Extract<ReturnType<typeof previewReversal>, { ok: true }>, "preview" | "targets" | "restored" | "pools" | "keptArtificer">;
 
 /** What this viewer may read of the run. */
 interface Reading {
@@ -310,7 +310,7 @@ interface Reading {
   memberName: (member: DnD5eEntityState) => string;
   /** The turn an action was taken in and who took it off turn, for the GM. */
   placeOf: (action: ActionRecord) => Pick<HistoryEntry, "turn" | "offTurn">;
-  /** What a reversal would leave of each pool, one line for all its uses, also of those it keeps. Nothing for a sheet this viewer may not read. */
+  /** What a reversal would leave of each pool and of the charges of each copy, one line for all its uses, also of pools it keeps. Nothing for a sheet this viewer may not read. */
   poolsOf: (accepted: Accepted) => ReversedPool[];
 }
 
@@ -397,7 +397,21 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     const offTurn = actor !== undefined && !memberIds.includes(actor) ? nameOfId(actor) : undefined;
     return { turn: { id: action.occurrence!.id, name }, ...(offTurn !== undefined && { offTurn }) };
   };
-  const poolsOf: Reading["poolsOf"] = ({ preview, targets, pools }) => {
+  /** The reversal is accepted, so the copy holds what the newest use left, or for a Redo what the oldest found. */
+  function chargesOf(targets: readonly ActionRecord[], kept: ReadonlySet<string>, redo: boolean): ReversedPool[] {
+    const copies = new Map<string, ReversedPool>();
+    for (const { operationId, sheetUse } of redo ? targets : [...targets].reverse()) {
+      const charge = sheetUse?.artificer?.charge;
+      const items = sheetUse && sheets.get(sheetUse.entityId)?.artificer.items;
+      if (!items || !charge || "used" in charge || kept.has(operationId)) continue;
+      const { instanceId, entityId, use } = sheetUse, { rowId, before, after } = charge, full = after.max;
+      const [from, to] = redo ? [before?.current ?? full, after.current] : [after.current, before?.current ?? full];
+      const key = `${entityId}/${rowId}`, label = `${items.find(item => item.rowId === rowId)?.name ?? use.name} charges`;
+      copies.set(key, { instanceId, label, before: copies.get(key)?.before ?? from, after: to });
+    }
+    return [...copies.values()];
+  }
+  const poolsOf: Reading["poolsOf"] = ({ preview, targets, pools, keptArtificer }) => {
     // The sheet is bound to one combatant for the whole range, or the reversal is refused as a handoff.
     const owners = new Map(targets.flatMap(({ sheetUse }): [number, number][] => sheetUse ? [[sheetUse.entityId, sheetUse.instanceId]] : []));
     for (const target of targets) for (const change of target.beasts ?? []) owners.set(change.entityId, change.instanceId);
@@ -420,7 +434,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
       const now = pool ? left(pool, pool.spent) : null;
       return [{ instanceId, label, before: now, after: now, kept: true }];
     });
-    return [...changed, ...kept];
+    return [...changed, ...chargesOf(targets, keptArtificer, preview.kind === "redo"), ...kept];
   };
   return { visible, memberName, placeOf, poolsOf };
 }

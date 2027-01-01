@@ -310,8 +310,8 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
 export function previewReversal(context: ReversalContext, kind: ActionReversal["kind"], operationId: string) {
   const result = evaluate(context, kind, operationId);
   if (!result.ok) return result;
-  const { preview, targets, restored, pools } = result;
-  return { ok: true as const, preview, targets, restored, pools };
+  const { preview, targets, restored, pools, keptArtificer } = result;
+  return { ok: true as const, preview, targets, restored, pools, keptArtificer };
 }
 
 /** Recompute under the write locks. Never accept a patch or a partial suffix from the requester.
