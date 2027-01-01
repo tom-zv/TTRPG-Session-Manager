@@ -39,6 +39,8 @@ export interface BoundUse extends UseScale {
   /** Of the whole use. A creature's prints one for each save instead, which stands on the step. */
   dc?: number;
   attack?: number;
+  /** How much of `attack` comes from what changes attacks. Absent where nobody noted it. */
+  attackAdds?: number;
   /** Whether this use starts concentration. A later step never does. */
   concentration: boolean;
   /** Whether it ends the concentration its user holds, without starting another. */
@@ -152,6 +154,7 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
   return { ok: true, use: {
     name: copy.name, rules: { steps: [] }, ...known, command,
     level: copy.level, castLevel, characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
+    ...(copy.attack !== undefined && { attackAdds: (copy.attackCard?.counts ?? []).reduce((sum, { amount }) => sum + (typeof amount === "number" ? amount : 0), 0) }),
     // The spell and its slot decide, never the part that one target gets.
     concentration: known ? known.owner.concentration : !!copy.details?.concentration,
     spends: command && pcCastTiming(copy, { payment: casting, castLevel }, { printed }).spends,
@@ -476,7 +479,7 @@ export function bindCreatureUse(creature: UseCreature & SpellCreature, { source,
  * What an effect keeps of the use that left it. Nothing where there is no more to do or to say. The later steps of one part
  * go with that part alone. `common`: this effect also keeps those of the whole use, which one effect of it does.
  */
-export function activeUse({ owner, byCreature, rules: whole, level, castLevel, characterLevel, modifier, dc, attack }: BoundUse, variant?: string, common = true): ActiveUse | undefined {
+export function activeUse({ owner, byCreature, rules: whole, level, castLevel, characterLevel, modifier, dc, attack, attackAdds }: BoundUse, variant?: string, common = true): ActiveUse | undefined {
   // An extra says nothing about later moments.
   const { effect, steps: all } = partOf(whole, -1);
   const own = all.some(({ part }) => part !== undefined && part === variant);
@@ -485,7 +488,7 @@ export function activeUse({ owner, byCreature, rules: whole, level, castLevel, c
   const rules: UseRules = { steps, ...(effect && { effect }), ...(whole.note !== undefined && { note: whole.note }) };
   if (!owner || !laterMoments(rules).length && !endsWithMore(rules)) return undefined;
   return { ...structuredClone({ owner, rules }), ...(byCreature && { byCreature }), level, castLevel, characterLevel, modifier,
-    ...(dc !== undefined && { dc }), ...(attack !== undefined && { attack }) };
+    ...(dc !== undefined && { dc }), ...(attack !== undefined && { attack }), ...(attackAdds !== undefined && { attackAdds }) };
 }
 
 /** A later step. The effect, or the notice that it ended, says all of it, so neither the sheet nor the Compendium is read again. */

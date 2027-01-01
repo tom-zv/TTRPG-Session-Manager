@@ -1,4 +1,6 @@
 import type { PcBuild, PcPlayState, PcPoolId, PcSheet, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import type { HitReason } from "shared/domain/dnd5e/hitNumbers.js";
+import { spellAttackId } from "../pcHits.js";
 import { pcSpellMarks } from "../pcSpellGrants.js";
 import { pcFollowPreparation } from "../pcSheet.js";
 import { druidState, pcDruid, type PcDruid } from "./rules.js";
@@ -75,13 +77,24 @@ export function potentRange(range: string | undefined) {
   if (distance && Number(distance[1]) >= 10) return `${Number(distance[1]) + 300} ft.`;
 }
 
+const isPotent = (build: PcBuild, druid: PcDruid, spell: PcSpellView) => spell.level === 0 && druid.fury === "Potent Spellcasting" && druidSpellSource(build, druid, spell);
+
+/** What the class adds to each of its cantrips, in the forms that keep its features. */
+export function druidSpellHits(build: PcBuild, play: PcPlayState, spells: readonly PcSpellView[], wisdom: number): HitReason[] {
+  const druid = pcDruid(build), form = druid && druidState(druid, play).shape?.form;
+  if (!druid || form === "fluid" || form === "guardian") return [];
+  return spells.filter(spell => isPotent(build, druid, spell)).map(({ sourceId, id }) => {
+    const attack = spellAttackId(sourceId, id);
+    return { source: "Potent Spellcasting", id: `potentSpellcasting:${attack}`, attack, later: true, rows: [{ kind: "add", to: "damage", amount: wisdom, only: { with: ["this"] } }] };
+  });
+}
+
 /** Enrich only the play view, never the spell snapshot or another class's cantrip. */
 export function druidSpellEffects(build: PcBuild, spells: PcSpellView[], wisdom: number) {
   const druid = pcDruid(build);
   if (!druid) return;
   for (const spell of spells) {
-    if (!druidSpellSource(build, druid, spell)) continue;
-    if (spell.level !== 0 || druid.fury !== "Potent Spellcasting") continue;
+    if (!isPotent(build, druid, spell)) continue;
     spell.potentSpellcasting = wisdom;
     if (druid.level < 15) continue;
     const range = potentRange(spell.details?.range);

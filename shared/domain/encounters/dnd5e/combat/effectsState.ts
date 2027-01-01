@@ -35,6 +35,8 @@ export interface ActiveUse {
   modifier: number;
   dc?: number;
   attack?: number;
+  /** How much of `attack` came from what changed attacks then. What changes them now takes its place. */
+  attackAdds?: number;
 }
 
 export interface EffectRecipient {

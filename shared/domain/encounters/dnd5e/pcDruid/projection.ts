@@ -197,13 +197,7 @@ export function calculateDruidSheet(
     if (roll.kind !== "spell") continue;
     const spell = sheet.spells.find(row => row.id === roll.spellId && row.sourceId === roll.sourceId);
     if (roll.roll === "save" && spell) attack.rollValue = spell.dc;
-    const bonus = spell?.potentSpellcasting;
-    if (bonus === undefined) continue;
-    if (druid.level >= 15 && spell?.details?.range) attack.range = spell.details.range;
-    if (!bonus || !attack.damageValues[0]) continue;
-    attack.damageValues[0].expression += bonus > 0 ? `+${bonus}` : String(bonus);
-    const { counts = [], calls = [], lost = [] } = attack.damageCard ?? {};
-    attack.damageCard = { counts: [...counts, { key: "potentSpellcasting", source: "Potent Spellcasting", amount: bonus }], calls, lost };
+    if (druid.level >= 15 && spell?.potentSpellcasting !== undefined && spell.details?.range) attack.range = spell.details.range;
   }
   return { calculated: withInnervate(sheet, play), worn };
 }

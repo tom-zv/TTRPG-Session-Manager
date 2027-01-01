@@ -21,6 +21,7 @@ import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/pri
 import { castingFeatures, isCountedAlready, useNotes as notesOn, type NotedMember } from "shared/domain/encounters/dnd5e/useAction/notes.js";
 import { isForWeapon, hitsOfUse, type DealtResult, type UseHitter } from "shared/domain/encounters/dnd5e/useAction/hits.js";
 import { creatureQuestion, printedKinds } from "shared/domain/encounters/dnd5e/combat/creatureHits.js";
+import { spellAttackId } from "shared/domain/encounters/dnd5e/pcHits.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { reachesNow } from "shared/domain/encounters/dnd5e/useAction/later.js";
 import { allows, appliesDirectly, effectAt, extraAt, gets, isConditional, isDerived, isFriend, ownSteps, partOf, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
@@ -47,6 +48,8 @@ export interface FormProps {
   pick: UsePick;
   /** Absent for a creature, whose stat block says it all. */
   sheet?: PcSheet;
+  /** For a later step of a character: what changes their attacks now. The rest is as it was when the use was made. */
+  reasonsOf?: PcSheet;
   /** The spell, option or item behind it. Neither for a creature's action, a later step, which has its own, and a sheet's copy without a spell. */
   records: ReadRecords;
 }
@@ -116,12 +119,14 @@ function vitalsOf(board: Board, member: DnD5eEntity): Pick<NotedMember, "vitals"
 }
 
 /** What changes the attacks of whoever acts: a character's sheet says it, and for a creature the board. */
-function hitterOf({ actor, sheet, pick }: FormProps, { attack }: BoundUse, isSpell: boolean): UseHitter | undefined {
-  if (sheet) {
-    const { abilities, proficiency, hits, spells } = sheet.calculated;
-    const ability = pick.kind === "spell" ? spells.find(row => row.sourceId === pick.sourceId && row.id === pick.entryId)?.ability : undefined;
+function hitterOf({ actor, sheet, reasonsOf = sheet, pick }: FormProps, { attack, attackAdds, owner }: BoundUse, isSpell: boolean): UseHitter | undefined {
+  if (reasonsOf) {
+    const { abilities, proficiency, hits, spells } = reasonsOf.calculated;
+    // What an effect keeps of a spell names the spell, and the character can have it twice.
+    const copies = pick.kind === "spell" ? spells.filter(row => row.sourceId === pick.sourceId && row.id === pick.entryId) : pick.kind === "laterStep" && owner?.kind === "spell" ? spells.filter(row => row.spellId === owner.id) : [];
+    const known = unique(copies.flatMap(({ ability }) => ability ?? [])), [copy] = copies;
     return { reasons: hits, number: of => of === "proficiency" ? proficiency : of === "classLevel" ? 0 : abilities[of].modifier,
-      abilities: ability ? [ability] : ABILITY_KEYS, isSpell, ...(isSpell && attack !== undefined && { told: true as const }) };
+      abilities: known.length ? known : ABILITY_KEYS, isSpell, ...(copies.length === 1 && { id: spellAttackId(copy.sourceId, copy.id) }), ...(isSpell && attack !== undefined && { told: (pick.kind === "laterStep" ? attackAdds : undefined) ?? true }) };
   }
   if (!actor.hits?.length) return undefined;
   const text = pick.kind === "creatureAction" ? usableRows(actor).find(row => row.section === pick.section && row.name === pick.name)?.description : undefined;

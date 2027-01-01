@@ -45,6 +45,16 @@ describe("a cast that was marked before", () => {
     expect(sheet).toEqual(before);
   });
 
+  test("says how much of its attack number something added, so that a later step can count what does so then", () => {
+    const sheet = pcCastingFixture("fates"), [spell] = sheet.calculated.spells;
+    const bound = (counts: { amount: number | { count: number; sides: number } }[]) => {
+      const spells = [{ ...spell, attack: 8, attackCard: { counts: counts.map(count => ({ key: "k", source: "s", ...count })), calls: [], lost: [], dice: [], total: 8 } }];
+      return bindUse({ ...sheet, calculated: { ...sheet.calculated, spells } }, intent(sheet, { kind: "cast", casting: paymentOptions(sheet, spell)[0].casting, marked: true }), {});
+    };
+    expect(bound([{ amount: 2 }, { amount: { count: 1, sides: 4 } }])).toMatchObject({ ok: true, use: { attack: 8, attackAdds: 2 } });
+    expect(bound([])).toMatchObject({ ok: true, use: { attackAdds: 0 } });
+  });
+
   test("still has to be a way to cast it", () => {
     const sheet = pcCastingFixture("shadow");
     expect(bindUse(sheet, intent(sheet, { kind: "cast", casting: { kind: "atWill" }, marked: true }), {}).ok).toBe(false);

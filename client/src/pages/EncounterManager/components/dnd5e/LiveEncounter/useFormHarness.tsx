@@ -48,6 +48,12 @@ const CASTS: Record<string, { level: number; concentration?: true; castingTime?:
   "Misty Step": { level: 2, cast: { steps: [], note: "Only to a free space." } },
   Fireball: { level: 3, cast: { steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" },
     results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], half: true, amount: { dice: { base: 8, sides: 6, perLevel: 1 } } }] }], note: "Plants save with Disadvantage." } },
+  "Starry Wisp": { level: 0, cast: { steps: [{ targets: creatures(1), test: { kind: "attack", reach: "ranged" },
+    results: [{ on: "landed", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 1, sides: 8, perLevel: 1 } } }] }] } },
+  "Giant Hand": { level: 5, concentration: true, cast: { steps: [
+    { targets: creatures(1), test: null, results: [{ on: "always", kind: "effect" }] },
+    { when: ["bonusAction"], targets: creatures(1), test: { kind: "attack", reach: "melee" }, results: [{ on: "landed", kind: "damage", damageTypes: ["force"], amount: { dice: { base: 5, sides: 8 } } }] },
+  ], effect: { duration: { kind: "manual" } } } },
   Hailstorm: { level: 4, cast: { steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" }, results: [
     { on: "landed", kind: "damage", damageTypes: ["bludgeoning"], half: true, amount: { dice: { base: 2, sides: 10 } } },
     { on: "landed", kind: "damage", damageTypes: ["cold"], half: true, amount: { dice: { base: 4, sides: 6 } } }] }] } },
@@ -157,7 +163,7 @@ export function board(held?: string, tempHp = 0, { raging, conditions = [], buri
     encounterState.effects = changeEffects({ ...effects, nextId: Math.max(effects.nextId, nextId ?? 1) }, roster, {
       type: "apply", source: PC, targets: [{ instanceId: ORC }], preset: { name: held, concentration: true },
       ...(held in CASTS && { active: activeUse({ name: held, ...spellUse(spellOf(held), 4), level: CASTS[held].level, castLevel: 4, characterLevel: 7,
-        modifier: 4, dc: 15, concentration: true, command: null, spends: null }) }) })!;
+        modifier: 4, dc: 15, attack: 8, attackAdds: 1, concentration: true, command: null, spends: null }) }) })!;
   }
   if (ended) {
     const roster = rosterState(encounterState), before = encounterState.effects!, [{ id: applicationId, revision }] = before.applications;

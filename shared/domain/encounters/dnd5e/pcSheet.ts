@@ -68,6 +68,7 @@ import { isPcUnarmedRule, pcBuiltInHits, pcUnarmedAttacks, type PcUnarmedRule } 
 import { hasPcPactRule, isPcWeaponRule, pcStyleHits, type PcWeaponRule } from "./pcWeaponRules.js";
 import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 import { calculateDruidSheet } from "./pcDruid/projection.js";
+import { druidSpellHits } from "./pcDruid/spells.js";
 import { druidSlots, reconcileDruidPlay } from "./pcDruid/rules.js";
 
 export const PC_SHEET_VERSION = 1;
@@ -481,6 +482,7 @@ export function calculatePcSheet(
     pcSpellUsePayments(build, effects.spellUses ?? [], level));
   const prepared = volumePreparations(build, spellPlay, pcPreparationViews(spellBuild, views), items);
   const spells = monkSpellDcs(build, items, wizardSpellViews(build, spellPlay, prepared));
+  hits.others = [...hits.others, ...druidSpellHits(build, play, spells, modifiers.wis)];
   const castingAbilities = [...build.classes.map(entry => classCasting(entry).ability), ...build.spellSources.filter(source => !pcIsSaveDcSource(build, source)).map(source => source.ability)]
     .flatMap(ability => ability === undefined ? [] : [modifiers[ability]]);
   const itemCast = proficiency + (castingAbilities.length > 0 ? Math.max(...castingAbilities) : 0);

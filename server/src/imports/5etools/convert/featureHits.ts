@@ -93,7 +93,7 @@ export const FEATURE_HITS: Readonly<Record<string, HitChange[]>> = {
   "feat:fists of fury|wow": [extra({ ask: "1 for each earlier melee hit on it this turn" }, undefined, { with: ["unarmed"] })],
   "feat:gift of the chromatic dragon|ftd": [extra("1d4", CHROMATIC, { with: WEAPON, when: "with the infused weapon" })],
 
-  // ── Damage of spells. A Druid's cantrips already have it on the sheet. ──
+  // ── Damage of spells. What a Druid adds to cantrips the sheet knows in code (`druidSpellHits`). ──
   "classFeature:potent spellcasting|cleric|xphb|7|xphb": CLERIC_CANTRIP,
   "subclassFeature:potent spellcasting|cleric|phb|knowledge|phb|8|phb": CLERIC_CANTRIP,
   "subclassFeature:potent spellcasting|cleric|phb|light|phb|8|phb": CLERIC_CANTRIP,

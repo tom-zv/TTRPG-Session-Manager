@@ -5,8 +5,10 @@ import type { LastingRules, UseStep } from "../../../dnd5e/useRules.js";
 // What changes the attack and the damage of one row of a use: the same question as for an attack on the sheet, with a target.
 
 export type UseHitter = Pick<HitQuestion, "reasons" | "number"> & {
-  /** What the user's own attack bonus says already: a spell's on the sheet holds everything that needs no target. */
-  told?: true;
+  /** What the user's own attack bonus says already: a spell's on the sheet holds everything that needs no target. As a number, what it held when it was written down. */
+  told?: true | number;
+  /** Which attack or spell of the sheet it is, for what is on that one alone. */
+  id?: string;
   abilities: HitQuestion["attack"]["abilities"];
   /** What a creature's text says that it attacks with. */
   printed?: readonly AttackKind[];
@@ -30,11 +32,11 @@ export interface UseHits { attack: { bonus: number; dice: ChangeDice[]; calls: H
 
 /** `deals`: the damage results that the row gets. Without one of them nothing adds to the damage, unless the step has none to begin with. */
 export function hitsOfUse(step: UseStep, hitter: UseHitter, { target, ticked, deals }: Pick<HitQuestion, "target" | "ticked"> & { deals: readonly DealtResult[] }): UseHits {
-  const { reasons, number, abilities, told } = hitter, kinds = kindsOf(step, hitter), none = { counts: [], calls: [] };
+  const { reasons, number, id = "use", abilities, told } = hitter, kinds = kindsOf(step, hitter), none = { counts: [], calls: [] };
   if (!kinds.length) return { attack: { bonus: 0, dice: [], calls: [] }, damage: none };
-  const question: HitQuestion = { attack: { id: "use", with: kinds, abilities }, reasons, number, ticked, ...(target !== undefined && { target }) };
+  const question: HitQuestion = { attack: { id, with: kinds, abilities }, reasons, number, ticked, ...(target !== undefined && { target }) };
   const { total, dice, calls } = attackNumber(0, question);
-  const known = told ? attackNumber(0, { ...question, target: undefined, ticked: undefined }).total : 0;
+  const known = typeof told === "number" ? told : told ? attackNumber(0, { ...question, target: undefined, ticked: undefined }).total : 0;
   const damage = deals.length || step.results.every(({ kind }) => kind !== "damage") ? damageNumbers(deals.map(({ type }): DamagePart => ({ dice: [], flat: 0, ...(type && { type }) })), question) : none;
   return { attack: { bonus: total - known, dice, calls }, damage: { calls: damage.calls, counts: damage.counts.map((count): UseCount => {
     const { part, type, types } = count, open = [...new Set(deals.flatMap(({ type }) => type ?? []))];

@@ -1,7 +1,8 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
 import { expect, test, vi } from "vitest";
-import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { PC_DRUID_MARK } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { BoardChange } from "shared/domain/encounters/dnd5e/combat/changesNow.js";
 import { counterKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -904,4 +905,49 @@ test("an addition goes with the damage that somebody says it is, and one with a 
   await send(user, form);
   expect((await sentIntent()).rows[0].extra).toEqual([
     { damageType: "cold", amount: 4, from: "affinity#0.0", result: 1 }, { damageType: "fire", amount: 8, from: "effect:minor#0.0", result: 0 }]);
+});
+
+test("a Druid's Potent Spellcasting is on the cantrip alone, as on the sheet", async () => {
+  const { build } = sheet, [druid] = build.classes, name = "Potent Spellcasting";
+  table.sheet = reprojectSheet(sheet, {
+    entity: { ...sheet.entity, abilityScores: { ...sheet.entity.abilityScores, wis: 18 } },
+    build: { ...build, classes: [{ ...druid, level: 8, origin: { name: "Druid", catalogId: 1, choices: [], book: "XPHB", applied: [`${PC_DRUID_MARK}XPHB`] } }],
+      spellSources: build.spellSources.map(source => ({ ...source, ability: "wis" as const })),
+      features: [{ id: "fury" as PcFeature["id"], name, classId: druid.id, choices: [], paragraphs: [], category: "class", from: { ref: `class:${druid.id}`, choice: "fury" },
+        source: { name, book: "XPHB", applied: [PC_DRUID_MARK + name] } }] },
+  });
+  const { user } = open("phone");
+  const form = await useSpell(user, "Starry Wisp");
+  await choose(user, form, "Orc");
+  await user.click(mark(form, "Orc", "Hit"));
+  await type(user, form.getByRole("textbox", { name: "Radiant damage for Orc" }), "7");
+  expect(form.getByRole("textbox", { name: "Potent Spellcasting for Orc" })).toHaveDisplayValue("4");
+  await send(user, form);
+  expect((await sentIntent()).rows[0]).toMatchObject({ results: [{ result: 0, amount: 7 }], extra: [{ damageType: null, amount: 4, result: 0 }] });
+});
+
+test("a later attack counts what changes attacks now, whatever its caster had at the cast, and goes on without the sheet", async () => {
+  // Written down with 8, of which an item gave 1 that is gone since.
+  board("Giant Hand");
+  table.sheet = changed({ source: "Bless", id: "effect:bless", rows: [{ kind: "add", to: "attack", amount: { count: 1, sides: 4 } }] },
+    { source: "Wand", id: "effect:wand", rows: [{ kind: "add", to: "attack", amount: 3, only: { with: ["spell"] } }, { kind: "add", to: "damage", amount: { count: 1, sides: 6 }, only: { with: ["spell"] } }] });
+  const later = async (user: ReturnType<typeof open>["user"]) => {
+    await user.click(within(await screen.findByRole("group", { name: "Later steps of Giant Hand" })).getByRole("button"));
+    const form = await formOf("Giant Hand");
+    await choose(user, form, "Orc");
+    return within(form.getByRole("group", { name: "Orc" }));
+  };
+  const first = open("phone", false);
+  const row = await later(first.user);
+  expect(row.getByText(/^\+10 \+1d4$/)).toBeVisible();
+  await first.user.click(row.getByRole("button", { name: "Hit" }));
+  expect(row.getByRole("textbox", { name: "Wand for Orc" })).toBeVisible();
+  first.view.unmount();
+  sessionStorage.clear();
+
+  server.use(http.get("/api/dnd5e/entities/:id/pc-sheet", () => new Response(null, { status: 500 })));
+  const second = open("phone", false), bare = await later(second.user);
+  expect(bare.queryByText(/1d4/)).toBeNull();
+  await second.user.click(bare.getByRole("button", { name: "Hit" }));
+  expect(bare.queryByRole("textbox", { name: "Wand for Orc" })).toBeNull();
 });

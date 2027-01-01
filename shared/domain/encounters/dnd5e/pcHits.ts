@@ -1,4 +1,4 @@
-import type { PcAbility, PcAttack, PcBuild, PcCalculatedAttack, PcClass, PcDamageValue, PcInventoryRow, PcItemModifier } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAttack, PcBuild, PcCalculatedAttack, PcClass, PcDamageValue, PcInventoryRow, PcItemModifier, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { attackNumber, damageNumbers, type AttackCard, type DamageCard, type DamagePart, type HitQuestion, type HitReason } from "shared/domain/dnd5e/hitNumbers.js";
 import { isHitChange, type AttackKind, type ChangeDice, type HitChange } from "shared/domain/dnd5e/statChange.js";
 import { castingItemReaches } from "./pcCastingItems.js";
@@ -48,6 +48,9 @@ export function pcAttackKinds({ id, roll }: Pick<PcAttack, "id" | "roll">, row?:
   if (id.startsWith("item:")) return weaponKinds(row);
   return BUILT_IN[id] ?? (isPcUnarmedStrike(id) ? ["unarmed"] : id.startsWith("unarmed:") ? ["meleeWeapon"] : ANY_ATTACK);
 }
+
+/** One spell of the sheet, by the name that a reason for it alone knows it by. */
+export const spellAttackId = (sourceId: PcSpellSourceId, spellId: PcSpellId) => `spell:${sourceId}:${spellId}`;
 
 /** The items in use, one reason for each. `caster`: the class whose spell it is, for an item that helps the spells of some classes only. */
 export function pcItemHits(
@@ -103,7 +106,7 @@ export const saidCard = <Card extends Pick<AttackCard, "counts" | "calls" | "los
 export function pcAttackNumbers({ attack, reasons = [], items, with: kinds, complete }: PcPlainAttack, shared: PcSharedHits, context: PcHitContext, cantripMultiplier = 1) {
   const { roll } = attack;
   const question = (typed: HitQuestion["attack"]["typed"]): HitQuestion => ({
-    attack: { id: attack.id, with: kinds, abilities: roll.kind === "attack" ? [roll.ability] : [], typed },
+    attack: { id: roll.kind === "spell" ? spellAttackId(roll.sourceId, roll.spellId) : attack.id, with: kinds, abilities: roll.kind === "attack" ? [roll.ability] : [], typed },
     reasons: [...reasons, ...items ?? shared.items, ...shared.others], number: numberOf(context),
   });
   const typed = complete && "numbers";

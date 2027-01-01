@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { listedSpell } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
@@ -166,6 +166,16 @@ function SheetChoices(props: ActorProps) {
   return <Choices {...props} sheet={sheet.data} />;
 }
 
+/** A later step of a character. The sheet only says what changes their attacks now, so where it cannot be read the step is there without that. */
+function CharacterLater(props: ComponentProps<typeof UseForm>) {
+  const { actor, board } = props, { data, isError } = usePcSheet(board.viewer, actor.templateId);
+  const watch = useSheetWatch(board.viewer, actor.templateId, board.viewer.isGm ? "gm" : "owner");
+  const unread = isError || !!watch.error || data === null, authority = data?.context.authority;
+  if (!unread && (!watch.ready || !data)) return <Notice {...props}><p className={s.line} role="status">Reading the character sheet…</p></Notice>;
+  const now = !unread && authority?.kind === "live" && authority.instanceId === actor.instanceId && authority.encounterId === board.encounterId;
+  return <UseForm {...props} reasonsOf={now ? data : undefined} />;
+}
+
 export function UseActionEditor(props: EditorProps) {
   const { targets, board } = props;
   const draft = targets.draft!;
@@ -205,7 +215,10 @@ export function UseActionEditor(props: EditorProps) {
       actor: { instanceId: member.instanceId, templateId: member.templateId, controllerRevision: member.controllerRevision ?? 0 } })}>{memberLabel(member, isGm)}</button>)}
   </Notice>;
   // The effect has all that a later step needs, also when the sheet or the Compendium cannot be read.
-  else if (use?.pick?.kind === "laterStep") body = <UseForm key={JSON.stringify(use.pick)} {...props} actor={actor} pick={use.pick} records={{}} />;
+  else if (use?.pick?.kind === "laterStep") {
+    const Later = actor.role === "pc" ? CharacterLater : UseForm;
+    body = <Later key={JSON.stringify(use.pick)} {...props} actor={actor} pick={use.pick} records={{}} />;
+  }
   else if (actor.role === "pc") body = <SheetChoices key={actor.instanceId} {...props} actor={actor} />;
   else body = <Choices key={actor.instanceId} {...props} actor={actor} />;
   return <div className={s.editor} tabIndex={-1} ref={root} inert={!!draft.pending} aria-busy={!!draft.pending}>{body}</div>;

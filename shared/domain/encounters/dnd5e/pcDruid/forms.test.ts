@@ -1,9 +1,12 @@
 import { describe, expect, test } from "vitest";
-import type { PcCondition, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcAttackId, PcCondition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { UseStep } from "shared/domain/dnd5e/useRules.js";
+import { spellAttackId } from "../pcHits.js";
 import { applyPcSheetCommand, previewPcSheetCommand } from "../pcResources.js";
 import { projectPcSheet, reconcilePcPlayState } from "../pcSheet.js";
 import { validatePcSheetCommand } from "../pcSheetValidation.js";
 import { bindUse } from "../useAction/bind.js";
+import { hitsOfUse } from "../useAction/hits.js";
 import { carriedUses } from "../useAction/itemUses.js";
 import { beast, beasts, cast, druidAction, druidFixture, plan, pool, rest, run, use, ws } from "./fixture.testSupport.js";
 
@@ -145,4 +148,19 @@ test("a Warcraft Druid can pay with a prepared shape spell, while another circle
   expect(pool(bear, "slot:2").spent).toBe(1);
   expect(plan(druidFixture(15), druidAction({ kind: "shape", form: "bear" })).ok).toBe(false);
   expect(plan(druidFixture(15, "stars", { warcraft: true }), druidAction({ kind: "shape", form: "cat" })).ok).toBe(false);
+});
+
+test("Potent Spellcasting is one reason for each cantrip of the class, on the sheet's attack and in a use alike", () => {
+  const plain = druidFixture(8, "moon", { potent: true }), [source] = plain.build.spellSources, wisp = source.spells.find(spell => spell.name === "Starry Wisp")!;
+  const attacks: PcSheet["build"]["attacks"] = [{ id: "wisp" as PcAttackId, name: "Starry Wisp", timing: "action", roll: { kind: "spell", sourceId: source.id, spellId: wisp.id, roll: "attack" },
+    damage: [{ dice: { count: 1, sides: 8, cantripScaling: "dice" }, type: "radiant" }] }];
+  const sheet = projectPcSheet({ ...plain, build: { ...plain.build, attacks }, currentHp: plain.vitals.currentHp, inventory: [] });
+  const step: UseStep = { targets: { who: "creatures", count: { base: 1 } }, test: { kind: "attack", reach: "ranged" }, results: [{ on: "landed", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 1, sides: 8 } } }] };
+  const both = ({ calculated: { attacks: [attack], hits } }: PcSheet, spell = wisp.id) => [attack.damageValues[0].expression,
+    hitsOfUse(step, { reasons: hits, number: () => 0, abilities: ["wis"], isSpell: true, id: spellAttackId(source.id, spell) }, { deals: [{ result: 0, type: "radiant" }] }).damage.counts.map(({ source, amount }) => [source, amount])];
+  const potent = [["Potent Spellcasting", 4]];
+  expect(both(sheet)).toEqual(["2d8+4", potent]);
+  expect(both(sheet, source.spells.find(spell => spell.name === "Cure Wounds")!.id)[1]).toEqual([]);
+  // A Beast keeps the feature.
+  expect(both(run(sheet, shift))).toEqual(["2d8+4", potent]);
 });
