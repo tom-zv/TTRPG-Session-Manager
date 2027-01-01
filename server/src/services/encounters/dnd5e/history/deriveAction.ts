@@ -706,8 +706,11 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   if (sheetUse && !actionUse && sheetUse.use.took === undefined) for (const key of printedReactionKeys(sheetUse.instanceId)) read.add(key);
   if (sheetUse?.concentration) read.add(`concentration:${sheetUse.instanceId}`);
   // Two reactions or casts paid from one counter go newest first, and the older one names the newer.
-  if (sheetUse && !actionUse) {
-    for (const { poolId } of sheetUse.pools) write.add(`counter:${sheetUse.entityId}:${poolId}`);
+  // One that a correction on the sheet came between shares no stand with the next, so undoing that would not help it.
+  for (const { poolId, before, after } of sheetUse?.pools ?? []) {
+    const counter = `counter:${sheetUse!.entityId}:${poolId}`;
+    write.add(`${counter}@${before.at}`).add(`${counter}@${after.at}`);
+    if (!actionUse) write.add(counter);
   }
   for (const { entityId } of context.beasts ?? []) write.add(`beast:${entityId}:vanished`);
   for (const event of operation.appliedEvents) {

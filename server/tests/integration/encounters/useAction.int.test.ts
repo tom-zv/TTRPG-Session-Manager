@@ -347,6 +347,27 @@ test("a later step stands or falls with the cast it belongs to", async () => {
   expect(await stand()).toEqual([30, 0, 2]);
 });
 
+test("two casts from one kind of slot are taken back newest first, and one that was corrected on the sheet since is refused for that", async () => {
+  const t = await useTable();
+  const stride = () => t.accept(t.cast("stride"));
+  const first = await stride(), second = await stride();
+  const full = await t.left("slot:2") + 2;
+  for (const gm of [true, false]) expect(await t.undo(first, gm)).toMatchObject({ ok: false, reason: "dependency", blockerId: second });
+  // One from another counter is in nobody's way.
+  const other = await t.accept(t.cast("shell", { rows: [t.row(LIN)], totals: [{ step: 0, result: 0, amount: 8 }] }));
+  expect(await t.undo(second)).toBe(true);
+  expect(await t.undo(first)).toBe(true);
+  expect(await t.left("slot:2")).toBe(full);
+  expect(await t.undo(second)).toMatchObject({ ok: false, reason: "dependency", blockerId: first });
+  expect([await t.undo(first), await t.undo(second), await t.undo(other)]).toEqual([true, true, true]);
+
+  await t.command({ kind: "restorePool", poolId: "slot:2", amount: 1 } as never);
+  const third = await stride();
+  expect(await t.undo(second, true)).toMatchObject({ ok: false, reason: "resource" });
+  expect(await t.undo(third, true)).toBe(true);
+  expect(await t.undo(second, true)).toMatchObject({ ok: false, reason: "resource" });
+});
+
 test("what brought a target back from the edge cannot be undone under the heal that followed", async () => {
   const t = await useTable();
   await t.send({ type: "setCurrentHp", values: { targetId: ORIN, hp: 0 } });
