@@ -377,6 +377,9 @@ test("a granted spell, its free cast and the book entry of one name are told apa
   const [cast, uses, book, given, other] = [row("pool", "spell-use-spell-a"), row("pool", "typed"), row("spell", "book"), row("spell", "given"), row("spell", "other")];
   expect(removalNotes([cast, uses, book, given, row("feature", "x", "Fly")], build)).toEqual(["Free cast", "Uses", "In the spellbook", "Granted by Signature Spells", undefined]);
   expect(removalNotes([given, other], build)).toEqual(["Granted by Signature Spells", "Granted by Boon"]);
+  // A subclass often has a feature of its own name, and a class a spell list.
+  expect(removalNotes([row("feature", "c", "Champion"), row("subclass", "s", "Champion"), row("spellSource", "l", "Cleric"), row("class", "k", "Cleric")], build))
+    .toEqual(["Feature", "Subclass", "Spell list", "Class"]);
 });
 
 test("a bound character cannot undo even a level without hit points", async () => {

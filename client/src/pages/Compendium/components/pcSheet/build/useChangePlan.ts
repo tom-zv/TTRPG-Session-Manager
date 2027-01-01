@@ -38,6 +38,8 @@ export function removalNotes(rows: readonly PcChangeRemoval[], build: PcBuild): 
   const note = ({ what, id }: PcChangeRemoval) => {
     if (what === "feature") return "Feature";
     if (what === "spellSource") return "Spell list";
+    if (what === "class") return "Class";
+    if (what === "subclass") return "Subclass";
     if (what === "pool") return id?.startsWith(PC_SPELL_POOL) ? "Free cast" : "Uses";
     if (what !== "spell") return undefined;
     const source = build.spellSources.find(entry => entry.spells.some(spell => spell.id === id));
