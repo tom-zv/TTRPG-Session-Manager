@@ -1196,3 +1196,23 @@ test("ticking Quickened on a phone sends its payer, Bonus Action and turn mark w
   expect(used()[0].intent).toMatchObject({ source: { kind: "spell", with: [{ use: "quick", poolId: "breath", option: { id: 90, revision: 3 } }] },
     payment: { kind: "cast", casting: { poolId: "slot:1" } }, spends: { kind: "bonus" }, limit: { count: 0 } });
 });
+
+test("a player's transmuted Fireball reaches review with its new type and without a save outcome", async () => {
+  table.sheet = trained([{ key: "swap", name: "Transmuted Spell", onCast: { group: "metamagic", change: "transmute" },
+    cost: { pool: "breath", amount: 1 }, steps: [] }]);
+  const player = open("phone"), form = await useSpell(player.user, "Fireball");
+  await player.user.click(form.getByRole("checkbox", { name: /Transmuted Spell/ }));
+  await player.user.selectOptions(form.getByRole("combobox", { name: "With" }), "cold");
+  await choose(player.user, form, "Goblin");
+  await type(player.user, form.getByRole("textbox", { name: "Cold damage" }), "29");
+  await player.user.click(form.getByRole("button", { name: "Send to GM" }));
+  await waitFor(() => expect(table.commands).toHaveLength(1));
+  const { intent } = table.commands[0] as Extract<(typeof table.commands)[number], { kind: "send" }>;
+  expect(intent.source).toMatchObject({ with: [{ swap: { from: "fire", to: "cold" } }] });
+  expect(intent.rows[0].outcome).toBeUndefined();
+  player.view.unmount();
+  table.proposals = [fireball({}, intent)];
+  const gm = await review(open("gm").user);
+  expect(gm.getByRole("textbox", { name: "Cold damage" })).toHaveValue("29");
+  expect(gm.getByRole("combobox", { name: "With" })).toBeDisabled();
+});

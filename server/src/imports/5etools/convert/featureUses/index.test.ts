@@ -1,3 +1,6 @@
+import { castOptionsOf } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
+import { changedRules } from "shared/domain/encounters/dnd5e/useAction/spellOptions.js";
+import { heldEffect } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
@@ -333,10 +336,16 @@ test("a Sorcerer spell binds at DC 14 during Innate Sorcery and 13 once it ends"
   const metadata: PcCatalogMetadata = {};
   featureUseGrants("classFeature:innate sorcery|sorcerer|xphb|1|xphb", metadata);
   const [{ name, effect }] = metadata.uses!;
+  const [caster] = build.classes, [source] = build.spellSources;
+  const other = { ...caster, id: "bard" as typeof caster.id, level: 1, origin: { name: "Bard" } };
+  build.classes.push(other);
+  build.spellSources.push({ ...source, id: "songs" as typeof source.id, classId: other.id, spells: [{ ...source.spells[0], id: "song" as typeof source.spells[number]["id"], binding: undefined }] });
+  const rows = heldEffect(effect!, { number: () => 0, classId: caster.id }).changes!;
   for (const running of [true, false]) {
-    const changes = running ? [{ id: "innate", source: name, rows: effect!.changes! }] : [];
+    const changes = running ? [{ id: "innate", source: name, rows }] : [];
     sheet.calculated = calculatePcSheet(entity, build, play, [], { board: { changes } });
-    const [spell] = sheet.calculated.spells;
+    const [spell, song] = sheet.calculated.spells;
+    expect(song.dc).toBe(13);
     const bound = bindUse(sheet, { ...baseIntent, source: { kind: "spell", sourceId: spell.sourceId, entryId: spell.id, spell: null },
       payment: { kind: "cast", casting: paymentOptions(sheet, spell)[0].casting } }, {});
     expect(bound).toMatchObject({ ok: true, use: { dc: running ? 14 : 13 } });
@@ -353,6 +362,23 @@ test.each(["careful", "distant", "empowered", "extended", "heightened", "quicken
       expect(use.cost).toEqual({ pool: "sorcery-points", ...name === "twinned" && book === "phb" ? { per: { level: 1 } } : { amount } });
       expect(use.onCast).toMatchObject({ group: "metamagic" });
       expect(use.note).toBeTruthy();
-      if (book !== "xphb") expect(use.onCast).not.toHaveProperty("takes");
+      if (book !== "xphb") {
+        expect(use.onCast).not.toHaveProperty("takes");
+        expect(use.onCast).not.toHaveProperty("change");
+      }
     }
   });
+
+test("Words of Creation gives either Power Word two targets at no further cost", () => {
+  const metadata: PcCatalogMetadata = {};
+  featureUseGrants("classFeature:words of creation|bard|xphb|20|xphb", metadata);
+  const sheet = pcCastingFixture("shadow");
+  sheet.featureCatalog = { 20: { kind: "classFeature", origin: "imported", revision: 1, uses: metadata.uses } };
+  expect(castOptionsOf(sheet, { name: "Power Word Stun" }, 8)).toEqual([]);
+  for (const name of ["Power Word Heal", "Power Word Kill"]) {
+    const choices = castOptionsOf(sheet, { name }, 9);
+    expect(choices).toMatchObject([{ amount: 0, payers: [] }]);
+    const cast = changedRules({ steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: null, results: [] }] }, choices);
+    expect(cast.steps[0].targets).toEqual({ who: "creatures", count: { base: 2 } });
+  }
+});

@@ -81,6 +81,8 @@ export type RollChange = {
     skills?: typeof ROLL_SKILLS[number][];
     /** Key of the owner's skill choice. */
     picked?: string;
+    /** A feature freezes the id of its class when used, including a class borrowing that feature. */
+    spellClass?: "holder" | { id: string };
     purpose?: "death" | "concentration" | "passive" | "spell" | "monk" | "druid";
     /** Use the recipient's proficiency on a skill that has it once. */
     proficient?: true;
@@ -250,7 +252,7 @@ function hitIssues(row: Row): ChangeIssue[] {
 
 function rollIssues(row: Row): ChangeIssue[] {
   const { to, amount, only: limits, rank, reach, group, when, rule } = row, held = isRow(limits) ? limits : {};
-  const { abilities, skills, picked, purpose, proficient } = held, number = isRow(amount) ? amount : {};
+  const { abilities, skills, picked, purpose, proficient, spellClass } = held, number = isRow(amount) ? amount : {};
   const purposes = to === "save" ? ["concentration", "death"] : to === "check" ? ["passive"] : to === "dc" ? ["spell", "monk", "druid"] : [];
   return failed(sameKind(row, "add"), fits(row, "amount", "only", "rank", "perAttuned", "positive", "reach", "group", "when", "rule"),
     amountIssue(to === "dc" ? validAmount(amount) : validHitAmount(amount), amount, to === "dc" ? NUMBER_TEXT : NUMBER_OR_DICE), near(row), judged(row),
@@ -260,11 +262,14 @@ function rollIssues(row: Row): ChangeIssue[] {
     [rule === undefined || isText(rule), "rule", "Name the rule that it shares."],
     [row.perAttuned === undefined || row.perAttuned === true && (amount === undefined || typeof amount === "number"), "perAttuned", "Only a plain number counts for each attuned item."],
     [row.positive === undefined || row.positive === true && "of" in number, "positive", "Only a number of the character can be kept above 0."],
-    [limits === undefined || isRow(limits) && Object.keys(limits).length > 0 && only(limits, "abilities", "skills", "picked", "purpose", "proficient"), "only", "This limit does not fit here."],
+    [limits === undefined || isRow(limits) && Object.keys(limits).length > 0 && only(limits, "abilities", "skills", "picked", "purpose", "proficient", "spellClass"), "only", "This limit does not fit here."],
     [abilities === undefined || someOf(ABILITIES, abilities), "only.abilities", ONLY],
     [skills === undefined || to === "check" && someOf(ROLL_SKILLS, skills), "only.skills", ONLY],
     [picked === undefined || to === "check" && skills === undefined && isText(picked), "only.picked", "This skill choice does not fit here."],
     [proficient === undefined || to === "check" && skills !== undefined && proficient === true && number.of === "proficiency", "only.proficient", "It needs a skill and the Proficiency Bonus."],
+    [spellClass === undefined || to === "dc" && purpose === "spell" && (spellClass === "holder"
+      || isRow(spellClass) && only(spellClass, "id") && typeof spellClass.id === "string" && spellClass.id.length > 0 && spellClass.id.length <= 200),
+    "only.spellClass", "Choose the class whose spells gain the bonus."],
     [oneOf(purposes, purpose), "only.purpose", "This kind of roll does not fit here."]);
 }
 
@@ -391,7 +396,7 @@ export function rollChangeText({ to, amount, only: limits, when, reach, rank, pe
   if (!limits && !when && !rank && !reach && !perAttuned && !positive && !group && (to === "save" || to === "check"))
     return `${hitAmountText(amount)} to ${to === "save" ? "saving throws" : "ability checks"}`;
   const stat = { save: "Saves", check: "Checks", initiative: "Initiative", dc: "DC" }[to];
-  const scope = limits?.purpose && { death: "Death", concentration: "Concentration", passive: "Passive", spell: "Spell", monk: "Monk", druid: "Druid spell" }[limits.purpose];
+  const scope = limits?.spellClass ? "Class spell" : limits?.purpose && { death: "Death", concentration: "Concentration", passive: "Passive", spell: "Spell", monk: "Monk", druid: "Druid spell" }[limits.purpose];
   const what = [scope, limits?.abilities && or.format(limits.abilities.map(key => ABILITY_SHORT[key])), limits?.skills && or.format(limits.skills.map(capitalize)), limits?.picked && "Chosen skill", stat].filter(Boolean).join(" ");
   const value = rank ? { full: "+ Proficiency Bonus", halfUp: "+ half Proficiency Bonus (round up)", halfDown: "+ half Proficiency Bonus" }[rank] : hitAmountText(amount);
   return [what, value, positive && "(at least 0)", perAttuned && "per attuned item", reach && `within ${reach} ft`, group && "from cover", limits?.proficient && "if proficient without expertise"].filter(Boolean).join(" ") + (when ? `, ${when}` : "");

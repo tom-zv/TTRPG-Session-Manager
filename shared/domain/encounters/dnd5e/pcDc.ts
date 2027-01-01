@@ -19,7 +19,7 @@ export function pcDc({ abilities, proficiency, itemModifiers, rolls = [] }: DcNu
   const items = itemRolls(itemModifiers, (effect, { castingItem }) => effect.to === "dc" && castingItemReaches(castingItem, caster));
   const purpose = spell ? caster?.origin.name === "Druid" ? "druid" : "spell" : undefined;
   const base = override ?? 8 + proficiency + (ability ? abilities[ability].modifier : 0) + adjustment;
-  return rollNumber(base, { to: "dc", ability, purpose, monk, typed: override !== undefined },
+  return rollNumber(base, { to: "dc", ability, purpose, classId: caster?.id, monk, typed: override !== undefined },
     [...items, ...rolls], of => of === "proficiency" ? proficiency : of === "classLevel" ? caster?.level : abilities[of].modifier);
 }
 

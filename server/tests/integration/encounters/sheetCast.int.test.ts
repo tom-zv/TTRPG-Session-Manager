@@ -1,7 +1,7 @@
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { expect, test } from "vitest";
 import type { PcSheetCommand } from "shared/DTO/pcSheets/types.js";
-import { inThisTurn, spendSeen, spendChoice, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, quickenedWarning, spellTurn, spendSeen, spendChoice, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { CAPTAIN, LIN, useTable, type SpellName } from "../../fixtures/useTable.js";
 import { slot } from "../../fixtures/reactionTable.js";
 import { rebuild } from "../../support/markedHunt.js";
@@ -256,6 +256,9 @@ test.each(["form", "sheet"])("one Undo and Redo cover the slot, two cast options
   const stands = async () => [await t.left("slot:1"), await t.left("breath"), await t.marks()];
   const paid = [3, 1, ["Quickened Spell: undefined", "bonus: mend", "slot: mend"]];
   expect(await stands()).toEqual(paid);
+  const after = spellTurn(await t.stored(), inThisTurn(rosterState(state), member));
+  expect(quickenedWarning(after, 1, false)).toContain("Quickened Spell");
+  expect(quickenedWarning(after, 0, false)).toBeUndefined();
   expect((await t.entry(operation, t.gm))?.summary).toContain("Subtle Spell");
   expect(await t.undo(operation)).toBe(true);
   expect(await stands()).toEqual([4, 4, []]);

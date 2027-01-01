@@ -8,7 +8,7 @@ import { bond, one, spend, type ClassUses } from "./shared.js";
 /** Both ways to start it share one name: the board counts effects of one name once, so the DC never rises twice. */
 const innate = (key: string, name: string, cost: FeatureUse["cost"], text: string, note?: string): FeatureUse => ({
   key, name, timing: "bonus action", cost, ...(note && { note }), steps: [gives(self, effect)],
-  effect: { duration: minutes(1), ...change(rollBonus("dc", 1, { only: { purpose: "spell" } })), ...remind(`Sorcerer spell attacks have Advantage.${text}`) },
+  effect: { duration: minutes(1), ...change(rollBonus("dc", 1, { only: { purpose: "spell", spellClass: "holder" } })), ...remind(`Sorcerer spell attacks have Advantage.${text}`) },
 });
 const adaptation = (key: string, name: string, text: string) => ({ key, name, rules: remind(text) });
 /** What a row of the table leaves on somebody. A row that only does something at once, or casts a spell, stands on the card. */

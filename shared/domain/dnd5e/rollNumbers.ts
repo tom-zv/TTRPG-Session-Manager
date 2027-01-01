@@ -7,6 +7,7 @@ export interface RollQuestion {
   to: RollChange["to"];
   ability?: NonNullable<Limits["abilities"]>[number];
   skill?: NonNullable<Limits["skills"]>[number];
+  classId?: string;
   purpose?: Limits["purpose"];
   rank?: "none" | "half" | "proficient" | "expertise";
   typed?: boolean;
@@ -26,11 +27,12 @@ export interface RollCard extends AttackCard {
   calls: (HitCall & Part)[];
 }
 
-export function applies(row: RollChange, { to, skill, ability, purpose, monk }: RollQuestion): boolean {
-  const { abilities, skills, purpose: needed } = row.only ?? {};
+export function applies(row: RollChange, { to, skill, ability, purpose, monk, classId }: RollQuestion): boolean {
+  const { abilities, skills, spellClass, purpose: needed } = row.only ?? {};
   return (row.to === to || to === "initiative" && row.to === "check")
     && (!abilities || !!ability && abilities.includes(ability))
     && (!skills || !!skill && skills.includes(skill))
+    && (!spellClass || spellClass !== "holder" && spellClass.id === classId)
     && (!needed || needed === "monk" && !!monk || purpose === needed || needed === "spell" && purpose === "druid");
 }
 

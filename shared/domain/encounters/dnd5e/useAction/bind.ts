@@ -56,6 +56,8 @@ export interface BoundUse extends UseScale {
   endsConcentration?: true;
   /** A minute without concentration by the terms of its grant. Made again, it ends the one before. */
   brief?: true;
+  /** For replacement and history only. The locked grant can know this even if the viewer cannot. */
+  briefSpellId?: number;
   /** Null when nothing is taken: a creature's action, a later step, or one marked before. */
   command: PcSheetCommand | null;
   /** The spell that `command` casts where the sheet does not have it. */
@@ -186,6 +188,7 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment }: UseInte
   const terms = castTermsOf(copy, casting, timing), limit = options?.find(choice => choice.limit)?.limit;
   const cast = onTerms(printed && spellUse(printed, effective), terms, !!copy.details?.concentration);
   return { ok: true, use: {
+    ...(cast.brief && copy.spellId !== undefined && { briefSpellId: copy.spellId }),
     name: copy.name, command, ...cast, rules: changedRules(cast.rules, options),
     level: copy.level, castLevel: effective, ...(effective !== castLevel && { paidLevel: castLevel }), characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
     ...(copy.attack !== undefined && { attackAdds: attackAddsOf(copy), attackOf: spellAttackId(copy.sourceId, copy.id) }),
@@ -262,7 +265,7 @@ function readUse(sheet: PcSheet, { featureId, use: key, option: read }: Omit<Use
   const number: HolderNumbers["number"] = of => of === "classLevel" ? classLevel : sheetNumber(calculated)(of);
   const shown = use.effect?.shows && print.dice ? ` ${diceText(print.dice)}` : "";
   const owner: UseOwner = { kind: "feature", ...read, key, name: `${use.name}${shown}`, concentration: !!use.concentration };
-  return { ok: true, feature, use, print, needs, owner, rules: withNumbers(use, { dice: print.dice, number }) } as const;
+  return { ok: true, feature, use, print, needs, owner, rules: withNumbers(use, { dice: print.dice, number, classId: feature.classId }) } as const;
 }
 
 /** A form already authorized and paid for by the cast. Freeze its rules on this effect for the later steps. */
@@ -348,16 +351,18 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
   } else if (payment.kind !== "none") return refuse(`${use.name} costs nothing.`);
   // The same question as for a spell on the sheet, with the feature's counter as its free use.
   const lent = chosen?.lend(pays);
+  let spends = timingSpends(use.timing);
   if (lent) {
     const cast: PcSheetCommand = { kind: "cast", ...LENT, payment: pays ? { kind: "freeUse", poolId: pays } : { kind: "atWill" }, expected: expected(sheet) };
     const result = askSheet({ ...sheet, lent }, cast, marked);
     if (!result.ok) return refusedBy(result, "The sheet refuses this cast.");
+    spends = result.spends ?? null;
     command = marked ? null : cast;
   }
   return { ok: true, use: {
     name: use.name, rules, command, ...numbers, owner, ...(lent && { lent }),
     level: 0, castLevel: 0, characterLevel: sheet.calculated.level, modifier: 0, concentration: owner.concentration,
-    spends: marked ? null : timingSpends(use.timing), ...(use.endsConcentration && { endsConcentration: true }),
+    spends: marked ? null : spends, ...(use.endsConcentration && { endsConcentration: true }),
     ...(use.limit && !marked && { limit: use.limitName ?? use.name }), ...(use.cost?.per && { cost: use.cost }),
     ...(chosen && { ...chosen.cast, rules }),
   } };

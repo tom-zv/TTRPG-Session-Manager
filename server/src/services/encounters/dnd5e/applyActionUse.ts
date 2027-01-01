@@ -283,7 +283,8 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     if (!replacing) endEarlier();
   }
   // One cast this way makes way for the next.
-  if (use.brief && use.owner) for (const { id: applicationId, revision } of earlierBrief(effectsNow(), caster, use.owner.id)) {
+  const briefId = use.briefSpellId ?? use.owner?.id;
+  if (use.brief && briefId !== undefined) for (const { id: applicationId, revision } of earlierBrief(effectsNow(), caster, briefId)) {
     run(board.effect({ type: "remove", applicationId, revision }));
   }
   for (const step of plan.steps) {

@@ -502,7 +502,7 @@ test("a higher effect level, longer clock and one substituted type last for ever
   expect(previewPcSheetCommand(sheet, bound.use.command)).toMatchObject({ ok: true, cast: { castLevel: 2 }, change: { play: { spent: { points: 3, "slot:2": 1 } } } });
   const active = activeUse(bound.use);
   expect(active).toMatchObject({ castLevel: 3, paidLevel: 2, rules: { effect: { duration: { count: 960 } } } });
-  const next = bindLaterStep({ active, source: actor.instanceId }, { ...cast, payment: { kind: "none" }, source: { kind: "laterStep", moment: "enters" } as never });
+  const next = bindLaterStep({ active, source: actor.instanceId }, { ...cast, payment: { kind: "none" }, source: { kind: "laterStep", applicationId: 1, moment: "enters" } });
   expect(next).toMatchObject({ ok: true, use: { castLevel: 3, paidLevel: 2, command: null, rules: { steps: [{ results: [{ damageTypes: ["acid", "cold"] }] }] } } });
   expect(printed.cast.steps[0].results[0]).toMatchObject({ damageTypes: ["fire", "cold"] });
   const duration = { kind: "minutes", count: 800, anchor: "source", boundary: "start" } as const;

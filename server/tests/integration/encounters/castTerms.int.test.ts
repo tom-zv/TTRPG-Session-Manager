@@ -1,3 +1,5 @@
+import { inThisTurn, quickenedWarning, spellTurn } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import { paymentOptions } from "shared/domain/encounters/dnd5e/useAction/bind.js";
@@ -13,6 +15,11 @@ vi.mock("../../../../client/src/pages/Compendium/components/pcSheet/features/cho
 // Reads the pinned records (CATALOG_CACHE, or server/.cache/5etools). Skipped without them.
 
 const SUCCESS = { success: true };
+
+async function beforeQuickened(t: Awaited<ReturnType<typeof castFight>>) {
+  const state = await t.stored();
+  return quickenedWarning(spellTurn(state, inThisTurn(rosterState(state), state.entityStates[0])), 0, true);
+}
 
 describe.skipIf(!existsSync(pinnedData))("a cast on a feature's own terms", () => {
   test("War God's Blessing leaves a held Bless alone, lasts while its Cleric can act, and makes way for its next cast", async () => {
@@ -74,6 +81,31 @@ describe.skipIf(!existsSync(pinnedData))("a cast on a feature's own terms", () =
     expect(await t.marks()).toContain("bonus: Spiritual Weapon");
   });
 
+  test("a redacted grant still replaces its earlier brief cast and depends on the end of that cast", async () => {
+    const name = "Shield of Faith";
+    const app = await castWorld({ file: "cleric", subclass: "War|XPHB", spells: [name, "Spiritual Weapon"] });
+    await app.levelUp(6);
+    const t = await castFight(app);
+    expect(await t.cast(name, { gm: true, on: [1], nothing: true })).toEqual(SUCCESS);
+    await asToken(app.http.put(`/api/dnd5e/spells/${app.printing(name)}/visibility?campaignId=${app.campaign.id}`), app.gm.token)
+      .send({ scope: "campaign", hidden: true }).expect(200);
+    const recast = async () => {
+      const sheet = await app.read(), row = app.copy(sheet, name);
+      expect(row.spellId).toBeUndefined();
+      expect(await t.use({ kind: "spell", sourceId: row.sourceId, entryId: row.id, spell: null },
+        { kind: "cast", casting: paymentOptions(sheet, row)[0].casting }, {}, { nothing: true })).toEqual(SUCCESS);
+      expect(await t.lying()).toEqual([]);
+      expect(app.copy(await app.read(), name).spellId).toBeUndefined();
+    };
+    await recast();
+    await t.turnBack();
+    expect(await t.lying()).toEqual(["Shield of Faith@1"]);
+    expect(await t.end(name)).toEqual(SUCCESS);
+    const [ended] = await t.standing();
+    await recast();
+    expect((await t.standing()).find(row => row.operationId === ended.operationId)!.correction).toMatchObject({ ok: false });
+  });
+
   test("a cast of War God's Blessing rests on the one before it having ended, and takes its place from the sheet too", async () => {
     const app = await castWorld({ file: "cleric", subclass: "War|XPHB", spells: ["Shield of Faith", "Spiritual Weapon"] });
     await app.levelUp(6);
@@ -132,10 +164,13 @@ describe.skipIf(!existsSync(pinnedData))("a cast on a feature's own terms", () =
     const channel = async () => app.pool(await app.read(), "Channel Divinity").current;
     const full = await channel(), t = await castFight(app);
     expect(await t.cast("Legend Lore")).toEqual(SUCCESS);
+    expect(await beforeQuickened(t)).toContain("level 1 or higher");
     expect([await t.marks(), await channel()]).toEqual([["action: Legend Lore"], full - 1]);
     await t.turnBack();
     expect([await t.marks(), await channel()]).toEqual([[], full]);
+    expect(await beforeQuickened(t)).toBeUndefined();
     expect(await t.sheetCast("Legend Lore", "action")).toEqual(SUCCESS);
+    expect(await beforeQuickened(t)).toContain("level 1 or higher");
     expect([await t.marks(), await channel()]).toEqual([["action: Legend Lore"], full - 1]);
     await t.turnBack();
     await t.turnBack(true);
@@ -203,6 +238,7 @@ describe.skipIf(!existsSync(pinnedData))("a cast on a feature's own terms", () =
 
     // Ten minutes by itself. The save is against the DC of the Cleric's own spells.
     expect(await by("Legend Lore")).toEqual(SUCCESS);
+    expect(await beforeQuickened(t)).toContain("level 1 or higher");
     expect([await t.marks(), await left()]).toEqual([["action: Legend Lore"], 0]);
     await t.turnBack();
     expect(await by("Hold Person", { on: [2], gm: true })).toEqual(SUCCESS);

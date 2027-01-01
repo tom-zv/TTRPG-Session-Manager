@@ -36,6 +36,7 @@ export function grown({ base, perLevel = 0 }: Growing, { level, castLevel, chara
 
 /** What a feature's card and its holder give an amount. */
 export interface HolderNumbers {
+  classId?: string;
   /** Without a `count` it is the plain number in `plus`. */
   dice?: { count: number; faces: number; plus: number };
   number: HitQuestion["number"];
@@ -53,12 +54,20 @@ export function plainAmount({ printed, plus, atLeast, ...own }: Amount, { dice: 
 const askedBy = (row: StatChange): AskedAmount | undefined => "amount" in row && typeof row.amount === "object" && "ask" in row.amount ? row.amount : undefined;
 
 /** With the numbers of its holder filled in, so that it stays as it was made. What nobody knows is still asked for. */
-export const heldEffect = (effect: LastingEffect, { dice: card, number }: HolderNumbers): LastingEffect => withAmounts(effect, row => {
-  if (isArmorChange(row)) return row.kind === "add" && typeof row.amount === "object" ? settledAmount(row.amount, number) : undefined;
-  if (isRollChange(row) && (row.rank || row.only?.proficient)) return;
-  if (isHitPointChange(row)) return typeof row.amount === "object" && "by" in row.amount ? settledHit(row.amount, number, { classLevel: number("classLevel") }) : undefined;
-  return isHitChange(row) || isRollChange(row) ? settledHit(row.amount, number, { classLevel: number("classLevel"), printed: printedAmount({ dice: card }) }) : undefined;
-});
+export function heldEffect(effect: LastingEffect, { dice: card, number, classId }: HolderNumbers): LastingEffect {
+  const settled = withAmounts(effect, row => {
+    if (isArmorChange(row)) return row.kind === "add" && typeof row.amount === "object" ? settledAmount(row.amount, number) : undefined;
+    if (isRollChange(row) && (row.rank || row.only?.proficient)) return;
+    if (isHitPointChange(row)) return typeof row.amount === "object" && "by" in row.amount ? settledHit(row.amount, number, { classLevel: number("classLevel") }) : undefined;
+    return isHitChange(row) || isRollChange(row) ? settledHit(row.amount, number, { classLevel: number("classLevel"), printed: printedAmount({ dice: card }) }) : undefined;
+  });
+  if (!classId) return settled;
+  const byClass = <T extends Pick<LastingEffect, "changes">>(rules: T): T => !rules.changes ? rules : {
+    ...rules, changes: rules.changes.map(row => isRollChange(row) && row.only?.spellClass === "holder"
+      ? { ...row, only: { ...row.only, spellClass: { id: classId } } } : row),
+  };
+  return { ...byClass(settled), ...(settled.variants && { variants: settled.variants.map(part => ({ ...part, rules: byClass(part.rules) })) }) };
+}
 
 /** With what was typed for it. Left empty it stays a line for the table to judge. */
 export const answeredEffect = <T extends Parameters<typeof withAmounts>[0]>(effect: T, typed: Readonly<Record<string, number>>): T =>

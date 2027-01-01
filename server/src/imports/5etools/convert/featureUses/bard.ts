@@ -157,6 +157,11 @@ const bardicReminder = { duration: manual, shows: "printed" } as const;
 const MOBILE = "On a weapon hit in your Attack action, add the roll to damage and push up to 5 feet plus the roll. Mark a Reaction separately if you follow.";
 
 export const bard: ClassUses = {
+  "classFeature:words of creation|bard|xphb|20|xphb": [{
+    key: "words", name: "Words of Creation", steps: [],
+    onCast: { spells: ["Power Word Heal", "Power Word Kill"], change: "secondTarget" },
+    note: "Choose a second creature within 10 feet of the first. Both must be in sight and in the spell’s range.",
+  }],
   "subclassFeature:cutting words|bard|xphb|lore|xphb|3|xphb": [
     spend("cutting", "Cutting Words", inspired.pool, "reaction", "Subtract the die from damage or a successful check or attack by a creature you see within 60 feet."),
   ],
