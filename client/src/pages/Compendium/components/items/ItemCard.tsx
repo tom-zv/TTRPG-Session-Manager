@@ -1,7 +1,6 @@
 import { RelatedEffects } from "../effects/RelatedEffects.js";
 import React from "react";
 import type { Item, ItemLink, ItemMember, ItemMemberRelation } from "shared/domain/dnd5e/item.js";
-import { joinHitTexts } from "shared/domain/dnd5e/statChange.js";
 import { fitsReferenceTag, formatReferenceTag } from "shared/domain/dnd5e/richText.js";
 import { useItemMembers } from "../../api/query/useItemQueries.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
@@ -13,9 +12,7 @@ import { useItemLinks } from "./ItemLink.js";
 import { CompendiumLink } from "../RichText/CompendiumLink.js";
 import { capitalize } from "src/utils/text.js";
 import {
-  describeEffect,
-  EFFECT_REQUIREMENT_TEXT,
-  effectRequirement,
+  effectLines,
   formatAttunement,
   formatItemLink,
   formatItemType,
@@ -238,7 +235,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
         <section className={styles.section} aria-label="Effects">
           <h3>Effects</h3>
           <ul className={effectStyles.list}>
-            {joinHitTexts(details.effects.map(effect => ({ text: describeEffect(effect), when: EFFECT_REQUIREMENT_TEXT[effectRequirement(effect, item.requiresAttunement)] }))).map(({ text, when }, index) => (
+            {effectLines(details.effects, item.requiresAttunement).map(({ text, when }, index) => (
               <li key={index}>
                 {text}{" "}
                 <span className={effectStyles.when}>{when}</span>

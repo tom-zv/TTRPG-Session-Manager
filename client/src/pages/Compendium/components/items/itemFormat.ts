@@ -12,7 +12,7 @@ import {
   type ItemVisibility,
 } from "shared/domain/dnd5e/item.js";
 
-import { statChangeTexts } from "shared/domain/dnd5e/statChange.js";
+import { joinHitTexts, statChangeTexts } from "shared/domain/dnd5e/statChange.js";
 import { currentTerms } from "../../api/query/libraryVocabulary.js";
 import { capitalize } from "src/utils/text.js";
 
@@ -148,6 +148,10 @@ export const EFFECT_REQUIREMENT_TEXT: Record<ItemEffectRequirement, string> = {
 /** "AC +1 while attuned". */
 export const describeEffectWithRequirement = (effect: ItemEffect, requiresAttunement: boolean | undefined): string =>
   `${describeEffect(effect)} ${EFFECT_REQUIREMENT_TEXT[effectRequirement(effect, requiresAttunement)]}`;
+
+/** What an item's effects do, a line each, and when each counts. The same bonus to attack and damage is one line. */
+export const effectLines = (effects: readonly ItemEffect[], requiresAttunement: boolean | undefined) =>
+  joinHitTexts(effects.map(effect => ({ text: describeEffect(effect), when: EFFECT_REQUIREMENT_TEXT[effectRequirement(effect, requiresAttunement)] })));
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 

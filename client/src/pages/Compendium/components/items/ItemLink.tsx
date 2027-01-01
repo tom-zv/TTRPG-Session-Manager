@@ -10,7 +10,7 @@ import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { RecordPreview } from "../RichText/RecordPreview.js";
 import { ReferencePreview } from "../RichText/ReferencePreview.js";
 import { RichText, type ItemTokenRenderer } from "../RichText/RichText.js";
-import { describeEffectWithRequirement, formatAttunement, formatItemType } from "./itemFormat.js";
+import { effectLines, formatAttunement, formatItemType } from "./itemFormat.js";
 import effectStyles from "./editor/Effects.module.css";
 import styles from "../RichText/RecordPreview.module.css";
 
@@ -94,8 +94,8 @@ export const ItemPreview: React.FC<ItemPreviewProps> = ({ viewer, visit, summary
       )}
       {query.data?.details.effects && query.data.details.effects.length > 0 && (
         <ul className={effectStyles.list} aria-label="Effects">
-          {query.data.details.effects.map((effect, index) => (
-            <li key={`${index}-${effect.kind}`}>{describeEffectWithRequirement(effect, query.data?.requiresAttunement)}</li>
+          {effectLines(query.data.details.effects, query.data.requiresAttunement).map(({ text, when }, index) => (
+            <li key={index}>{text} {when}</li>
           ))}
         </ul>
       )}

@@ -2,7 +2,7 @@ import type { ItemEffect } from "shared/domain/dnd5e/item.js";
 import { CHANGE_HOSTS, startChange } from "shared/domain/dnd5e/changeForm.js";
 import { spellAttackBonus, statChangeTexts, weaponBonus } from "shared/domain/dnd5e/statChange.js";
 import { expect, test } from "vitest";
-import { describeEffectWithRequirement, formatItemType } from "./itemFormat.js";
+import { describeEffectWithRequirement, effectLines, formatItemType } from "./itemFormat.js";
 import { blankEffectForm, effectToForm, formToEffects } from "./editor/model/effects.js";
 
 test("a magic variant without a printed rarity says so, and a single item keeps the word magic", () => {
@@ -22,6 +22,13 @@ test("the two rolls of a magic weapon are made in one go, one line to read and a
   expect(formToEffects({ ...blankEffectForm(), row, damageToo: true })).toEqual(weaponBonus(1));
   expect(statChangeTexts(weaponBonus(1))).toEqual(["Attack and damage +1 with this weapon"]);
   expect(statChangeTexts(weaponBonus(1, 2))).toEqual(["Attack +1 with this weapon", "Damage +2 with this weapon"]);
+});
+
+test("the two rolls of one bonus stay two lines when they do not count at the same time", () => {
+  const [attack, damage] = weaponBonus(1);
+  expect(effectLines([attack, damage], false)).toEqual([{ text: "Attack and damage +1 with this weapon", when: "while equipped" }]);
+  expect(effectLines([attack, { ...damage, requires: "attuned" }], false)).toEqual([
+    { text: "Attack +1 with this weapon", when: "while equipped" }, { text: "Damage +1 with this weapon", when: "while attuned" }]);
 });
 
 test.each<ItemEffect>([
