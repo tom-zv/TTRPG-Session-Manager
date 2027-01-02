@@ -60,7 +60,8 @@ export const weapons: ItemUses = {
   "named:baba yaga's mortar and pestle|tce": pestle,
   "named:baba yaga's pestle|tce": pestle,
   "named:blackstaff|wdh": [use("Power Strike", { ...charges(1), note: `${meleeHit} If you spend the last charge, roll a d20: on a 1 only the +2 to attack and damage stays, on a 20 it regains 1d8 + 2.`,
-    steps: [always(target, damage("always", dice(1, 6), "force"))] })],
+    steps: [always(target, damage("always", dice(1, 6), "force"))] }),
+    use("Drain Magic", { ...bonusAction, ...charges(1), steps: [], note: `${meleeHit} Only against somebody with spell slots: it loses its highest one that is left. Take that off its sheet.` })],
   "named:devlin's staff of striking|toa": charged("Force", 6, "force", `${meleeHit} If you spend the last charge, roll a d20: on a 1 the staff is nonmagical.`),
   "named:eldritch staff|wbtw": [
     ...charged("Lightning", 8, "lightning", `${meleeHit} If you spend the last charge, roll a d20: on a 1 the staff is destroyed.`),

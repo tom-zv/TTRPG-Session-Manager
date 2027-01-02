@@ -91,7 +91,7 @@ describe.skipIf(!existsSync(join(data, "items.json")))("the reviewed uses and sp
     ["named:necklace of fireballs|xdmg", "1d6 + 3", {}, { fireball: 1 }],
     ["named:baba yaga's mortar and pestle|tce", 12, { "Force": 1, "Force with 2 charges": 2, "Force with 3 charges": 3 }],
     ["named:baba yaga's pestle|tce", 12, { "Force": 1, "Force with 2 charges": 2, "Force with 3 charges": 3 }],
-    ["named:blackstaff|wdh", 20, { "Power Strike": 1 }, { "dispel magic": 1, "magic missile": 1, "ray of enfeeblement": 1, "levitate": 2, "cone of cold": 5, "fireball": 5, "hold monster": 5, "lightning bolt": 5, "wall of force": 5, "globe of invulnerability": 6 }],
+    ["named:blackstaff|wdh", 20, { "Power Strike": 1, "Drain Magic": 1 }, { "dispel magic": 1, "magic missile": 1, "ray of enfeeblement": 1, "levitate": 2, "cone of cold": 5, "fireball": 5, "hold monster": 5, "lightning bolt": 5, "wall of force": 5, "globe of invulnerability": 6 }],
     ["named:blood amulet|au", 3, { "Blood Price": 1 }],
     ["named:blood fury tattoo|tce", 10, { "Bloodthirsty Strike": 1, "Retaliate": 1 }],
     ["named:crown of the wrath bringer|bgg", undefined, { "Wrath with a d6": "free", "Wrath with a d8": "free", "Wrath with a d10": "free", "Wrath with a d12": "free" }, { fear: "perRest" }],
