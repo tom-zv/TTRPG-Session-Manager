@@ -113,7 +113,7 @@ export function TurnReminders({ controller, effectBoard, brief }: { controller: 
   return <>
     {lines.length > 0 && <ReminderList key={controller.sourceScope} lines={lines} player={!isGm} />}
     {effectBoard && <EndNotices board={effectBoard} />}
-    {effectBoard && <TurnOffers board={effectBoard} brief={brief} />}
+    {effectBoard && <TurnOffers key={String(brief)} board={effectBoard} brief={brief} />}
   </>;
 }
 
@@ -131,7 +131,7 @@ function TurnOffers({ board, brief }: { board: Board; brief?: boolean }) {
   return <>
     {folds && <div className={`${styles.reminders} ${own.player}`}>
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <strong>Later steps</strong>
+        <strong>Later steps</strong>{" "}
         {!expanded && <span>{offers.map(({ app }) => shownSpellName(viewer, members, app)).join(" • ")}</span>}
       </button>
     </div>}

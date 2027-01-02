@@ -378,3 +378,15 @@ test("an extra that is gone or changed takes only answers from itself on, and th
   expect(again.getByRole("checkbox", { name: "With Birch" })).toBeChecked();
   expect(again.getAllByRole("textbox").map(field => (field as HTMLInputElement).value)).toEqual(["3", ""]);
 });
+
+test("an untouched form with something ticked by itself still notices that its feature changed", async () => {
+  const lies = { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } } satisfies Partial<FeatureUse>;
+  const held = trained([{ key: "rage", name: "Fury", ...lies }, { key: "mindless", name: "Mindless", with: "rage", always: true, ...lies }]);
+  table.sheet = held;
+  const { user } = open("phone");
+  const form = await useSpell(user, "Fury");
+  expect(form.getByRole("checkbox", { name: "With Mindless" })).toBeChecked();
+  table.sheet = { ...held, featureCatalog: { 90: { ...held.featureCatalog![90], revision: 4 } } } as typeof held;
+  act(() => socket().serverEmit("pc-sheet:changed", { reason: "sheet" }));
+  expect(await screen.findByText("This feature changed since this was filled in.")).toBeVisible();
+});

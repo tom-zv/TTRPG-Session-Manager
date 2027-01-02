@@ -458,7 +458,8 @@ export function useForm(props: FormProps) {
   const settled = !draft.pending && shown.ok && targets.ready
     ? pinned(use, { rules, payment, castLevel: scale.castLevel, record: recordOf(source), replaces: endsHeld ? holds ?? null : undefined, boardAnswer, endsFor, basis: ruled.basis, from: filledIn }) : undefined;
   const { pinUse } = targets;
-  useEffect(() => { if (settled && !sameJson(settled, stored)) pinUse(stored, settled); });
+  // Written over the draft as it is held: `stored` is another object once extras were ticked or lost by themselves.
+  useEffect(() => { if (settled && !sameJson(settled, draft.use)) pinUse(draft.use!, settled); });
 
   /** Whom the server's refusal names, by the name every player reads. The longest one, as Goblin is also in Goblin 2. */
   const refusedAt = unique(use.rows.map(row => row.target)).flatMap(id => {

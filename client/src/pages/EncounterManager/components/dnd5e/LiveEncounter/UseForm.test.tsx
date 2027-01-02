@@ -314,7 +314,7 @@ test("several later steps take one line above an open phone sheet until it is pr
   board("Moonfire", 0, { turn: ORC, twice: true });
   const { user } = open("phone");
   const line = await screen.findByRole("button", { name: /^Later steps/ });
-  expect([line.textContent, line.getAttribute("aria-expanded"), screen.queryByRole("group", { name: "Later steps of Moonfire" })]).toEqual(["Later stepsMoonfire • Moonfire", "false", null]);
+  expect([line.textContent, line.getAttribute("aria-expanded"), screen.queryByRole("group", { name: "Later steps of Moonfire" })]).toEqual(["Later steps Moonfire • Moonfire", "false", null]);
   await user.click(line);
   expect(screen.getAllByRole("group", { name: "Later steps of Moonfire" })).toHaveLength(2);
 });

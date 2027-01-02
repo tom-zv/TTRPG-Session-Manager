@@ -182,7 +182,7 @@ export const fighter: ClassUses = {
     steps: [gives(some, { kind: "heal", amount: printed })],
   }],
   "subclassFeature:team tactics|fighter|xphb|banneret|frhof|7|frhof": [{
-    key: "team-tactics", name: "Team Tactics", with: "group-recovery", steps: [gives({ who: "affected" }, effect)],
+    key: "team-tactics", name: "Team Tactics", with: "group-recovery", always: true, steps: [gives({ who: "affected" }, effect)],
     effect: { duration: YOUR_TURN, ...remind("Advantage on attack rolls, ability checks and saves.") },
   }],
   "subclassFeature:rallying cry|fighter|phb|purple dragon knight (banneret)|scag|3|scag": [{
