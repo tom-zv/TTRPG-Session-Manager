@@ -842,6 +842,22 @@ describe("package-only features and features controlled on Play (SL-W2)", () => 
     expect(screen.queryByRole("button", { name: "Edit feature" })).toBeNull();
   });
 
+  test("a follower whose answer is its leader's offers no Edit choices, and offers it while the two disagree", async () => {
+    const catalog = createFakeCatalog({ options: [embodiment, empowerment] });
+    const show = (sheet: PcSheet) => renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={EMB_ID} /><Controls id={EMP_ID} /></PcCatalogAdapterContext.Provider>,
+      { sheet },
+    );
+    const agreed = lunarSheet("crescent-moon");
+    const { unmount } = show(agreed);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Edit choices" })).toHaveLength(1));
+    unmount();
+
+    show(reprojectSheet(agreed, { build: { ...agreed.build, features: agreed.build.features.map(entry =>
+      entry.id === EMB_ID ? { ...entry, choices: [phaseChoice("full-moon", "Full Moon")] } : entry) } }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Edit choices" })).toHaveLength(2));
+  });
+
   test("features with their own Play control omit Edit choices and Choices in Edit feature, while PHB Stone keeps them", async () => {
     const user = userEvent.setup();
     const stoneAlternatives = [{ id: "darkvision", label: "Darkvision", textOnly: true as const }, { id: "not-carried", label: "Not carried", textOnly: true as const }];

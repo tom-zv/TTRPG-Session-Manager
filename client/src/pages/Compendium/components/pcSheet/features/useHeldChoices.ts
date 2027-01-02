@@ -2,8 +2,9 @@ import { useMemo, useState } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
 import { isPcOriginKind, isPcOriginText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { isPcBranchChoice, pcAdoptsHeld, pcAskedAnswers, pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { isPcBranchChoice, PC_BRANCH_CHOICE, pcAdoptsHeld, pcAskedAnswers, pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcChoiceBranch } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { pcFollowedPackages } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
 import { pcExpertiseOffers, pcExpertiseSkills } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcAbilityAward } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { pcHasBranchEffects } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
@@ -30,11 +31,23 @@ export function hasOwnSheetControl(build: PcBuild, feature: PcFeature, option: P
   return false;
 }
 
-/** The catalog option whose choices Features may edit for this held feature, or undefined when Build or Play owns them. */
+/** Whether every answer is the one of the feature it follows (Lunar Empowerment's phase), so that there is nothing to choose here but to lose it. */
+function followsInFull(build: PcBuild, feature: PcFeature, option: PcCatalogOptionDetail): boolean {
+  const groups = option.metadata.groups ?? [];
+  if (groups.length === 0 || option.choices.length > 0) return false;
+  const followed = pcFollowedPackages(option, build, feature.classId);
+  return groups.every(({ id }) => {
+    const key = `${PC_BRANCH_CHOICE}${id}`, answer = followed.get(key)?.key;
+    return answer !== undefined && feature.choices.find(choice => choice.key === key)?.selections[0]?.key === answer;
+  });
+}
+
+/** The catalog option whose choices Features may edit for this held feature, or undefined when Build, Play or the feature it follows owns them. */
 export function editableFeatureOption(
   build: PcBuild, feature: PcFeature, option: PcCatalogOptionDetail | undefined,
 ): PcCatalogOptionDetail | undefined {
-  return !option || isPcOriginText(build, feature) || hasOwnSheetControl(build, feature, option) ? undefined : option;
+  return !option || isPcOriginText(build, feature) || hasOwnSheetControl(build, feature, option) || followsInFull(build, feature, option)
+    ? undefined : option;
 }
 
 /** A feature's choices as Features offers them: an Expertise choice lists the skills the character is proficient in, as at a stop (N2), and what it holds already (F3-R2). */
