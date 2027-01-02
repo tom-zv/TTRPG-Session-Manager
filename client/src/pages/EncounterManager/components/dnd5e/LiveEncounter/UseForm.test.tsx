@@ -84,6 +84,19 @@ test.each(["Smite", "Fireball"])("slots of one level are told apart by their kin
   expect(within(payers).getAllByRole("option").map(row => row.textContent)).toEqual(expect.arrayContaining(["Level 3 slot · 2 left", "Pact Magic (level 3) · 2 left"]));
 });
 
+test("a request paid with a slot can go again from the free use that came back, the only way to pay by now", async () => {
+  table.sheet = trained([{ key: "blast", name: "Blast", cost: { pool: "breath", amount: 1 }, slot: { kind: "slot", level: 3, either: true }, steps: [] }]);
+  table.proposals = [fireball({ status: "returned", controllerRevision: 1, name: "Blast", dc: undefined }, { rows: [], totals: [], payment: { kind: "pool", poolId: "slot:3" as never },
+    source: { kind: "feature", featureId: "training" as never, use: "blast", option: { id: 90, revision: 3 } } })];
+  const { user } = open("desktop");
+  await user.click(await screen.findByRole("button", { name: "Fix Blast" }));
+  const form = await formOf("Blast"), again = form.getByRole("button", { name: "Send again" });
+  await waitFor(() => expect(again).toBeDisabled());
+  await user.selectOptions(form.getByRole("combobox", { name: "Pay with" }), form.getByRole("option", { name: /^Breath/ }));
+  await user.click(again);
+  await waitFor(() => expect(table.commands).toMatchObject([{ kind: "send", intent: { payment: { kind: "pool", poolId: "breath" } } }]));
+});
+
 test("a rolled die for Armor Class is one field, which may stay empty", async () => {
   table.sheet = trained([{ key: "step", name: "Footwork", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" }, changes: [{ kind: "add", to: "ac", amount: { ask: "the d6" } }] } }]);

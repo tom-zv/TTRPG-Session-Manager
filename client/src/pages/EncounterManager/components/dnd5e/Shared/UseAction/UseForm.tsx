@@ -36,7 +36,8 @@ function Payment({ form }: { form: Form }) {
   // Something has to be spent before it can have been spent for this.
   const spent = form.castOptions?.choices.some(row => row.payers.some(payer => payer.spent)) || (option?.capacity !== undefined ? option.current! < option.capacity : payment.kind === "item" ? !!form.itemPrice?.spent : !!pool && pool.current < pool.capacity);
   const { pay, paymentIssue } = form;
-  const choosing = !reviewing && options.length > 1;
+  // A payment that no longer counts is chosen anew, also where one way to pay is left.
+  const choosing = !reviewing && (options.length > 1 || index < 0 && options.length > 0);
   return <>
     {choosing ? <label>Pay with
       <select aria-label="Pay with" value={String(index)} onChange={event => { const next = options[Number(event.target.value)].payment; pay(payment.kind === "cast" && next.kind === "cast" ? { ...next, artificer: payment.artificer } : next); }}>
