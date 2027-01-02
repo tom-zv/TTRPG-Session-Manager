@@ -74,7 +74,7 @@ export const CHOICE_ALLOWANCES: ReadonlyMap<string, readonly Rule[]> = new Map<s
   ["subclass:arcana|cleric|xphb|au", [
     rule("spells-1-known-3-1", "When you gain a Cleric level, you can replace one of these cantrips with another Wizard cantrip."),
     ...[1, 2, 3, 4].map(at => rule(`spells-1-prepared-17-${at}`,
-      "When you gain a Cleric level, you can replace this spell with another Wizard spell of its level.")),
+      "When you gain a Cleric level, you can replace one Magical Mastery spell with another Wizard spell of its level.")),
   ]],
   // PHB p. 112 and XPHB p. 167.
   ["classFeature:spell mastery|wizard|phb|18|phb", [rule("spell",
