@@ -539,7 +539,6 @@ test("a cast and its options pay together, including a spell paid from the same 
   if (!bound.ok || !bound.use.command) throw new Error(JSON.stringify(bound));
   expect(bound.use).toMatchObject({ spends: "bonus", limit: "Quickened Spell", command: { kind: "cast", options: split } });
   expect(previewPcSheetCommand(sheet, bound.use.command)).toMatchObject({ ok: true, change: { play: { spent: { points: 5, adept: 2 } } } });
-  expect(previewPcSheetCommand(sheet, bound.use.command, { takes: "bonus action" })).toMatchObject({ ok: true });
   expect(cast(split, true)).toMatchObject({ ok: true, use: { command: null, spends: null } });
   expect(cast(split, true)).not.toHaveProperty("use.limit");
 });

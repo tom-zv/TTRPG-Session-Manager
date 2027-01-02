@@ -823,10 +823,7 @@ function withCastOptions(sheet: PcSheet, command: Extract<PcSheetCommand, { kind
   const base = castOptionsOf(sheet, spell, plan.cast.castLevel);
   const held = selectedOptions(base, command.options);
   if (!held.selected) return conflict("eligibility", held.message, "build");
-  const beforeTicks = options.castRules && { ...options.castRules };
-  delete beforeTicks?.takes;
-  delete beforeTicks?.brief;
-  const castRules = chosenCasting(spell, command, beforeTicks);
+  const castRules = chosenCasting(spell, command, options.castRules);
   const offered = spellOptions(base, castRules?.spell, plan.cast.castLevel, {
     brief: castTermsOf(spell, command.payment, castRules)?.brief,
     quick: canQuicken(spell, { payment: command.payment, castLevel: plan.cast.castLevel }, castRules),
