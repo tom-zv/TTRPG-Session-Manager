@@ -401,7 +401,7 @@ describe("SL-W4: a class whose subclass starts at level 1", () => {
       build: {
         ...base.build,
         startingClassId: classId,
-        classes: [{ id: classId, origin: { name: "Sorcerer", catalogId: sorc.id, book: "PHB" }, level: 1, hitDie: 6 }],
+        classes: [{ id: classId, origin: { name: "Sorcerer", catalogId: sorc.id, book: "PHB", choices: [] }, level: 1, hitDie: 6 }],
         levels: [{ level: 1, classId, hp: { method: "max", value: 6 }, spells: [] }],
       },
     }), 2);
@@ -419,7 +419,7 @@ describe("SL-W4: a class whose subclass starts at level 1", () => {
       build: {
         ...base.build,
         startingClassId: rgId,
-        classes: [{ id: rgId, origin: { name: "Runeguard", catalogId: runeguard.id }, level: 1, hitDie: 12 }],
+        classes: [{ id: rgId, origin: { name: "Runeguard", catalogId: runeguard.id, choices: [] }, level: 1, hitDie: 12 }],
         levels: [{ level: 1, classId: rgId, hp: { method: "max", value: 12 }, spells: [] }],
       },
     }), 2);

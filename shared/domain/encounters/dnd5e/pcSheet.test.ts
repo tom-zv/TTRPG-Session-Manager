@@ -1026,10 +1026,8 @@ test("SL-W5: an ended table counter is hidden and unspendable, while manual, fix
   // A long rest taken at level 6 still clears spent uses stored from level 5 so Undo returns it full.
   const spentAt6 = { ...at6, play: { ...at6.play, spent: { [endedId]: 1 } } };
   const rested = applyPcSheetCommand(spentAt6, { kind: "rest", rest: { kind: "long", completed: true }, expected: spentAt6.revisions });
-  expect(rested.ok).toBe(true);
-  if (rested.ok) {
-    const play = rested.change.play ?? spentAt6.play;
-    expect(play.spent[endedId]).toBeUndefined();
-    expect(calculatePcSheet(entity, buildAt(5), play).pools.find(pool => pool.id === endedId)).toMatchObject({ capacity: 1, current: 1 });
-  }
+  if (!rested.ok) throw new Error(JSON.stringify(rested.issue));
+  const play = rested.change.play ?? spentAt6.play;
+  expect(play.spent).not.toHaveProperty(endedId);
+  expect(calculatePcSheet(entity, buildAt(5), play).pools.find(pool => pool.id === endedId)).toMatchObject({ capacity: 1, current: 1 });
 });
