@@ -1535,3 +1535,32 @@ test.each(["Careful", "Heightened"])("an unassigned %s Spell warns but still sen
   await send(user, form);
   expect((await sentIntent()).rows).toEqual([{ step: 0, target: copy(GOBLIN) }]);
 });
+
+const ST_W3_MM: FeatureUse[] = [
+  { key: "subtle", name: "Subtle Spell", onCast: { group: "metamagic" }, cost: { pool: "breath", amount: 0 }, steps: [] },
+  { key: "distant", name: "Distant Spell", onCast: { group: "metamagic" }, cost: { pool: "breath", amount: 0 }, steps: [] },
+  { key: "extended", name: "Extended Spell", onCast: { group: "metamagic" }, cost: { pool: "breath", amount: 0 }, steps: [] },
+];
+
+test("two Metamagic options hide the one-option note while Innate Sorcery runs with Sorcery Incarnate, and three still warn", async () => {
+  board(undefined, 0, { selfEffect: "Innate Sorcery" });
+  table.sheet = trained([...ST_W3_MM, { key: "innate-points", name: "Innate Sorcery", steps: [] }]);
+  const { user } = open("phone"), form = await useSpell(user, "Fireball");
+  await user.click(form.getByRole("checkbox", { name: /Subtle Spell/ }));
+  await user.click(form.getByRole("checkbox", { name: /Distant Spell/ }));
+  expect(form.queryByText(/Metamagic option/i)).toBeNull();
+  await user.click(form.getByRole("checkbox", { name: /Extended Spell/ }));
+  expect(form.getByText(/up to two Metamagic options/i)).toBeVisible();
+});
+
+test.each([
+  ["without Innate Sorcery running", true, false],
+  ["without Sorcery Incarnate", false, true],
+])("two Metamagic options still show the one-option note %s", async (_label, hasIncarnate, innateRunning) => {
+  if (innateRunning) board(undefined, 0, { selfEffect: "Innate Sorcery" });
+  table.sheet = trained(hasIncarnate ? [...ST_W3_MM, { key: "innate-points", name: "Innate Sorcery", steps: [] }] : ST_W3_MM);
+  const { user } = open("phone"), form = await useSpell(user, "Fireball");
+  await user.click(form.getByRole("checkbox", { name: /Subtle Spell/ }));
+  await user.click(form.getByRole("checkbox", { name: /Distant Spell/ }));
+  expect(form.getByText(/Normally one Metamagic option/)).toBeVisible();
+});

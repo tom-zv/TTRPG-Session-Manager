@@ -20,14 +20,15 @@ interface Props {
   payment: PcCastingPayment;
   marked?: boolean;
   readOnly?: boolean;
+  twoMetamagic?: boolean;
   change: (picks: PcCastOption[]) => void;
 }
 
 /** One payer per option. Reserve the price of the spell itself and all other ticks on that counter. */
-export function CastTicks({ choices, picks, spell, payment, marked, readOnly, change }: Props) {
+export function CastTicks({ choices, picks, spell, payment, marked, readOnly, twoMetamagic, change }: Props) {
   const [preferred, setPreferred] = useState<Record<string, PcPoolId>>({});
   const { selected = [] } = selectedOptions(choices, picks);
-  const note = combinationNote(selected);
+  const note = combinationNote(selected, twoMetamagic);
   if (!choices.length && !picks.length || readOnly && !picks.length) return null;
   const title = choices.every(row => row.rule.group === "metamagic") ? "Metamagic" : "Cast options";
   return <div className={s.options} role="group" aria-label={title}>

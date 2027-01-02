@@ -2,7 +2,7 @@ import { useSpell } from "../../../api/query/useSpellQueries.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
 import { spellOptions } from "shared/domain/encounters/dnd5e/useAction/spellOptions.js";
 import { CastTicks, optionCost } from "./CastTicks.js";
-import { castOptionsOf, selectedOptions } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
+import { castOptionsOf, selectedOptions, twoMetamagicAllowed } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
 import { quickenedWarning, QUICKENED } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { rollNotes } from "shared/domain/dnd5e/rollNumbers.js";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
@@ -361,7 +361,7 @@ function CastChoicesPanel({ anchor, sourceId, spellId, entryKey, onClose, printe
               {available.map(row => <option key={paymentKey(row.payment)} value={paymentKey(row.payment)}>{[choiceLabel(row), row.remaining].filter(Boolean).join(" · ")}</option>)}
             </select>
           </label>}
-          <CastTicks spell={spell} payment={paymentChoice.payment} choices={ticks} picks={picks} change={chooseOptions} />
+          <CastTicks spell={spell} payment={paymentChoice.payment} choices={ticks} picks={picks} twoMetamagic={twoMetamagicAllowed(sheet)} change={chooseOptions} />
           {refusal && <p role="alert" className={styles.costAlert}>{refusal}</p>}
         </>}
         {quickWarning && <p role="status" className={styles.costAlert}>{quickWarning}</p>}

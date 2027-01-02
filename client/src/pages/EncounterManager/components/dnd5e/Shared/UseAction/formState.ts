@@ -1,6 +1,6 @@
 import { canQuicken } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { markForChange, spellOptions } from "shared/domain/encounters/dnd5e/useAction/spellOptions.js";
-import { castOptionsOf, sameChoice } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
+import { castOptionsOf, sameChoice, twoMetamagicAllowed } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
 import { useEffect, useRef, useState } from "react";
 import type { ProposalCommand } from "shared/DTO/actionProposals.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -221,11 +221,14 @@ export function useForm(props: FormProps) {
   const isSpell = bound?.owner?.kind === "spell" || pick.kind === "spell" || pick.kind === "itemSpell";
   const { limit } = scale, turnMember = board.roster && inThisTurn(board.roster, actor);
 
+  const innateRunning = !!board.effects?.applications.some(app => /^innate sorcery$/i.test(app.snapshot.name)
+    && app.recipients.some(row => row.instanceId === actor.instanceId && !row.dormant));
   const castOptions = sheet && spell && payment.kind === "cast" ? {
     choices: spellOptions(castOptionsOf(sheet, spell, paidLevel ?? spell.level), props.records.spell, paidLevel ?? spell.level, {
       brief: bound?.brief, quick: canQuicken(spell, { payment: payment.casting, castLevel: paidLevel ?? spell.level }, { printed: props.records.spell ?? undefined }),
       payment: payment.casting, spell, classId: sheet.build.spellSources.find(row => row.id === spell.sourceId)?.classId,
     }), picks: stored.options ?? [], spell, payment: payment.casting, marked: payment.marked,
+    twoMetamagic: twoMetamagicAllowed(sheet, innateRunning),
   } : undefined;
   const quickWarning = turnMember && isSpell && !later && bound?.command
     ? quickenedWarning(spellTurn(board, turnMember), bound.level, limit === QUICKENED) : undefined;

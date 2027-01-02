@@ -308,4 +308,56 @@ describe("Wizard cast options on the sheet (6c)", () => {
     expect(screen.queryByText(/protect 4 at base level/i)).toBeNull();
     anchor.remove();
   });
+
+  test("sheet CastPopover hides the one-Metamagic note when live rolls show Innate Sorcery running with Sorcery Incarnate, and warns on three", async () => {
+    const base = aberrantMindSheet(6);
+    const sorcWithMm: PcSheet = {
+      ...base,
+      build: {
+        ...base.build,
+        features: [
+          ...base.build.features,
+          { id: "incarnate" as PcFeature["id"], name: "Sorcery Incarnate", category: "class", classId: CLASS_ID, source: { name: "Sorcery Incarnate", catalogId: 203 }, choices: [], paragraphs: [] },
+        ],
+      },
+      featureCatalog: {
+        202: {
+          kind: "optionalFeature", revision: 1, origin: "imported",
+          uses: [
+            { key: "subtle", name: "Subtle Spell", onCast: { group: "metamagic" }, cost: { pool: "sorcery-points", amount: 1 }, steps: [] },
+            { key: "distant", name: "Distant Spell", onCast: { group: "metamagic" }, cost: { pool: "sorcery-points", amount: 1 }, steps: [] },
+            { key: "extended", name: "Extended Spell", onCast: { group: "metamagic" }, cost: { pool: "sorcery-points", amount: 1 }, steps: [] },
+          ],
+        },
+        203: { kind: "classFeature", revision: 1, origin: "imported", uses: [{ key: "innate-points", name: "Innate Sorcery", steps: [] }] },
+      },
+      calculated: {
+        ...base.calculated,
+        rolls: [...base.calculated.rolls, { id: "effect:innate sorcery", source: "Innate Sorcery", to: "dc", amount: 1, running: true } as never],
+      },
+    };
+    const anchor = document.createElement("button");
+    document.body.appendChild(anchor);
+    const adapter: PcSheetAdapter = {
+      sheet: sorcWithMm, context: sorcWithMm.context, role: "owner",
+      run: async (command: PcSheetCommand) => applyLocally(sorcWithMm, command),
+      saveBuild: async change => saveLocally(sorcWithMm, change),
+      refresh: async () => {},
+    };
+    renderWithProviders(
+      <PcSheetAdapterContext.Provider value={adapter}>
+        <PcCommandScope>
+          <CastPopover anchor={anchor} sourceId={SOURCE_ID} spellId={HUNGER_ID} onClose={() => {}} />
+        </PcCommandScope>
+      </PcSheetAdapterContext.Provider>,
+      { user: testUser() },
+    );
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Subtle Spell/i }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Distant Spell/i }));
+    expect(screen.queryByText(/Metamagic option/i)).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Extended Spell/i }));
+    expect(screen.getByText(/up to two Metamagic options/i)).toBeVisible();
+    anchor.remove();
+  });
 });

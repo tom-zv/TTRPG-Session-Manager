@@ -1,7 +1,7 @@
 import type { PcCastOption, PcClassId, Transmutable, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import type { CastOption } from "../../../dnd5e/featureUse.js";
 import { linkedPayer } from "../pcSpellGrants.js";
-import { heldUses, type HeldUse } from "./heldUses.js";
+import { activeFeatures, heldUses, type HeldUse } from "./heldUses.js";
 import { priceOf } from "./price.js";
 
 export interface CastChoice {
@@ -68,7 +68,17 @@ export function selectedOptions(choices: CastChoice[], picks: PcCastOption[]) {
   return { selected };
 }
 
-export function combinationNote(choices: CastChoice[]) {
+/** Whether Sorcery Incarnate allows two Metamagic options on this cast: both the feature and a running Innate Sorcery effect are required. */
+export function twoMetamagicAllowed(sheet: PcSheet, runningInnate = false) {
+  const hasIncarnate = heldUses(sheet).some(({ use }) => use.key === "innate-points")
+    || activeFeatures(sheet.build).some(feature => /^sorcery incarnate$/i.test(feature.source.name) || /^sorcery incarnate$/i.test(feature.name));
+  if (!hasIncarnate) return false;
+  return runningInnate || sheet.calculated.rolls.some(reason =>
+    reason.running && (reason.id === "effect:innate sorcery" || /^innate sorcery$/i.test(reason.source)));
+}
+
+export function combinationNote(choices: CastChoice[], twoAllowed = false) {
   const count = choices.filter(({ rule }) => rule.group === "metamagic" && !rule.beside).length;
+  if (twoAllowed) return count > 2 ? "Sorcery Incarnate allows up to two Metamagic options while Innate Sorcery is active." : undefined;
   if (count > 1) return "Normally one Metamagic option. Sorcery Incarnate allows two while Innate Sorcery is active.";
 }

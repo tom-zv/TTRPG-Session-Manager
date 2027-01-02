@@ -1,4 +1,4 @@
-import { castOptionsOf, type CastChoice } from "./castOptions.js";
+import { castOptionsOf, combinationNote, twoMetamagicAllowed, type CastChoice } from "./castOptions.js";
 import { variantsOf } from "./resolve.js";
 import { changedRules, effectiveLevel, extended, spellOptions } from "./spellOptions.js";
 import type { ActionUse } from "../../../dnd5e/actionUse.js";
@@ -762,4 +762,47 @@ test("Empowered, Seeking and Distant hide only where the spell is known to gain 
   expect(offered(null)).toEqual(["empowered", "seeking", "distant"]);
   expect(offered(bareHomebrew)).toEqual(["empowered", "seeking", "distant"]);
   expect(offered(modeledHomebrew)).toEqual([]);
+});
+
+test("Sorcery Incarnate hides the one-Metamagic note only while Innate Sorcery runs, and still warns on three", () => {
+  const choice = (use: string, beside?: true) => ({ pick: { use }, name: use, amount: 1, payers: [], rule: { group: "metamagic", ...(beside && { beside }) } }) as unknown as CastChoice;
+  const two = [choice("subtle"), choice("distant")];
+  const twoAndBeside = [...two, choice("empowered", true)];
+  const three = [...two, choice("extended")];
+
+  const base = pcCastingFixture("shadow");
+  // Neither feature nor running effect: two options show the note.
+  expect(twoMetamagicAllowed(base, false)).toBe(false);
+  expect(twoMetamagicAllowed(base, true)).toBe(false);
+  expect(combinationNote(two, twoMetamagicAllowed(base, true))).toMatch(/Normally one Metamagic option/);
+
+  // Sorcery Incarnate present, but Innate Sorcery is not running: note stays.
+  const withIncarnate: typeof base = {
+    ...base,
+    build: {
+      ...base.build,
+      features: [...base.build.features, {
+        id: "incarnate" as PcFeatureId, name: "Sorcery Incarnate", category: "class", classId: base.build.classes[0].id,
+        source: { name: "Sorcery Incarnate", catalogId: 25 }, choices: [], paragraphs: [],
+      }],
+    },
+    featureCatalog: { ...base.featureCatalog, 25: { kind: "classFeature", revision: 1, origin: "imported", uses: [{ key: "innate-points", name: "Innate Sorcery", steps: [] }] } },
+  };
+  expect(twoMetamagicAllowed(withIncarnate, false)).toBe(false);
+  expect(combinationNote(two, twoMetamagicAllowed(withIncarnate, false))).toMatch(/Normally one Metamagic option/);
+
+  // Both present (board running flag or live calculated roll): two (and beside) show no note; three still warn.
+  expect(twoMetamagicAllowed(withIncarnate, true)).toBe(true);
+  expect(combinationNote(two, true)).toBeUndefined();
+  expect(combinationNote(twoAndBeside, true)).toBeUndefined();
+  expect(combinationNote(three, true)).toMatch(/up to two Metamagic options/i);
+
+  const viaRoll: typeof withIncarnate = {
+    ...withIncarnate,
+    calculated: {
+      ...withIncarnate.calculated,
+      rolls: [...withIncarnate.calculated.rolls, { id: "effect:innate sorcery", source: "Innate Sorcery", to: "dc", amount: 1, running: true } as never],
+    },
+  };
+  expect(twoMetamagicAllowed(viaRoll)).toBe(true);
 });
