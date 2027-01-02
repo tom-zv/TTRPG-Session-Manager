@@ -45,7 +45,14 @@ function withCantrip(build: PcBuild, style: PcFeature, old: PcSpell, spell: PcSp
   };
 }
 
-/** A later correction of the style or of this position takes precedence over the original exchange. */
+/** Whether a style's cantrips hold this one: by identity, or by an equal name in another printing. */
+const holdsCantrip = (spells: readonly PcSpell[], spellId: number, name: string) =>
+  spells.some(row => row.spellId === spellId || row.name.toLowerCase() === name.toLowerCase());
+
+/**
+ * A later correction of the style or of this position takes precedence over the original exchange, and so does one of
+ * another position that now holds the cantrip the exchange gave up.
+ */
 export function restoreStyleCantrips(build: PcBuild, play: PcPlayState | null): PcBuild {
   const history = play?.paladin?.styleUndo;
   if (!history?.length) return build;
@@ -54,9 +61,9 @@ export function restoreStyleCantrips(build: PcBuild, play: PcPlayState | null): 
     const paladin = paladinOf(next);
     const style = paladin?.traits[prior.rule];
     if (!paladin || !style || style.id !== prior.featureId || cantripLevel(next, paladin.entry, prior.rule) >= prior.level) continue;
-    const old = next.spellSources.find(row => row.featureId === style.id)?.spells
-      .find(spell => spell.id === prior.spell.id && spell.spellId === prior.replacement);
-    if (old) next = withCantrip(next, style, old, prior.spell, prior.pick, prior.mark);
+    const held = next.spellSources.find(row => row.featureId === style.id)?.spells ?? [];
+    const old = held.find(spell => spell.id === prior.spell.id && spell.spellId === prior.replacement);
+    if (old && prior.spell.spellId !== undefined && !holdsCantrip(held.filter(spell => spell !== old), prior.spell.spellId, prior.spell.name)) next = withCantrip(next, style, old, prior.spell, prior.pick, prior.mark);
   }
   return next;
 }
@@ -79,7 +86,7 @@ export function replaceStyleCantrip(context: PaladinUse, action: Extract<Paladin
   const option = style.source.catalogId && catalog?.options?.get(style.source.catalogId);
   const spell = catalog?.spell;
   if (!option || option.metadata.paladin !== rule || !spell || spell.spellId !== action.spellId || spell.level !== 0
-    || source.spells.some(row => row.spellId === action.spellId || row.name.toLowerCase() === spell.name.toLowerCase())) {
+    || holdsCantrip(source.spells, action.spellId, spell.name)) {
     return refuse(`Choose a different ${cantripList(rule)} cantrip.`);
   }
   const replacement = { label: spell.name, spellId: action.spellId, key: `new-spell-${action.spellId}` };

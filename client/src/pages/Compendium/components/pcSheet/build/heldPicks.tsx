@@ -83,7 +83,7 @@ export function HeldPicks({ choice, classId }: { choice: PcCatalogChoice; classI
  * A line that holds at a level: "When you gain a Fighter level, …" names a class, "When you gain a level, …" none. A named
  * one means the class that holds the pick, whatever its name: a Warrior's borrowed Rune Knight still says Fighter.
  */
-const AT_LEVEL = /^When you gain (?:a|an) (?:(.+?) )?level\b/;
+const AT_LEVEL = /^When you gain (?:a|an) (?:([^,]+?) )?level\b/;
 
 /**
  * Under a stop's decisions: what the line lets the player replace at any level of the stop's class, which no decision

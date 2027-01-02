@@ -41,6 +41,8 @@ const maneuvers = [
   rule("MV:B", "Optional rule: at an Ability Score Improvement level, you can replace one maneuver.", "Martial Versatility"),
 ];
 const runes = [rule("RN", "When you gain a Fighter level, you can replace one rune with a different one.")];
+const magicInitiate = [rule("spell",
+  "When you gain a level, you can replace one of the spells you chose for this feat with another of its level from the same list.")];
 const disciplines = [rule("ED", "When you learn a new discipline, you can also replace one you know.")];
 
 /**
@@ -61,6 +63,27 @@ export const CHOICE_ALLOWANCES: ReadonlyMap<string, readonly Rule[]> = new Map<s
   // TCE pp. 52 and 57.
   ["optionalFeature:blessed warrior|tce", [rule("spell", "When you gain a Paladin level, you can replace one of these cantrips with another Cleric cantrip.")]],
   ["optionalFeature:druidic warrior|tce", [rule("spell", "When you gain a Ranger level, you can replace one of these cantrips with another Druid cantrip.")]],
+  // XPHB pp. 110, 120 and 201: the feats own the questions. The 2014 Magic Initiate prints no exchange.
+  ["feat:blessed warrior|xphb", [rule("spell", "When you gain a Paladin level, you can replace one of these cantrips with another Cleric cantrip.")]],
+  ["feat:druidic warrior|xphb", [rule("spell", "When you gain a Ranger level, you can replace one of these cantrips with another Druid cantrip.")]],
+  ...["cleric", "druid", "wizard"].map(list => [`feat:magic initiate; ${list}|xphb`, magicInitiate] as const),
+  // AU p. 33 and WoW p. 18.
+  ["feat:arcane warrior|au", [rule("spell", "When you gain a level, you can replace one of these cantrips with another Wizard cantrip.")]],
+  ["feat:void warrior|wow", [rule("spell", "When you gain a Ranger level, you can replace one of these cantrips with another Warlock cantrip.")]],
+  // AU pp. 8 and 9: Student of Arcana's cantrips and Magical Mastery's spells are asked by the subclass.
+  ["subclass:arcana|cleric|xphb|au", [
+    rule("spells-1-known-3-1", "When you gain a Cleric level, you can replace one of these cantrips with another Wizard cantrip."),
+    ...[1, 2, 3, 4].map(at => rule(`spells-1-prepared-17-${at}`,
+      "When you gain a Cleric level, you can replace this spell with another Wizard spell of its level.")),
+  ]],
+  // PHB p. 112 and XPHB p. 167.
+  ["classFeature:spell mastery|wizard|phb|18|phb", [rule("spell",
+    "After 8 hours of study, you can replace these spells with others of the same levels.")]],
+  ["classFeature:spell mastery|wizard|xphb|18|xphb", [rule("spell",
+    "When you finish a Long Rest, you can replace one of these spells with another of its level from your spellbook.")]],
+  // FRHoF p. 19.
+  ["subclassFeature:knightly envoy|fighter|xphb|banneret|frhof|3|frhof", [rule("language-1",
+    "When you finish a Long Rest, you can replace this language with one you heard, saw signed or read in the past day.")]],
   ["class:artificer|tce", [rule("AI", "When you gain an Artificer level, you can replace one infusion you learned with a new one.")]],
   // EFA p. 8, and p. 16 for the Armorer's own plan.
   ["classFeature:replicate magic item|artificer|efa|2|efa", [rule("item-plan",

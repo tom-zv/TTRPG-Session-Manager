@@ -618,6 +618,36 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-paladin.json')))('2024
     await made.act(mixed, swap, 409);
   }, 20_000);
 
+  test.each([
+    // Corrected on finished level 2 after Play's exchange of Light for Sacred Flame at 3, then what Undo of 3 leaves.
+    ['the other place takes the cantrip given up: two different ones stay', 'Guidance', 'Light', ['Light', 'Sacred Flame']],
+    ['the exchanged place takes a third: that correction stays', 'Sacred Flame', 'Resistance', ['Guidance', 'Resistance']],
+    ['the other place takes a third: the exchange is undone beside it', 'Guidance', 'Resistance', ['Light', 'Resistance']],
+  ])('Undo after a finished-level correction, %s', async (_, from, to, left) => {
+    const made = await world(3, 'Devotion|XPHB', true);
+    const id = await learnable('Light', 'Guidance', 'Sacred Flame', 'Resistance');
+    await made.levelTo(1);
+    const two = await made.levelTo(2, [], ['Light', 'Guidance'].map(label => ({ label, spellId: id(label) })));
+    const light = two.calculated.spells.find(row => row.spellId === id('Light'))!;
+    const three = await made.levelTo(3);
+    const swapped = await made.act(three, { kind: 'blessed', outgoing: light.id, spellId: id('Sacred Flame') } satisfies PaladinAction);
+
+    const style = made.details.find(row => row.metadata.paladin === 'blessed')!;
+    const feature = swapped.build.features.find(row => row.source.catalogId === style.id)!;
+    const asked = style.choices.find(row => row.kind === 'spell')!;
+    const picks = feature.choices.find(row => row.key === asked.key)!.selections
+      .map(pick => pick.spellId === id(from) ? { key: `new-spell-${id(to)}`, label: to, spellId: id(to) } : pick);
+    await made.saved([made.asks(swapped, style, [{ key: asked.key, selections: picks }], feature.id)]);
+
+    await made.undo(3, made.details);
+    const sheet = await made.read();
+    const names = (rows: { name: string }[]) => rows.map(row => row.name).sort();
+    expect(names(sheet.build.spellSources.find(row => row.featureId === feature.id)!.spells)).toEqual(left);
+    expect(sheet.build.features.find(row => row.id === feature.id)!.choices.find(row => row.key === asked.key)!.selections.map(row => row.label).sort())
+      .toEqual(left);
+    expect(names(sheet.calculated.spells.filter(row => row.level === 0))).toEqual(left);
+  }, 20_000);
+
   test('Arcane Warrior can replace a Wizard cantrip on a Wizard level, keeping the ability chosen with the style', async () => {
     const made = await world(2, 'Devotion|XPHB', true);
     const id = await learnable('Light', 'Fire Bolt', 'Detect Magic', 'Guidance', 'Mage Hand');

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import type { RowDataPacket } from 'mysql2/promise';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
@@ -34,6 +35,17 @@ type PreviewAcquire = (base: Pick<PcSheet, 'build' | 'entity'> & { previous: PcB
 type OpenDecisions = (build: PcBuild, entity: PcSheet['entity'], catalog: Catalog) => {
   answered: { stop: string; featureId?: PcFeatureId; classId?: PcClassId; values: string[] }[];
 };
+/** What the stop of a later level offers under "You can also replace", drawn by the client's own component. */
+async function laterLevel(answered: object[], sheet: PcSheet, level: number): Promise<string> {
+  const client = createRequire(new URL('../../../../client/package.json', import.meta.url));
+  const { createElement } = client('react') as typeof import('../../../../client/node_modules/@types/react/index.js');
+  const { renderToStaticMarkup } = client('react-dom/server') as { renderToStaticMarkup: (node: unknown) => string };
+  const { BuildPicksContext, StopPicksContext, ClassPicks } = await import(/* @vite-ignore */ `${CLIENT}/build/heldPicks.js`);
+  const { PcSheetAdapterContext } = await import(/* @vite-ignore */ `${CLIENT}/adapter.js`);
+  return renderToStaticMarkup(createElement(PcSheetAdapterContext.Provider, { value: { sheet } },
+    createElement(BuildPicksContext.Provider, { value: { answered, go: () => {} } },
+      createElement(StopPicksContext.Provider, { value: { level, classId: ID } }, createElement(ClassPicks)))));
+}
 
 describe.skipIf(!existsSync(pinnedData))('Dread Allegiance', () => {
   const oldPick = 'spells-1-innate-3-1';
@@ -2492,5 +2504,65 @@ describe.skipIf(!existsSync(pinnedData))('a fighting style cantrip is exchanged 
     expect(reloaded.calculated.spells.some(spell => spell.spellId === ids.get('Light'))).toBe(false);
     expect(openDecisions(reloaded.build, reloaded.entity, catalog).answered.find(row => row.featureId === featureId))
       .toMatchObject({ stop: 'level:2', values: ['Sacred Flame', 'Guidance'] });
+  });
+});
+
+describe.skipIf(!existsSync(pinnedData))('a 2024 feat\'s spells are offered for exchange at a later level', () => {
+  const feat = (name: string) => (JSON.parse(readFileSync(join(pinnedData, 'feats.json'), 'utf8')) as { feat: { name: string; source: string }[] })
+    .feat.filter(row => row.name === name);
+
+  test.each([
+    ['paladin', 'Blessed Warrior', 'Blessed Warrior', 'Cleric'],
+    ['ranger', 'Druidic Warrior', 'Druidic Warrior', 'Druid'],
+    ['fighter', 'Magic Initiate', 'Magic Initiate – Druid', 'Druid'],
+  ])('%s, %s: "Change at level 2" stands under level 3', async (klass, record, name, list) => {
+    const app = await pinnedWorld({ classFile: pinnedClasses([klass, 'XPHB']), feats: feat(record), throughLevel: 3 });
+    const ids = new Map<string, number>();
+    for (const [spell, level] of [['Light', 0], ['Guidance', 0], ['Healing Word', 1]] as const) ids.set(spell, await app.createSpell(spell, false, level, false, 'XPHB', [list]));
+    const options = await app.previewOptions();
+    const catalog: Catalog = { options: new Map(options.map(entry => [entry.id, entry])), failed: new Set() };
+    const held = options.find(row => row.kind === 'class')!;
+    const taken = options.find(row => row.name === name)!;
+    const levelTo = async (level: number, extra: PcAcquireRequest[] = []) => {
+      const { build, acquire } = app.levelTo(await app.read(), held, level);
+      return app.saved([...acquire, ...extra], { build });
+    };
+    await levelTo(1);
+    // A fighting style is the class's own pick, which makes it that class's. Any other feat is taken by itself.
+    const style = held.choices.find(choice => choice.kind === 'feat' && choice.filter.families.some(family => family.startsWith('FS:')));
+    if (style && record.endsWith('Warrior')) {
+      const { build, acquire } = app.levelTo(await app.read(), held, 2);
+      const selections = [picks(style.key, [`${taken.id}`, taken.name, { catalogId: taken.id }])];
+      const asked = app.asks({ ...await app.read(), build: previewClassRules(build, held) }, held, selections);
+      await app.saved(acquire.map(request => ({ ...request, ...asked })), { build });
+    } else {
+      await levelTo(2);
+      await app.saved([app.asks(await app.read(), taken)]);
+    }
+    const before = await app.read();
+    const feature = before.build.features.find(entry => entry.source.catalogId === taken.id)!;
+    const asked = taken.choices.filter(choice => choice.kind === 'spell');
+    // The 2014 records' questions carry no line of their own: these are the imported 2024 ones.
+    expect(asked.every(choice => choice.allowances?.length === 1)).toBe(true);
+    const answers = asked.map(choice => {
+      const names = choice.filter.levels?.[0] === 0 ? ['Light', 'Guidance'] : ['Healing Word'];
+      return picks(choice.key, ...names.map(spell => [`new-spell-${ids.get(spell)}`, spell, { spellId: ids.get(spell)! }] as [string, string, { spellId: number }]));
+    });
+    await app.saved([app.asks(before, taken, answers, feature.id)]);
+    const sheet = await levelTo(3);
+
+    const { openDecisions } = await import(/* @vite-ignore */ `${CLIENT}/build/buildStatus.js`) as { openDecisions: OpenDecisions };
+    const answered = openDecisions(sheet.build, sheet.entity, catalog).answered.filter(row => row.featureId === feature.id);
+    expect(answered.map(row => row.stop)).toEqual(asked.map(() => 'level:2'));
+    const markup = await laterLevel(answered, sheet, 3);
+    for (const row of answered) expect(markup).toContain(`aria-label="Change ${row.values.join(', ')} at level 2"`);
+  });
+
+  test('the 2014 Magic Initiate prints no exchange and gets no line', async () => {
+    const app = await pinnedWorld({ feats: feat('Magic Initiate').filter(row => row.source === 'PHB') });
+    const options = await app.previewOptions();
+    const asked = options.flatMap(option => option.choices.filter(choice => choice.kind === 'spell'));
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.flatMap(choice => choice.allowances ?? [])).toEqual([]);
   });
 });
