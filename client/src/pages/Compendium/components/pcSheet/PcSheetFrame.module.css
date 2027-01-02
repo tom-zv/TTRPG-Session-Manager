@@ -701,9 +701,10 @@
 
 .playerHeader {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   line-height: 1.34;
-  gap: 0 10px;
+  gap: 4px 10px;
   min-height: 57px;
   padding: 2px var(--spacing-sm);
   background: var(--bg-secondary);

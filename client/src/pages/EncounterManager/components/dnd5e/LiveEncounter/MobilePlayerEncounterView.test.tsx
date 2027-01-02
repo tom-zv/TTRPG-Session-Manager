@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { EncounterErrorCode } from "shared/sockets/encounters/errors.js";
 import { possessive } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
@@ -2017,4 +2019,38 @@ test.each([390, 1366])("the Encounter tab returns to the same board, with the ma
   expect(within(rows()[1]).getByRole("textbox")).toHaveValue("19");
   expect(socket().emitsOf("encounter:join")).toHaveLength(joins);
   expect(socket().emitsOf("encounter:leave")).toHaveLength(0);
+});
+
+test("ST-W2: the slotted End <name>'s turn button wraps within the 320 px sheet header with a 20-letter name", async () => {
+  installMatchMedia(320, { pointer: "coarse" });
+  const user = userEvent.setup();
+  const longName = "Bartholomew Fairwind"; // 20 characters
+  const second = { ...pc, templateId: 109, name: longName };
+  const board = fight();
+  board.currentTurn = 3;
+  board.entityStates.push(entity({ instanceId: 6, templateId: second.templateId, maxHp: 30, currentHp: 20, initiative: 14 }));
+  board.initiativeOrder.push(6);
+  board.nextInstanceId = 7;
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+  server.use(
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblin, hidden, second] })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [pc, second] })),
+    http.get(`/api/dnd5e/entities/${second.templateId}/pc-sheet`, () => json({ ...boundNeris, entity: second })),
+  );
+  renderPlayer();
+  await user.click(await sheetButton());
+  const button = await screen.findByRole("button", { name: `End ${longName}'s turn` });
+  expect(button).toHaveAttribute("data-slotted", "true");
+
+  // Confirm the CSS contract that keeps the slotted button inside a 320 px viewport with its 44 px touch height.
+  const srcRoot = existsSync(resolve(process.cwd(), "client/src")) ? resolve(process.cwd(), "client/src") : resolve(process.cwd(), "src");
+  const frameCss = readFileSync(resolve(srcRoot, "pages/Compendium/components/pcSheet/PcSheetFrame.module.css"), "utf8");
+  const mobileCss = readFileSync(resolve(srcRoot, "pages/EncounterManager/components/dnd5e/LiveEncounter/MobilePlayerEncounterView.module.css"), "utf8");
+  const dockCss = readFileSync(resolve(srcRoot, "pages/EncounterManager/components/dnd5e/LiveEncounter/TurnDock.module.css"), "utf8");
+  const block = (css: string, selector: string) => css.slice(css.indexOf(selector), css.indexOf("}", css.indexOf(selector)) + 1);
+  expect(block(frameCss, ".playerHeader {")).toMatch(/flex-wrap:\s*wrap/);
+  expect(block(mobileCss, ".endSlot {")).toMatch(/min-width:\s*0/);
+  expect(block(mobileCss, ".endSlot {")).not.toMatch(/max-width:\s*46%/);
+  expect(block(dockCss, ".nextTurnButton[data-slotted] {")).toMatch(/max-width:\s*100%/);
+  expect(block(dockCss, ".nextTurnButton[data-slotted] {")).toMatch(/min-height:\s*var\(--control-h-lg\)/);
 });

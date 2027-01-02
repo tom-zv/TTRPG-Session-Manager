@@ -149,11 +149,12 @@
   text-decoration: none;
 }
 
-/* 07-player-board #end: beside the profile, at most 46% of the row. */
+/* 07-player-board #end: beside the profile, wrapping onto its own row when a long name needs the room. */
 .endSlot {
   display: flex;
   justify-content: flex-end;
-  max-width: 46%;
+  min-width: 0;
+  max-width: 100%;
   margin-left: auto;
 }
 

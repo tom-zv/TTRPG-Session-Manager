@@ -552,6 +552,7 @@
   flex-shrink: 1;
   width: auto;
   min-width: 0;
+  max-width: 100%;
   min-height: var(--control-h-lg);
   padding: 0 9px;
   border: 0;
@@ -568,6 +569,7 @@
 .endName {
   display: flex;
   min-width: 0;
+  max-width: 100%;
   white-space: pre;
 }
 
