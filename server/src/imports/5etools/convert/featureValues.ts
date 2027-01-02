@@ -352,6 +352,7 @@ const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
   "classFeature:cunning strike|rogue|xphb|5|xphb": [dc(["dex"])],
   // Each effect of a Cunning Strike has its own record, and saves against the DC of that feature.
   "classFeature:poison (cost: 1d6)|rogue|xphb|5|xphb": [dc(["dex"])],
+  "classFeature:trip (cost: 1d6)|rogue|xphb|5|xphb": [dc(["dex"])],
   "classFeature:daze (cost: 2d6)|rogue|xphb|14|xphb": [dc(["dex"])],
   "classFeature:knock out (cost: 6d6)|rogue|xphb|14|xphb": [dc(["dex"])],
   "classFeature:obscure (cost: 3d6)|rogue|xphb|14|xphb": [dc(["dex"])],

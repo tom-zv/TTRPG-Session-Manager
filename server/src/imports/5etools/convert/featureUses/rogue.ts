@@ -1,4 +1,4 @@
-import { rollBonus, ac, change, impose, minutes, next, remind, repeat, toHit, grantSpeed } from "../effectRules.js";
+import { rollBonus, ac, change, impose, manual, minutes, next, remind, repeat, toHit, grantSpeed } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseAbility, UseResult } from "shared/domain/dnd5e/useRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
@@ -53,6 +53,7 @@ export const rogue: ClassUses = {
   ],
 
   "classFeature:poison (cost: 1d6)|rogue|xphb|5|xphb": [strike("poison", "Poison", 1, "con", { duration: minutes(1), ...impose("poisoned"), ...repeat("con") }, KIT)],
+  "classFeature:trip (cost: 1d6)|rogue|xphb|5|xphb": [strike("trip", "Trip", 1, "dex", { duration: manual, ...impose("prone") }, "Large or smaller.")],
   "classFeature:daze (cost: 2d6)|rogue|xphb|14|xphb": [strike("daze", "Daze", 2, "con",
     { duration: next("target", "end"), ...remind("On its turn only one of these: move, an action or a Bonus Action.") })],
   "classFeature:knock out (cost: 6d6)|rogue|xphb|14|xphb": [strike("knock-out", "Knock Out", 6, "con",

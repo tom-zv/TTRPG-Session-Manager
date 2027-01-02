@@ -281,6 +281,7 @@ const PRINTED: Readonly<Record<string, string[]>> = {
   "subclassFeature:elemental epitome|monk|xphb|elements|xphb|17|xphb": ["1dmartialArts@17"],
   "classFeature:cunning strike|rogue|xphb|5|xphb": ["DC dex"],
   "classFeature:poison (cost: 1d6)|rogue|xphb|5|xphb": ["DC dex"],
+  "classFeature:trip (cost: 1d6)|rogue|xphb|5|xphb": ["DC dex"],
   "classFeature:daze (cost: 2d6)|rogue|xphb|14|xphb": ["DC dex"],
   "classFeature:knock out (cost: 6d6)|rogue|xphb|14|xphb": ["DC dex"],
   "classFeature:obscure (cost: 3d6)|rogue|xphb|14|xphb": ["DC dex"],

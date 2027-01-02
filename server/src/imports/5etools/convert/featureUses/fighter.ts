@@ -131,6 +131,9 @@ export const fighter: ClassUses = {
   "subclassFeature:telekinetic movement|fighter|phb|psi warrior|tce|3|tce": [
     spend("telekinetic-movement", "Telekinetic Movement", "telekinetic-movement", "action", "Shift another willing creature, or a loose object up to Large, that you see within 30 feet. It goes up to 30 feet to an empty space you see. A Tiny object can also go to or from your hand. With no use left, pay a Psionic Energy die at the counter on the sheet. In a fight that takes the action too."),
   ],
+  "subclassFeature:telekinetic movement|fighter|xphb|psi warrior|xphb|3|xphb": [
+    spend("telekinetic-movement", "Telekinetic Movement", "telekinetic-movement", "action", "Move a willing creature other than you, or a loose object up to Large, that you see within 30 feet. It goes up to 30 feet to an empty space you see. A Tiny object can also go to or from your hand. A Psionic Energy die can restore the use."),
+  ],
   "subclassFeature:psi-powered leap|fighter|phb|psi warrior|tce|7|tce": [
     spend("psi-powered-leap", "Psi-Powered Leap", "psi-powered-leap", "bonus action", "Fly at twice your walking speed this turn. With no use left, pay a Psionic Energy die at the counter on the sheet. In a fight that takes the Bonus Action too."),
   ],
@@ -265,7 +268,7 @@ export const fighter: ClassUses = {
   "optionalFeature:bursting shot|au": [shot("bursting", "Bursting Shot", [gives(some, hurts("force"))], { note: "The target and everybody within 10 feet of it." })],
   "optionalFeature:enfeebling shot|au": [shot("enfeebling", "Enfeebling Shot", [pierced("necrotic", "con")], {
     effect: { duration: next("target", "end"), ...impose("poisoned"), ...remind("Its hits deal less damage, by one roll of the Arcane Shot Die each.") } })],
-  "optionalFeature:grasping shot|au": [shot("grasping", "Grasping Shot", [pierced("slashing", "str")], { effect: { duration: minutes(1), ...impose("restrained"), reminders: [
-    { context: "active", text: "An action of it or of anybody who reaches it: Strength (Athletics) against the Arcane Shot DC to end this. Ends when the archer uses this option again." }] } })],
+  "optionalFeature:grasping shot|au": [shot("grasping", "Grasping Shot", [pierced("slashing", "str")], { single: "grasping-shot", effect: { duration: minutes(1), ...impose("restrained"), reminders: [
+    { context: "active", text: "An action of it or of anybody who reaches it: Strength (Athletics) against the Arcane Shot DC to end this." }] } })],
   "optionalFeature:shadow shot|au": [shot("shadow", "Shadow Shot", [pierced("psychic", "wis")], { effect: { duration: next("target", "end"), ...impose("blinded") } })],
 };

@@ -75,6 +75,16 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
     expect(empowerPool?.capacity).toEqual({ kind: "formula", by: "proficiency", factor: 0, ability: "int", minimum: 1 });
   });
 
+  test("a 2024 Psi Warrior moves with an action, a Rogue trips, and a new Grasping Shot ends the one before", () => {
+    const uses = (key: string) => byKey.get(key)!.content.metadata.uses;
+    expect(uses("subclassFeature:telekinetic movement|fighter|xphb|psi warrior|xphb|3|xphb"))
+      .toMatchObject([{ timing: "action", cost: { pool: "telekinetic-movement", amount: 1 } }]);
+    expect(uses("classFeature:trip (cost: 1d6)|rogue|xphb|5|xphb")).toMatchObject([{
+      limit: "turn", steps: [{ test: { kind: "save", ability: "dex" }, results: [{ on: "landed", kind: "effect" }] }], effect: { conditions: [{ name: "prone" }] },
+    }]);
+    expect(uses("optionalFeature:grasping shot|au")).toMatchObject([{ single: "grasping-shot" }]);
+  });
+
   test("Ethereal Step is over at the end of the current turn", () => {
     const card = byKey.get("subclassFeature:ethereal step|ranger|phb|horizon walker|xge|7|xge")!.content;
     expect(card.sections[0].text).toMatch(/Bonus Action.*end of (this|the current) turn.*manually/i);
