@@ -296,7 +296,9 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const spellClass = preview.nodes.find(node => node.option.id === spellEntry?.origin.catalogId)?.option;
   // What Spell Mastery and the like picked from the book, now and before, is no copy that keeps a spell out of it.
   const pickOwners = new Map(preview.nodes.map(node => [node.option.id, node.option]));
-  const heldOwners = (catalog?.useDetails ?? noDetails)(spellEntry && classCasting(spellEntry).book ? pcSpellPickOwnerIds(previous) : []).options;
+  // Asked from the saved build alone: the plan reads some of the same records, so a read that waited for the plan would set
+  // it loading again, be dropped for that, and start over without end.
+  const heldOwners = (catalog?.useDetails ?? noDetails)(ready && previous.classes.some(entry => classCasting(entry).book) ? pcSpellPickOwnerIds(previous) : []).options;
   const fromBook = new Set([preview.build, previous].flatMap(build => [...pcBookPickRows(build, id => pickOwners.get(id) ?? heldOwners.get(id))]));
   const officialGrants = useOfficialGrants(preview.build, previous);
   const spellAsk = catalog && spellEntry

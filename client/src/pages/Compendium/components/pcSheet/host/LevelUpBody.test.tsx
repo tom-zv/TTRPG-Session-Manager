@@ -6,6 +6,7 @@ import { beforeEach, expect, test } from "vitest";
 import type { PcCatalogOptionDetail, PcCatalogSpellcastingRules } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcSpellSourceId, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { server } from "src/test/msw/server.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -326,6 +327,48 @@ test("a missing level grant blocks submission through repeated read failures and
   expect(save.build.classes[0].level).toBe(2);
   const saved = acquireAsServer(save.build, sheet.entity, save.acquire ?? [], new Map(options.map(option => [option.id, option])));
   expect(saved.features.filter(entry => entry.source.catalogId === feature.id)).toHaveLength(1);
+});
+
+test("a Wizard whose subclass added spells to the book reads each record once and confirms the next level", async () => {
+  const user = userEvent.setup();
+  const base = realSheet("humanBard");
+  const WIZARD = "wizard" as PcClassId;
+  const spellcasting: PcCatalogSpellcastingRules = { progression: "full", preparation: "prepared", ability: "int", bookByLevel: [6, 2, 2, 2], countByLevel: [4, 5, 6, 7] };
+  const rules = { spellcasting };
+  const wizard = catalogOption({ id: 301, kind: "class", name: "Wizard", source: "XPHB", origin: "imported", metadata: { hitDie: { count: 1, faces: 6 }, ...rules } });
+  const evoker = catalogOption({ id: 302, kind: "subclass", name: "Evoker", source: "XPHB", origin: "imported", level: 3, parent: wizard,
+    choices: [{ kind: "spell", destination: "book", key: "savant-3", label: "Evocation Savant", level: 3, count: 1, filter: { classes: ["Wizard"], levels: [1] } }] });
+  const missile = { id: "spell-401" as PcSpellId, name: "Magic Missile", source: "XPHB", spellId: 401, level: 1, availability: "preparable" as const, inSpellbook: true as const };
+  const build: PcBuild = {
+    ...base.build, startingClassId: WIZARD, features: [], pools: [],
+    classes: [{ id: WIZARD, origin: pcBuildOrigin(wizard), level: 3, hitDie: 6, rules, subclass: {
+      ...pcBuildOrigin(evoker), choices: [{ key: "savant-3", selections: [{ key: "401", label: missile.name, spellId: 401 }] }],
+      applied: [pcSpellMark(missile.id, "book", 3, "classLevel", "savant-3")],
+    } }],
+    levels: [1, 2, 3].map(level => ({ level, classId: WIZARD, spells: [], hp: { method: "average", value: 4 } })),
+    spellSources: [{ id: "wizard-book" as PcSpellSourceId, origin: { name: wizard.name, catalogId: wizard.id }, classId: WIZARD, ability: "int", ritualFromSpellbook: true, spells: [missile] }],
+  };
+  const options = [wizard, evoker];
+  const { adapter } = createFakeCatalog({ options });
+  const campaign = testCampaign();
+  const viewer = { userId: 1, isGm: false, campaignId: campaign.id };
+  function Host() {
+    const { useDetails } = useCompendiumPcCatalog({ viewer, isCurrent: () => true });
+    return <PcCatalogAdapterContext.Provider value={{ ...adapter, useDetails }}><BuildHost /></PcCatalogAdapterContext.Provider>;
+  }
+  const reads: number[] = [];
+  server.use(http.get("/api/dnd5e/pc-options/:id", ({ params }) => {
+    reads.push(Number(params.id));
+    return json(options.find(option => option.id === Number(params.id)) ?? null);
+  }));
+  renderSheet(<Host />, { sheet: withGrantedLevel(reprojectSheet(base, { build }), 4), providers: { user: testUser({ isGm: false }), campaigns: [campaign] } });
+  await user.click(await screen.findByRole("button", { name: /^Level up\b/ }));
+  const stop = within(await screen.findByRole("form", { name: "Level 4" }));
+  await waitFor(() => expect(stop.getByRole("button", { name: "Confirm Level 4" })).toBeEnabled());
+  expect(stop.queryByText(/Reading the Compendium/)).toBeNull();
+  const settled = reads.length;
+  await new Promise(resolve => { setTimeout(resolve, 200); });
+  expect(reads).toHaveLength(settled);
 });
 
 const rangers = ["Ranger", "Hunter", "Demon Hunter"];
