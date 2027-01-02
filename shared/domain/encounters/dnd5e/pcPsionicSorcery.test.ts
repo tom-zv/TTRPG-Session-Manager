@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcBuild, PcClassId, PcFeatureId, PcManualPoolId, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { entity } from "./pcAcquire/fixtures.testSupport.js";
-import { castCandidates } from "./pcCastCandidates.js";
+import { castCandidates, pcCastPaymentAmount } from "./pcCastCandidates.js";
 import { PSIONIC_SORCERY_MARK, psionicSorceryCast } from "./pcPsionicSorcery.js";
 import { applyPcSheetCommand } from "./pcResources.js";
 import { initialPcBuild, initialPcPlayState, projectPcSheet } from "./pcSheet.js";
@@ -71,6 +71,9 @@ describe("Psionic Sorcery dynamic spell payment", () => {
     const spellOf = (id: PcSpellId) => sheet.calculated.spells.find(entry => entry.id === id)!;
 
     expect(psionicSorceryCast(sheet.build, spellOf(ids.exchangedId))).toEqual({ poolId: POINTS_ID, amount: 2 });
+    expect(pcCastPaymentAmount(spellOf(ids.exchangedId), { kind: "resource", poolId: POINTS_ID })).toBe(2);
+    expect(pcCastPaymentAmount(spellOf(ids.exchangedId), { kind: "slot", poolId: "slot:2" as never })).toBe(1);
+    expect(pcCastPaymentAmount(spellOf(ids.exchangedId), { kind: "atWill" })).toBe(0);
     expect(castCandidates(sheet, spellOf(ids.exchangedId))).toContainEqual({
       payment: { kind: "resource", poolId: POINTS_ID }, label: "2 of Sorcery Points",
     });

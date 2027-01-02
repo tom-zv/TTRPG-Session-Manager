@@ -8,6 +8,16 @@ export function castPoolId(spell: PcSpellView) {
   return spell.binding ? spell.rights?.poolId : spell.freeUsePoolId;
 }
 
+/** How many uses of its counter a cast payment spends (0 when no counter is spent). */
+export function pcCastPaymentAmount(spell: PcSpellView, payment: PcCastingPayment): number {
+  if (!("poolId" in payment)) return 0;
+  if (payment.kind === "resource") {
+    if (spell.binding?.kind === "resource") return spell.binding.amount;
+    if (spell.psionicPoolId === payment.poolId && spell.level >= 1 && !spell.binding) return spell.level;
+  }
+  return 1;
+}
+
 /** Every way that could pay for a spell, in display order. The sheet's planner decides which of them do. */
 export function castCandidates(sheet: PcSheet, spell: PcSpellView): { payment: PcCastingPayment; label: string }[] {
   const { pools } = sheet.calculated;

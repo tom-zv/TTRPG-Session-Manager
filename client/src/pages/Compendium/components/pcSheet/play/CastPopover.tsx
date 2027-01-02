@@ -10,7 +10,7 @@ import type { PcCastOption, PcCastingPayment, PcPlantGrowth, PcSheet, PcSheetCom
 import type { WizardCasting } from "shared/DTO/pcSheets/wizard.js";
 import { activeWizardForm, canCastTransmuted } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
 import { WizardCastOptions, WizardSpellNotes } from "../wizard/CastOptions.js";
-import { castCandidates, castPoolId } from "shared/domain/encounters/dnd5e/pcCastCandidates.js";
+import { castCandidates, castPoolId, pcCastPaymentAmount } from "shared/domain/encounters/dnd5e/pcCastCandidates.js";
 import { needsAtlas } from "shared/domain/encounters/dnd5e/artificer/spellcraft.js";
 import { pcPlantGrowth } from "shared/domain/encounters/dnd5e/pcPlantGrowth.js";
 import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
@@ -83,7 +83,6 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
   if (!spell || (spell.binding && (!spell.eligible || !spell.rights))) return [];
   const pools = sheet.calculated.pools;
   const poolId = castPoolId(spell);
-  const resource = spell.binding?.kind === "resource" ? spell.binding : undefined;
   const use = spell.binding?.kind === "pactSlot" ? pools.find(entry => entry.id === poolId) : undefined;
   const expected = { build: sheet.revisions.build, play: sheet.revisions.play };
   return castCandidates(sheet, spell).flatMap(({ payment, label }) => {
@@ -102,7 +101,7 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
       payment,
       castLevel,
       ...once,
-      label: payment.kind === "resource" ? resource ? `${pool?.label} × ${resource.amount}` : label : pool ? recharge || raised ? `${free} · ${pool.label}` : pool.label
+      label: payment.kind === "resource" && pool ? `${pool.label} × ${pcCastPaymentAmount(spell, payment)}` : pool ? recharge || raised ? `${free} · ${pool.label}` : pool.label
         : raised ? `${label} at level ${castLevel}` : label,
       remaining: pool ? `${usesLeft(pool)}${recharge}` : undefined,
     }];
@@ -259,10 +258,13 @@ function CastChoicesPanel({ anchor, sourceId, spellId, entryKey, onClose, printe
     else setSent(false);
   };
   const priceOf = (choice: PcCastChoice) => {
-    const amount = choice.payment.kind === "resource" && spell.binding?.kind === "resource" ? spell.binding.amount : 1;
+    const amount = pcCastPaymentAmount(spell, choice.payment);
     // A grant cast with a Pact Magic slot takes one of its own uses too.
     const grant = spell.binding?.kind === "pactSlot" ? sheet.calculated.pools.find(({ id }) => id === castPoolId(spell)) : undefined;
-    return [poolOf(choice), grant].flatMap(pool => pool && !pool.unlimited ? { label: pool.label, from: pool.current, to: pool.current - amount } : []);
+    return [
+      ...([poolOf(choice)].flatMap(pool => pool && !pool.unlimited ? { label: pool.label, from: pool.current, to: pool.current - amount } : [])),
+      ...([grant].flatMap(pool => pool && !pool.unlimited ? { label: pool.label, from: pool.current, to: pool.current - 1 } : [])),
+    ];
   };
 
   const cast = async (choice: PcCastChoice, wizard?: WizardCasting, override = false) => {

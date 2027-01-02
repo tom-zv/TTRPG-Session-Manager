@@ -1,6 +1,7 @@
 import { TRANSMUTABLE, type Transmutable } from "shared/DTO/pcSheets/types.js";
 import { useState } from "react";
 import type { PcCastOption, PcCastingPayment, PcPoolId, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import { pcCastPaymentAmount } from "shared/domain/encounters/dnd5e/pcCastCandidates.js";
 import { combinationNote, sameChoice, selectedOptions, type CastChoice, type SelectedOption } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
 import s from "./CastTicks.module.css";
 
@@ -39,8 +40,7 @@ export function CastTicks({ choices, picks, spell, payment, marked, readOnly, ch
       const from = choice.types?.[0], swap = picks[at]?.swap;
       const initial = from && { from, to: TRANSMUTABLE.find(type => type !== from)! };
       const payer = payers.find(pool => pool.id === (picks[at]?.poolId ?? preferred[key])) ?? payers[0];
-      const base = "poolId" in payment && payment.poolId === payer?.id
-        ? payment.kind === "resource" && spell.binding?.kind === "resource" ? spell.binding.amount : 1 : 0;
+      const base = "poolId" in payment && payment.poolId === payer?.id ? pcCastPaymentAmount(spell, payment) : 0;
       const other = selected.reduce((sum, row) => row.payer?.id === payer?.id && !sameChoice(row.pick, pick) ? sum + row.amount : sum, 0);
       const left = Math.max(0, (payer?.current ?? 0) - base - other);
       const short = !marked && !payer?.unlimited && amount > left;
