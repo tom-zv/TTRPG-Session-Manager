@@ -467,16 +467,6 @@ function planAcquire(
         drafts.push(draftedPackage);
       }
     }
-    // A cantrip the text says you know until you exchange it starts the question (XPHB p189). One taken already is left alone.
-    // That printing only: with it hidden, filtered or not imported nothing is preselected and the question says so (D3).
-    const missingDefaults = new Set<string>();
-    for (const choice of taken || base.defaults === false ? [] : option.choices) {
-      if (choice.kind !== "spell" || !choice.startsAs || !base.cantrips || typed[choice.key] || feature?.choices.some(entry => entry.key === choice.key)) continue;
-      const { name, source } = choice.startsAs;
-      const spell = base.cantrips.find(entry => entry.name === name && entry.source === source);
-      if (spell) typed[choice.key] = { picks: [{ key: `new-spell-${spell.id}`, label: spell.name, spellId: spell.id }], dirty: true, fallback: true };
-      else missingDefaults.add(choice.key);
-    }
     // A pick that follows another feature's saved answer is made by it, for a feature taken now or when that answer moves.
     const repairId = item.repair && `${id}|${item.repair.key}`;
     const repair = repairId && answers.ticks[repairId];
@@ -508,6 +498,22 @@ function planAcquire(
       .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
     // A package or lineage drafted here decides which choices are asked (14b): the questions are read again with it.
     const first = reachedWith();
+    // A spell the text says you know until you exchange it starts the question (XPHB p189, TCE pp. 66, 68).
+    // One taken or answered earlier is left alone; a new level on a held option still starts on its printed spells.
+    // Exact printing first, with PHB falling back to XPHB when PHB is not imported: otherwise open and marked missing (D3).
+    const missingDefaults = new Set<string>();
+    const heldChoices = feature?.choices ?? (owner && isPcBuildOriginRef(owner) ? pcOriginAt(build, owner)?.choices : undefined) ?? [];
+    const canDefault = base.defaults !== false && (!taken || base.previous !== undefined);
+    const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    for (const choice of canDefault ? first : []) {
+      if (choice.kind !== "spell" || !choice.startsAs || !base.cantrips || typed[choice.key]
+        || heldChoices.some(entry => entry.key === choice.key) || (taken && earlierQuestions.has(choice.key))) continue;
+      const { name, source } = choice.startsAs;
+      const spell = base.cantrips.find(entry => sameText(entry.name, name) && sameText(entry.source ?? "", source))
+        ?? (source.trim().toLowerCase() === "phb" ? base.cantrips.find(entry => sameText(entry.name, name) && sameText(entry.source ?? "", "xphb")) : undefined);
+      if (spell) typed[choice.key] = { picks: [{ key: `new-spell-${spell.id}`, label: spell.name, spellId: spell.id }], dirty: true, fallback: true };
+      else missingDefaults.add(choice.key);
+    }
     const answeredHere = choicesFromDrafts(first, typed);
     // A stored answer the player emptied is gone at the save: it must not hold an alternative or a name in this preview.
     const cleared = new Set((feature?.choices ?? []).map(answer => answer.key).filter(key => typed[key]?.dirty

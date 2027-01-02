@@ -1,5 +1,5 @@
 import { itemAliasKey } from "shared/domain/dnd5e/item.js";
-import type { PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
 import type { SpellEntry } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EntitySpellcastingDB } from "src/api/compendium/entities/dnd5e/types.js";
 import { formatReferenceTag, parseInlineTags, type ReferenceToken } from "shared/domain/dnd5e/richText.js";
@@ -301,10 +301,20 @@ function replaceGrantedSpell(suggestion: PcCatalogSuggestion, { spell }: Replace
   return { ...suggestion, name: target.name.toLowerCase(), source: target.source };
 }
 
+function replaceStartingSpell(
+  startsAs: NonNullable<Extract<PcCatalogChoice, { kind: "spell" }>["startsAs"]>,
+  { spell }: Replacements,
+): NonNullable<Extract<PcCatalogChoice, { kind: "spell" }>["startsAs"]> {
+  const target = spell?.(startsAs.name, startsAs.source);
+  if (!target || startsAs.source.toLowerCase() === "phb" && target.source.toLowerCase() === "xphb"
+    && itemAliasKey(target.name) === itemAliasKey(startsAs.name)) return startsAs;
+  return { name: target.name, source: target.source };
+}
+
 /**
- * A finished option plan with the references of its rules texts, prerequisite texts and granted spells
- * moved. It runs after the plan is built, so the converter's matching by text (training, choices, uses)
- * has read the printed tags. Keys, names, references, choices, the other metadata and `upstream` stay.
+ * A finished option plan with the references of its rules texts, prerequisite texts, granted spells
+ * and starting spells moved. It runs after the plan is built, so the converter's matching by text
+ * (training, choices, uses) has read the printed tags. Keys, names, references, the other metadata and `upstream` stay.
  */
 export function replaceOptionReferences(plan: PcCatalogImportPlan, replacements: Replacements): PcCatalogImportPlan {
   const moved = <T extends { text: string }>(section: T): T => ({ ...section, text: replaceReferenceTags(section.text, replacements) });
@@ -318,6 +328,10 @@ export function replaceOptionReferences(plan: PcCatalogImportPlan, replacements:
           ...row.content.metadata,
           spellSuggestions: row.content.metadata.spellSuggestions.map(entry => replaceGrantedSpell(entry, replacements)),
         } } : {}),
+        ...(row.content.choices.some(choice => choice.kind === "spell" && choice.startsAs) ? {
+          choices: row.content.choices.map(choice => choice.kind === "spell" && choice.startsAs
+            ? { ...choice, startsAs: replaceStartingSpell(choice.startsAs, replacements) } : choice),
+        } : {}),
         sections: row.content.sections.map(moved),
         ...(row.content.prerequisites ? { prerequisites: row.content.prerequisites.map(moved) } : {}),
       },

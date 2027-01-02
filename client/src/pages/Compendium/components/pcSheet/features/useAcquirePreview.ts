@@ -39,9 +39,12 @@ export function useAcquirePreview(
   const ids = useMemo(() => [...new Set([...items.map(item => item.optionId), ...found])].sort((a, b) => a - b), [items, found]);
   // The adapter stays the same for the life of the tree, so this is always the same hook.
   const details = (catalog?.useDetails ?? noDetails)(ids);
-  // A cantrip question that starts on a printed cantrip (XPHB p189) needs its spell, looked up once by name.
-  const starts = [...details.options.values()].some(option => option.choices.some(choice => choice.kind === "spell" && choice.startsAs));
-  const cantrips = (catalog?.useSpellSearch ?? noSpells)({ q: "", levels: [0], limit: 2_000 }, { enabled: starts }).data;
+  // A spell question that starts on a printed spell (XPHB p189, TCE pp. 66, 68) needs its spell, looked up once by name.
+  const startLevels = useMemo(() => [...new Set([...details.options.values()].flatMap(option =>
+    option.choices.flatMap(choice => choice.kind === "spell" && choice.startsAs ? choice.filter.levels ?? [0] : [])
+  ))].sort((a, b) => a - b), [details.options]);
+  const startingSpells = (catalog?.useSpellSearch ?? noSpells)({ q: "", levels: startLevels, limit: 2_000 }, { enabled: startLevels.length > 0 });
+  const cantrips = startingSpells.data;
   const preview = useMemo(() => {
     const reading = { ...base, cantrips };
     // A failed feature marked unavailable drops out of the plan before it enters needed.
@@ -66,13 +69,13 @@ export function useAcquirePreview(
   }, [missingKey]);
   const readFailed = !!base.requireDetails && !details.loading && preview.needed.some(id => details.retryable?.has(id));
   return {
-    preview: { ...preview, loading: preview.loading || details.loading || missing.length > 0 },
+    preview: { ...preview, loading: preview.loading || details.loading || missing.length > 0 || (startLevels.length > 0 && startingSpells.status === "loading") },
     readFailed,
     refresh: details.refresh,
   };
 }
 
-const noSpells = () => ({ data: undefined });
+const noSpells = () => ({ data: undefined, status: "ready" as const });
 
 const noDetails = (ids: readonly number[]): PcCatalogDetails =>
   ({ options: new Map(), failed: new Set(ids), loading: false, refresh: () => {} });

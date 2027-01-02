@@ -77,6 +77,7 @@ import { isPcMissingLine, pcRemovedByHand, pcReviewLines, pcReviewOptionIds } fr
 import { playerOptionRecord } from "src/api/compendium/pcCatalog/playerOptionRecord.js";
 import { findAssignablePcOption, readPcCatalogOption, readPcGrantLinks, readPcPrintings, readVisiblePcOptionIds } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { repeatedPrinting } from "./spellPrintings.js";
+import { spellKey } from "shared/domain/dnd5e/spell.js";
 import { fetchListOptionIds, fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { expandedSpellIds } from "src/api/compendium/spells/spellService.js";
 import { pcSlotOwners, pcSlotTableChange, pcWithSlotTable } from "shared/domain/encounters/dnd5e/pcAcquire/slotTables.js";
@@ -110,6 +111,18 @@ export function spellFits(filter: Extract<PcCatalogChoice, { kind: "spell" }>["f
   if (filter.castingUnit && spell.casting_unit !== filter.castingUnit) return false;
   if (filter.names?.length && !filter.names.some(name => lower(name) === lower(spell.name))) return false;
   return true;
+}
+
+/** Whether a spell is the printed starting answer of a choice (which may lie outside its exchange filter). */
+function spellFitsChoice(choice: Extract<PcCatalogChoice, { kind: "spell" }>, found: SpellWithTags): boolean {
+  if (spellFits(choice.filter, found)) return true;
+  const { startsAs, filter } = choice;
+  if (!startsAs || (filter.levels?.length && !filter.levels.includes(found.spell.level))) return false;
+  const lower = (value: string) => value.trim().toLowerCase();
+  if (lower(startsAs.name) !== lower(found.spell.name)) return false;
+  if (lower(startsAs.source) === lower(found.spell.source)) return true;
+  return lower(startsAs.source) === "phb" && lower(found.spell.source) === "xphb"
+    && (found.spell.import_key === null || found.spell.import_key === spellKey(startsAs.name.trim(), "XPHB"));
 }
 
 /**
@@ -964,7 +977,7 @@ export class BuildResolver {
           const found = selection.spellId === undefined || selection.catalogId !== undefined || selection.weight !== undefined ? null
             : await fetchSpellById(this.connection, selection.spellId, { isGm: false, campaignId: this.viewer.campaignId });
           const caster = build && pcSpellbookClass(build, owner, classId);
-          if (!found || !spellFits(definition.filter, found) || (build && !await this.fitsCharacter(definition.filter, found, build, caster))) {
+          if (!found || !spellFitsChoice(definition, found) || (build && !await this.fitsCharacter(definition.filter, found, build, caster))) {
             throw issue(`selections.${s}.spellId`, "The spell is not available.");
           }
           if (isPcBookChoice(definition)) {
@@ -1836,7 +1849,7 @@ export class BuildResolver {
           continue;
         }
         const choice = option.choices.find(choice => choice.key === spell.choice);
-        if (!found || (choice?.kind === "spell" && (!spellFits(choice.filter, found) || !await this.fitsCharacter(choice.filter, found, context.build, pcSpellbookClass(context.build, option, ownerFeature(context.build, owner)?.classId ?? classId))
+        if (!found || (choice?.kind === "spell" && (!spellFitsChoice(choice, found) || !await this.fitsCharacter(choice.filter, found, context.build, pcSpellbookClass(context.build, option, ownerFeature(context.build, owner)?.classId ?? classId))
           || pcSiblingNamedSpells(await this.said(option), choice).has(found.spell.name.toLowerCase())))) {
           throw issue(at, "The spell is not available.");
         }

@@ -76,14 +76,14 @@ describe.skipIf(!existsSync(data))("the normal and the wider import of the pinne
     return `${name}@${level} ${spellGrant!.terms!.kind === "resource" ? spellGrant!.terms!.amount : ""}`;
   });
 
-  test.each([
-    "subclassFeature:psionic sorcery|sorcerer|phb|aberrant mind|tce|6|tce",
-    "subclassFeature:psionic sorcery|sorcerer|xphb|aberrant|xphb|6|xphb",
-  ])("%s casts each levelled Psionic Spell for its level in points, from the level it is held", key => {
-    expect(forPoints(key).map(line => line.toLowerCase().replace("|tce", ""))).toEqual([
+  test("XPHB Psionic Sorcery casts each levelled Psionic Spell for its level in points, and TCE marks its dynamic payment", () => {
+    expect(forPoints("subclassFeature:psionic sorcery|sorcerer|xphb|aberrant|xphb|6|xphb").map(line => line.toLowerCase())).toEqual([
       "arms of hadar@6 1", "dissonant whispers@6 1", "calm emotions@6 2", "detect thoughts@6 2", "hunger of hadar@6 3", "sending@6 3",
       "evard's black tentacles@7 4", "summon aberration@7 4", "rary's telepathic bond@9 5", "telekinesis@9 5",
     ]);
+    const tce = wider.get("subclassFeature:psionic sorcery|sorcerer|phb|aberrant mind|tce|6|tce")!.content.metadata;
+    expect(tce.psionicSorcery).toBe(true);
+    expect(tce.spellSuggestions).toBeUndefined();
   });
 
   test("Eyes of the Dark casts Darkness for 2 Sorcery Points beside the slot", () => {

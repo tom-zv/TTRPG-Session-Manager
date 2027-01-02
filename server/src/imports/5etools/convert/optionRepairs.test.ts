@@ -75,12 +75,11 @@ describe.skipIf(!existsSync(data))("option repairs on the pinned records", () =>
     ["the default selection follows a replaced or renamed spell", 0, {
       "background:witherbloom student|scc": ["wither and bloom|au"],
       "lineage:zariel|tiefling|phb|mtf": ["shining smite|xphb"],
-      "subclass:aberrant mind|sorcerer|xphb|tce": ["mind sliver|xphb", "summon aberration|xphb"],
+      "subclass:aberrant mind|sorcerer|xphb|tce": ["mind sliver|xphb", "Summon Aberration|xphb"],
       "subclass:battle smith|artificer|efa|tce": ["shining smite|xphb"],
-      "subclass:clockwork soul|sorcerer|xphb|tce": ["summon construct|xphb"],
+      "subclass:clockwork soul|sorcerer|xphb|tce": ["Summon Construct|xphb"],
       "subclass:fathomless|warlock|xphb|tce": ["summon elemental|xphb"],
       "subclass:hexblade|warlock|xphb|xge": ["shining smite|xphb"],
-      "subclassFeature:psionic sorcery|sorcerer|phb|aberrant mind|tce|6|tce": ["summon aberration|xphb"],
     }],
     ["a selection that keeps the named printing leaves it", 1, {}],
   ] as const)("%s", (_, at, moved) => {
@@ -92,12 +91,21 @@ describe.skipIf(!existsSync(data))("option repairs on the pinned records", () =>
       .flatMap(file => (read(`spells/${file}`) as { spell: unknown[] }).spell)
       .concat({ name: "Branding Smite", source: "PHB", reprintedAs: ["Shining Smite|XPHB"] });
     const after = new Map(replaceOptionReferences(plans[at], { spell: buildReplacementLookup("spell", spells, filter) })
-      .rows.map(row => [row.key, row.content.metadata.spellSuggestions ?? []]));
+      .rows.map(row => [row.key, row.content]));
     const changed = plans[at].rows.flatMap(row => {
-      const found = (row.content.metadata.spellSuggestions ?? []).flatMap((spell, index) => {
-        const next = after.get(row.key)![index];
-        return next.name === spell.name && next.source === spell.source ? [] : [`${next.name}|${next.source.toLowerCase()}`];
-      });
+      const nextContent = after.get(row.key)!;
+      const found = [
+        ...(row.content.metadata.spellSuggestions ?? []).flatMap((spell, index) => {
+          const next = nextContent.metadata.spellSuggestions![index];
+          return next.name === spell.name && next.source === spell.source ? [] : [`${next.name}|${next.source.toLowerCase()}`];
+        }),
+        ...row.content.choices.flatMap((choice, index) => {
+          const next = nextContent.choices[index];
+          return choice.kind === "spell" && choice.startsAs && next.kind === "spell" && next.startsAs
+            && (next.startsAs.name !== choice.startsAs.name || next.startsAs.source !== choice.startsAs.source)
+            ? [`${next.startsAs.name}|${next.startsAs.source.toLowerCase()}`] : [];
+        }),
+      ];
       return found.length ? [[row.key, found]] : [];
     });
     expect(Object.fromEntries(changed)).toEqual(moved);

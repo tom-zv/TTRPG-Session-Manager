@@ -1,3 +1,4 @@
+import type { SPELL_SCHOOLS } from "shared/domain/dnd5e/spell.js";
 import type { PcCatalogImportRow } from "./pc-catalog-converter.js";
 
 /**
@@ -44,6 +45,56 @@ const runes = [rule("RN", "When you gain a Fighter level, you can replace one ru
 const magicInitiate = [rule("spell",
   "When you gain a level, you can replace one of the spells you chose for this feat with another of its level from the same list.")];
 const disciplines = [rule("ED", "When you learn a new discipline, you can also replace one you know.")];
+const clockworkSpells = [rule("spell",
+  "When you gain a Sorcerer level, you can replace one Clockwork Magic spell with another Abjuration or Transmutation spell of its level from the Sorcerer, Warlock or Wizard list.")];
+const psionicSpells = [rule("spell",
+  "When you gain a Sorcerer level, you can replace one Psionic Spells spell with another Divination or Enchantment spell of its level from the Sorcerer, Warlock or Wizard list.")];
+
+type SpellSchool = (typeof SPELL_SCHOOLS)[number];
+type ExchangeableList = {
+  label: string;
+  classes: readonly string[];
+  schools: readonly SpellSchool[];
+  cantrips?: ReadonlySet<string>;
+};
+
+/**
+ * TCE pp. 66 and 68: the levelled spells of Aberrant Mind and Clockwork Soul (both the 2014 class's subclass and its
+ * copy on the 2024 class) can be exchanged at each Sorcerer level. Each becomes a spell choice that starts on the
+ * printed spell, keeping its grant. Mind Sliver is a cantrip and stays fixed. The 2024 reprints print no exchange.
+ */
+const EXCHANGEABLE_SUBCLASS_SPELLS: ReadonlyMap<string, ExchangeableList> = new Map<string, ExchangeableList>([
+  ...["phb", "xphb"].map(book => [`subclass:aberrant mind|sorcerer|${book}|tce`, {
+    label: "Psionic Spells", classes: ["Sorcerer", "Warlock", "Wizard"], schools: ["divination", "enchantment"] as const,
+    cantrips: new Set(["mind sliver"]),
+  }] as const),
+  ...["phb", "xphb"].map(book => [`subclass:clockwork soul|sorcerer|${book}|tce`, {
+    label: "Clockwork Magic", classes: ["Sorcerer", "Warlock", "Wizard"], schools: ["abjuration", "transmutation"] as const,
+  }] as const),
+]);
+
+const STARTING_SPELL_NAMES: ReadonlyMap<string, string> = new Map([
+  ["arms of hadar", "Arms of Hadar"],
+  ["dissonant whispers", "Dissonant Whispers"],
+  ["calm emotions", "Calm Emotions"],
+  ["detect thoughts", "Detect Thoughts"],
+  ["hunger of hadar", "Hunger of Hadar"],
+  ["sending", "Sending"],
+  ["evard's black tentacles", "Evard's Black Tentacles"],
+  ["summon aberration", "Summon Aberration"],
+  ["rary's telepathic bond", "Rary's Telepathic Bond"],
+  ["telekinesis", "Telekinesis"],
+  ["alarm", "Alarm"],
+  ["protection from evil and good", "Protection from Evil and Good"],
+  ["aid", "Aid"],
+  ["lesser restoration", "Lesser Restoration"],
+  ["dispel magic", "Dispel Magic"],
+  ["protection from energy", "Protection from Energy"],
+  ["freedom of movement", "Freedom of Movement"],
+  ["summon construct", "Summon Construct"],
+  ["greater restoration", "Greater Restoration"],
+  ["wall of force", "Wall of Force"],
+]);
 
 /**
  * Lineages whose cantrip is printed as the one you know, and may be exchanged after a Long Rest (LFL, WoW p76, XPHB p189):
@@ -110,6 +161,10 @@ export const CHOICE_ALLOWANCES: ReadonlyMap<string, readonly Rule[]> = new Map<s
   ["class:evoker|wow", [metamagic("an Evoker")]],
   ["class:sorcerer|phb", [rule("MM",
     "Optional rule: at an Ability Score Improvement level, you can replace one Metamagic option or one Sorcerer cantrip.", "Sorcerous Versatility")]],
+  ["subclass:aberrant mind|sorcerer|phb|tce", psionicSpells],
+  ["subclass:aberrant mind|sorcerer|xphb|tce", psionicSpells],
+  ["subclass:clockwork soul|sorcerer|phb|tce", clockworkSpells],
+  ["subclass:clockwork soul|sorcerer|xphb|tce", clockworkSpells],
   ["class:fighter|xphb", [style("a Fighter")]],
   ["class:warrior|wow", [style("a Warrior")]],
   ["class:fighter|phb", [martialStyle("FS:F")]],
@@ -138,9 +193,38 @@ export const CHOICE_ALLOWANCES: ReadonlyMap<string, readonly Rule[]> = new Map<s
   ["feat:weapon master|xphb", [rule("weapon-mastery", "When you finish a Long Rest, you can change the kind of weapon.")]],
 ]);
 
-/** Puts the reviewed repeat flag, distinct packages and exchange lines on a converted record. */
-export function applyChoiceRules({ key, content }: PcCatalogImportRow): void {
+/** Puts the reviewed repeat flag, distinct packages, starting spells and exchange lines on a converted record. */
+export function applyChoiceRules({ key, level: rowLevel, content }: PcCatalogImportRow): void {
   if (REPEATABLE_OPTIONS.has(key)) content.metadata.repeatable = true;
+  const exchangeable = EXCHANGEABLE_SUBCLASS_SPELLS.get(key);
+  if (exchangeable && content.metadata.spellSuggestions?.length) {
+    const kept = [];
+    const seen = new Map<number, number>();
+    for (const suggestion of content.metadata.spellSuggestions) {
+      const lower = suggestion.name.trim().toLowerCase();
+      if (exchangeable.cantrips?.has(lower) || suggestion.mode !== "known" || !suggestion.spellGrant || suggestion.level === undefined) {
+        kept.push(suggestion);
+        continue;
+      }
+      const unlock = suggestion.level;
+      const rank = Math.ceil(unlock / 2);
+      const index = (seen.get(unlock) ?? 0) + 1;
+      seen.set(unlock, index);
+      content.choices.push({
+        kind: "spell",
+        key: `${suggestion.spellGrant.groupId}-known-${unlock}-${index}`,
+        label: `${exchangeable.label} · Level ${rank} spell`,
+        count: 1,
+        level: Math.max(rowLevel ?? 1, unlock),
+        mode: "known",
+        startsAs: { name: STARTING_SPELL_NAMES.get(lower) ?? suggestion.name, source: suggestion.source.toUpperCase() },
+        spellGrant: suggestion.spellGrant,
+        filter: { levels: [rank], classes: [...exchangeable.classes], schools: [...exchangeable.schools] },
+      });
+    }
+    if (kept.length > 0) content.metadata.spellSuggestions = kept;
+    else delete content.metadata.spellSuggestions;
+  }
   const starting = STARTING_CANTRIPS.get(key)?.[0];
   if (starting) for (const choice of content.choices) if (choice.kind === "spell" && choice.filter.levels?.join() === "0") choice.startsAs = { name: starting, source: "XPHB" };
   if (DISTINCT_PACKAGES.has(key)) {

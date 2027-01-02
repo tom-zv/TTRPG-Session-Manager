@@ -1147,6 +1147,56 @@ test("a cantrip question that starts on a printed cantrip is answered with it un
   expect(node(cantrips).choices[0]).not.toHaveProperty("missingDefault");
 });
 
+test("levelled starting spells preselect on fresh and later levels with PHB-to-XPHB fallback, and stay blank when reopened unchosen", () => {
+  const CLASS_ID = "class-sorc" as PcClassId;
+  const sorcClass: PcCatalogOptionDetail = {
+    ...skillExpert, id: 190, kind: "class", name: "Sorcerer", choices: [],
+    metadata: { hitDie: { count: 1, faces: 6 }, spellcasting: { ability: "cha", progression: "full", preparation: "prepared", countByLevel: [2, 3, 4, 5, 6] } },
+  };
+  const subclass: PcCatalogOptionDetail = {
+    ...skillExpert, id: 191, kind: "subclass", name: "Clockwork Soul", choices: [
+      { key: "spells-1-known-1-1", label: "Clockwork Magic · Level 1 spell", kind: "spell", count: 1, level: 3, mode: "known",
+        startsAs: { name: "Alarm", source: "PHB" }, spellGrant: { groupId: "spells-1", levelBasis: "classLevel" },
+        filter: { levels: [1], classes: ["Sorcerer", "Warlock", "Wizard"], schools: ["abjuration", "transmutation"] } },
+      { key: "spells-1-known-5-1", label: "Clockwork Magic · Level 3 spell", kind: "spell", count: 1, level: 5, mode: "known",
+        startsAs: { name: "Dispel Magic", source: "PHB" }, spellGrant: { groupId: "spells-1", levelBasis: "classLevel" },
+        filter: { levels: [3], classes: ["Sorcerer", "Warlock", "Wizard"], schools: ["abjuration", "transmutation"] } },
+    ],
+    metadata: { spellGroups: [{ id: "spells-1", label: "Spell package 1" }] },
+  };
+  const spells = [
+    { id: 301, name: "Alarm", source: "XPHB" },
+    { id: 302, name: "Dispel Magic", source: "XPHB" },
+  ];
+  const makeBuild = (level: number, withSub: boolean, choices: PcFeatureChoice[] = []): PcBuild => ({
+    ...emptyCaster.build,
+    classes: [{
+      id: CLASS_ID, level, hitDie: 6,
+      origin: { name: "Sorcerer", catalogId: 190, choices: [] },
+      rules: { spellcasting: sorcClass.metadata.spellcasting },
+      ...(withSub ? { subclass: { name: "Clockwork Soul", catalogId: 191, choices } } : {}),
+    }],
+  });
+  const cat = { options: new Map([[190, sorcClass], [191, subclass]]), failed: new Set<number>() };
+
+  // Taking the subclass at Sorcerer 3 preselects only the reached level 3 choice, falling back from PHB to XPHB.
+  const fresh = previewAcquire({ build: makeBuild(3, true), previous: makeBuild(2, false), entity: emptyCaster.entity, cantrips: spells },
+    [{ optionId: 191, classId: CLASS_ID }], { ticks: {}, choices: {} }, cat).nodes[0];
+  expect(fresh.drafts["spells-1-known-1-1"]?.picks.map(pick => pick.spellId)).toEqual([301]);
+  expect(fresh.drafts["spells-1-known-5-1"]).toBeUndefined();
+
+  // Levelling from 4 to 5 on the already-held subclass preselects the newly reached level 5 choice.
+  const savedAt3: PcFeatureChoice[] = [{ key: "spells-1-known-1-1", selections: [{ key: "pick-1", label: "Alarm", spellId: 301 }] }];
+  const at5 = previewAcquire({ build: makeBuild(5, true, savedAt3), previous: makeBuild(4, true, savedAt3), entity: emptyCaster.entity, cantrips: spells },
+    [{ optionId: 191, classId: CLASS_ID }], { ticks: {}, choices: {} }, cat).nodes[0];
+  expect(at5.drafts["spells-1-known-5-1"]?.picks.map(pick => pick.spellId)).toEqual([302]);
+
+  // Reading a saved build without `previous` (as openDecisions does) leaves an unanswered choice blank.
+  const reopened = previewAcquire({ build: makeBuild(5, true, savedAt3), entity: emptyCaster.entity, cantrips: spells },
+    [{ optionId: 191, classId: CLASS_ID }], { ticks: {}, choices: {} }, cat).nodes[0];
+  expect(reopened.drafts["spells-1-known-5-1"]).toBeUndefined();
+});
+
 test("a saved Expertise pick stays eligible while its question is edited, after a fixed grant doubles that skill", () => {
   const studied: PcCatalogOptionDetail = { ...skillExpert, choices: [{ key: "expertise-1", label: "Choose skills for Expertise", kind: "expertise", count: 2, values: SKILLS }] };
   const anatomy: PcCatalogOptionDetail = { ...skillExpert, id: 92, name: "Aberrant Anatomy", choices: [],
