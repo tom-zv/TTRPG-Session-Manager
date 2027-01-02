@@ -94,11 +94,14 @@ function Payment({ desk, allowance, stamp, breath }: { desk: BeastDesk; allowanc
   if (rangerUnable(sheet)) return <p>You can’t take an action right now.</p>;
   const live = isBound(sheet.context) && offeredUses(sheet).find(({ feature, use }) =>
     use.key === "drake-breath" && feature.poolIds?.includes(allowance));
-  const launch = live && breath && openUse && <Button variant="primary" disabled={desk.locked} onClick={() => {
+  // The encounter takes the slot of a repeat itself. An older record of the feature has no price there: the sheet pays first.
+  const priced = !!(live && live.use.slot);
+  const launch = live && breath && openUse && <Button variant="primary" disabled={desk.locked || priced && !free && !slots.length} onClick={() => {
     breath();
     openUse({ kind: "feature", featureId: live.feature.id, use: live.use.key });
-  }}>{free ? "Use Breath in encounter" : "Apply paid Breath"}</Button>;
-  if (launch && free) return <>{launch}<p>Choose the damage type and targets there. This spends the free use and marks your action.</p></>;
+  }}>{free ? "Use Breath in encounter" : priced ? "Use Breath in encounter · spend slot" : "Apply paid Breath"}</Button>;
+  if (launch && (free || priced)) return <>{launch}<p>{free ? "Choose the damage type and targets there. This spends the free use and marks your action."
+    : slots.length ? "Choose the slot, the damage type and the targets there. That spends the slot and marks your action." : "The free use is gone and no slot of level 3 or higher is left."}</p></>;
   const submit = async () => {
     if (!element || (!free && !paid)) return;
     const cost = paid ? { poolId: slot } : {};

@@ -94,6 +94,27 @@ test.each([false, true])("bound Breath opens the awarded cone without a second s
   expect(recorder.runs).toEqual([]);
 });
 
+test.each([
+  ["the free use", {}, /Use Breath in encounter/, true], ["the last level 3 slot, with level 4 untouched", { "drake-s-breath": 1, "slot:3": 2 }, /Use Breath in encounter · spend slot/, true],
+  ["nothing that is left", { "drake-s-breath": 1, "slot:3": 3, "slot:4": 1 }, /Use Breath in encounter/, false],
+] as const)("a Breath with a slot price is paid in the encounter alone, by %s", async (_, spent, name, able) => {
+  const base = drakewarden(13), user = userEvent.setup(), picks: unknown[] = [];
+  const sheet = reprojectSheet(base, { context: boundNeris.context, play: { ...base.play, spent } });
+  const { recorder } = renderSheet(adapter => <PcSheetAdapterContext value={{ ...adapter, useInEncounter: pick => picks.push(pick) }}>
+    <PlayTab layout="compact" variant="quick" />
+  </PcSheetAdapterContext>, { sheet: { ...sheet, featureCatalog: { [printed.breath]: { kind: "subclassFeature", revision: 1, origin: "imported",
+    uses: [{ name: "Drake's Breath", key: "drake-breath", cost: { pool: "drake-s-breath", amount: 1 }, slot: { kind: "slot", level: 3, either: true }, steps: [] }] } } } });
+  await user.click(button(/^Drake Companion ·/));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.queryByRole("combobox", { name: /Breath/ })).toBeNull();
+  expect(dialog.queryByText(/Already marked|Pay on the sheet/)).toBeNull();
+  const use = dialog.getByRole("button", { name });
+  expect(use.hasAttribute("disabled")).toBe(!able);
+  await user.click(use);
+  expect(picks).toHaveLength(able ? 1 : 0);
+  expect(recorder.runs).toEqual([]);
+});
+
 test("a bound drake uses its own health and existing resistance counter, without a replacement action", async () => {
   const { user, recorder } = await open(reprojectSheet(present(), { context: boundNeris.context }));
   expect(screen.getByText(/Summon a drake after/)).toBeVisible();
