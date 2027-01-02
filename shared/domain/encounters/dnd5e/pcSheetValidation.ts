@@ -227,7 +227,7 @@ const limited = (extra: Record<string, Check>) => taggedVariant<"spell" | "group
 export const checkPcSpellTerms = taggedVariant<PcSpellTerms["kind"]>("kind", {
   ...repeatable, atWill: object({ kind: choices("atWill"), whilePrepared: optional(choices(true)) }), pactSlot: object({ kind: choices("pactSlot") }), limited: limited({}), resource: object(resourceCost),
 });
-export const checkPcCastTerms = object<PcCastTerms>({ takes: optional(choices("action", "bonus action")), brief: optional(choices(true)), noMaterials: optional(choices(true)), note: optional(shortText) });
+export const checkPcCastTerms = object<PcCastTerms>({ takes: optional(choices("action", "bonus action", "nothing")), brief: optional(choices(true, "minute")), highest: optional(choices(true)), noMaterials: optional(choices(true)), note: optional(shortText) });
 const binding = taggedVariant<PcSpellBinding["kind"]>("kind", {
   ...repeatable, atWill: object({ kind: choices("atWill"), whilePrepared: optional(choices(true)), withSlot: flag }), pactSlot: object({ kind: choices("pactSlot"), poolId: manualPoolId }),
   limited: limited({ poolId: manualPoolId, withSlot: flag }), resource: object({ ...resourceCost, classId: id }),

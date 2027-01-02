@@ -18,16 +18,17 @@ export interface PcCastRules extends Pick<PcCastTerms, "takes" | "brief"> {
   fastRitual?: boolean;
 }
 
-/** An action can be shortened even when the action came from a grant. */
+/** What the options of a cast make of its terms. An action can be shortened even when the action came from a grant. */
 export function optionTerms(spell: Spell, payment: Payment, choices: CastChoice[] = [], rules?: PcCastRules) {
   const takes = choices.find(row => row.rule.takes)?.rule.takes;
-  return takes && pcCastTiming(spell, payment, rules).spends === "action" ? { ...rules, takes } : rules;
+  const brief = choices.find(row => row.rule.brief)?.rule.brief, quick = takes && pcCastTiming(spell, payment, rules).spends === "action";
+  return quick || brief ? { ...rules, ...(quick && { takes }), ...(brief && { brief }) } : rules;
 }
 
 /** Whether a shorter casting time has an action to replace. One whose time is unknown stays with the player. */
 export function canQuicken(spell: Spell, payment: Payment, rules?: PcCastRules) {
   const { longCast, spends } = pcCastTiming(spell, payment, rules);
-  return !longCast && (!spends || spends === "action");
+  return !longCast && (spends ? spends === "action" : castTermsOf(spell, payment.payment, rules)?.takes !== "nothing");
 }
 
 /** The timing a cast's own options choose, each only on a spell that offers it. */
@@ -35,7 +36,7 @@ export function chosenCasting(
   spell: PcSpellView, { plantGrowth, feyMinute }: Pick<Extract<PcSheetCommand, { kind: "cast" }>, "plantGrowth" | "feyMinute">, rules?: PcCastRules,
 ): PcCastRules | undefined {
   if (plantGrowth === "enrichment" && pcPlantGrowth(spell)) return { ...rules, longCast: true };
-  if (feyMinute && spell.rangerGrant === "reinforcements") return { ...rules, brief: true };
+  if (feyMinute && spell.rangerGrant === "reinforcements") return { ...rules, brief: "minute" };
   return rules;
 }
 
@@ -65,16 +66,18 @@ export function castTermsOf({ castTerms }: Pick<PcSpell, "castTerms">, payment?:
 }
 
 /** In words, for the cast dialog and the fight's form. */
-export const castTermsText = ({ takes, brief, noMaterials, note }: PcCastTerms = {}) => [
-  takes && `Takes ${takes === "action" ? "an action" : "a Bonus Action"}.`,
-  brief && "Lasts 1 minute without Concentration. Ends if you are Incapacitated, die or cast it this way again.",
+export const castTermsText = ({ takes, brief, highest, noMaterials, note }: PcCastTerms = {}) => [
+  takes && `Takes ${{ action: "an action", "bonus action": "a Bonus Action", nothing: "nothing of your turn" }[takes]}.`,
+  brief && "Lasts 1 minute without Concentration.",
+  brief === true && "Ends if you are Incapacitated, die or cast it this way again.",
+  highest && "Its dice give their highest number.",
   noMaterials && "Needs no Material components.", note,
 ].filter(Boolean).join(" ");
 
 /** The casting time a spell is listed under. One whose grant says its own is cast by that grant alone. */
 export function listedCastingTime(spell: Pick<PcSpell, "castTerms" | "details">, catalog?: string) {
   const takes = castTermsOf(spell)?.takes;
-  return takes ? `1 ${takes}` : spell.details?.castingTime || catalog;
+  return takes === "nothing" ? "No action" : takes ? `1 ${takes}` : spell.details?.castingTime || catalog;
 }
 
 /** "1 bonus action" → bonus action. Anything slower than an action ("10 minutes") is `other`. */

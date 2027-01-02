@@ -167,6 +167,21 @@ describe("a cast on other terms than the spell's own", () => {
     expect(actionEntries(sheet, []).find(entry => entry.kind === "spell")?.timing).toBe("action");
   });
 
+  test("Bewitching Magic takes nothing of the turn", () => {
+    const sheet = pcCastingFixture("bewitching");
+    const use = both(sheet, { kind: "atWill" }, printed("Misty Step", 2, "1 bonus action", false));
+    expect(use).toMatchObject({ spends: null, command: { payment: { kind: "atWill" } } });
+    expect(use.rules.note).toContain("Takes nothing of your turn. After an enchantment.");
+  });
+
+  test("Fiendish Vigor gives the highest number of every die in place of a roll", () => {
+    const life = printed("False Life", 1, "1 action", false);
+    life.cast = { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: { dice: { base: 2, sides: 4 }, flat: { base: 4, perLevel: 5 } } }] }] };
+    const use = both(pcCastingFixture("vigor"), { kind: "atWill" }, life);
+    expect(use.rules.steps[0].results).toEqual([{ on: "always", kind: "tempHp", amount: { flat: { base: 12, perLevel: 5 } } }]);
+    expect(life.cast.steps[0].results[0]).toHaveProperty("amount.dice");
+  });
+
   test("Mantle of Majesty casts Command for a Bonus Action as often as its holder likes", () => {
     const sheet = pcCastingFixture("mantle"), [row] = sheet.calculated.spells;
     expect(paymentOptions(sheet, row).map(({ casting }) => casting)).toEqual([{ kind: "atWill" }]);

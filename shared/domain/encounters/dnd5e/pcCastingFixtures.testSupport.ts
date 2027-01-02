@@ -52,6 +52,14 @@ const examples = {
     caster: "Bard", level: 6, owner: "Mantle of Majesty", ability: "cha", spells: [["Command", 1]],
     terms: { kind: "atWill" }, castTerms: { takes: "bonus action", note: "Only while the mantle stands." },
   },
+  bewitching: {
+    caster: "Warlock", level: 14, owner: "Bewitching Magic", ability: "cha", spells: [["Misty Step", 2]],
+    terms: { kind: "atWill" }, castTerms: { takes: "nothing", note: "After an enchantment." },
+  },
+  vigor: {
+    caster: "Warlock", level: 3, owner: "Fiendish Vigor", ability: "cha", spells: [["False Life", 1]],
+    terms: { kind: "atWill" }, castTerms: { highest: true },
+  },
   wild: {
     caster: "Barbarian", level: 3, owner: "Animal Speaker", ability: "wis", spells: [["Beast Sense", 2, true]],
     terms: { kind: "ritual" },

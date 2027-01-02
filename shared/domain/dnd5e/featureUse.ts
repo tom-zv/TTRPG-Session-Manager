@@ -50,6 +50,10 @@ export interface CastOption {
   change?: "twin" | "extend" | "transmute" | "secondTarget" | "heightened" | "careful";
   beside?: true;
   takes?: "bonus action";
+  /** The spell lasts a minute and needs no Concentration. */
+  brief?: "minute";
+  /** What the effect of the spell also says. */
+  adds?: string;
 }
 
 /** Any spell on the list of the class that holds the feature, prepared or not, at its own level. What the cast takes is the timing of the use. */
@@ -173,6 +177,7 @@ const castOption = object({
   spells: optional(list(useText(FEATURE_USE_LIMITS.name), 1)), group: optional(oneOf("metamagic")),
   change: optional(oneOf("twin", "extend", "transmute", "secondTarget", "heightened", "careful")),
   beside: optional(oneOf(true)), takes: optional(oneOf("bonus action")),
+  brief: optional(oneOf("minute")), adds: optional(useText(FEATURE_USE_LIMITS.note)),
 });
 const onCast: Check = (value, path) => value === "huntersMark" ? [] : castOption(value, path);
 

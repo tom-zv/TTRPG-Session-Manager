@@ -136,9 +136,11 @@ export type PcSpellTerms =
  */
 export interface PcCastTerms {
   /** What it takes of the turn in place of the spell's casting time. */
-  takes?: "action" | "bonus action";
-  /** It lasts a minute and needs no Concentration, and ends with its caster's ability to act. */
-  brief?: true;
+  takes?: "action" | "bonus action" | "nothing";
+  /** It lasts a minute and needs no Concentration. `true`: it also ends with its caster's ability to act, and the next one replaces it. */
+  brief?: true | "minute";
+  /** Its dice are not rolled: each gives its highest number. */
+  highest?: true;
   noMaterials?: true;
   /** What the table keeps in mind. Nothing is refused over it. */
   note?: string;

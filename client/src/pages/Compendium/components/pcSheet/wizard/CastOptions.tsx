@@ -1,6 +1,7 @@
 import { rollText } from "shared/domain/dnd5e/rollNumbers.js";
 import { proficientCheck } from "shared/domain/encounters/dnd5e/pcRolls.js";
 import { useState } from "react";
+import type { PcCastTerms } from "shared/DTO/pcCatalog/types.js";
 import type { PcClass, PcPoolId, PcSheet, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { WizardCasting } from "shared/DTO/pcSheets/wizard.js";
 import { replacesConcentration } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
@@ -20,7 +21,7 @@ import styles from "./Wizard.module.css";
 type Props = {
   sheet: PcSheet; spell: PcSpellView; choices: PcCastChoice[]; locked: boolean;
   /** The dialog's choice of a duration without Concentration. */
-  brief?: true;
+  brief?: PcCastTerms["brief"];
   cast: (choice: PcCastChoice, options?: WizardCasting) => Promise<void>;
 };
 

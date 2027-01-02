@@ -295,6 +295,7 @@ const rules = new Map<string, SpellPaymentRule[]>([
   ["optionalFeature:book of ancient secrets|phb", [{
     ...ritual, level: "_", ability: "cha", spells: [{ choose: "Components & Miscellaneous=ritual|level=1", count: 2 }],
   }]],
+  ["optionalFeature:fiendish vigor|xphb", [{ level: "_", spells: ["false life|xphb"], ...AT_WILL, castTerms: { highest: true } }]],
   ["optionalFeature:pact of the chain|phb", [{ ...ritual, level: "_", ability: "cha", spells: ["find familiar"] }]],
   ["feat:aberrant dragonmark|efa", [{
     level: "_", mode: "prepared", ability: "con", bucket: "rest", quantity: "1",
@@ -424,6 +425,9 @@ const printedSpells = new Map<string, PrintedSpell[]>([
   // TCE p. 14: each once, without preparing it.
   ["subclassFeature:chemical mastery|artificer|tce|alchemist|tce|15|tce", ["greater restoration", "heal"].map(spell =>
     ({ spell, level: 15, terms: onceLong, withSlot: false }))],
+  // XPHB p. 160: beside Steps of the Fey, whose uses it does not touch.
+  ["subclassFeature:bewitching magic|warlock|xphb|archfey|xphb|14|xphb", [{ spell: "misty step|xphb", level: 14, ...AT_WILL,
+    castTerms: { takes: "nothing", note: "Right after an Enchantment or Illusion spell that you cast with an action and a spell slot." } }]],
   // PHB p. 69.
   ["subclassFeature:thousand forms|druid|phb|moon|phb|14|phb", [{ spell: "alter self", level: 14, ...AT_WILL }]],
   ["subclassFeature:psionic sorcery|sorcerer|phb|aberrant mind|tce|6|tce", psionicSorcery(

@@ -1,3 +1,4 @@
+import type { PcCastTerms } from "../../DTO/pcCatalog/types.js";
 import type { EffectOffer } from "../../DTO/effects/library.js";
 import type { EffectEnding, EffectPreset } from "../../DTO/effects/types.js";
 import type { SpellCast, SpellEffect } from "./spellCast.js";
@@ -36,9 +37,16 @@ export function castAt({ concentration, cast }: Pick<EffectSpell, "concentration
 
 /** What ends a cast that lasts a minute without concentration. */
 export const BRIEF_ENDINGS = ["sourceIncapacitated", "sourceDead"] as const satisfies EffectEnding[];
-/** Its rules. */
-export const briefly = (rules: UseRules): UseRules => !rules.effect ? rules : { ...rules, effect: { ...rules.effect, duration: { kind: "minutes", count: 1, anchor: "source", boundary: "start" },
-  endsWhen: [...new Set([...rules.effect.endsWhen ?? [], ...BRIEF_ENDINGS])] } };
+/** Its rules. One that is a `minute` alone ends by nothing more. */
+export const briefly = (rules: UseRules, brief: NonNullable<PcCastTerms["brief"]>): UseRules => !rules.effect ? rules : { ...rules, effect: { ...rules.effect, duration: { kind: "minutes", count: 1, anchor: "source", boundary: "start" },
+  ...(brief === true && { endsWhen: [...new Set([...rules.effect.endsWhen ?? [], ...BRIEF_ENDINGS])] }) } };
+
+/** With the highest number of every die in place of a roll. */
+export const highest = (rules: UseRules): UseRules => ({ ...rules, steps: rules.steps.map(step => ({ ...step, results: step.results.map(result => {
+  if (!("amount" in result) || typeof result.amount !== "object" || !result.amount.dice) return result;
+  const { dice: { base, sides, perLevel = 0 }, flat, ...amount } = result.amount, more = perLevel * sides + (flat?.perLevel ?? 0);
+  return { ...result, amount: { ...amount, flat: { base: base * sides + (flat?.base ?? 0), ...(more && { perLevel: more }) } } };
+}) })) });
 
 /**
  * What a spell leaves on a creature, for a slot level and one of its variants. Without `castLevel` its numbers by slot stay

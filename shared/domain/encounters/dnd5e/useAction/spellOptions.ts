@@ -1,3 +1,4 @@
+import type { PcCastTerms } from "../../../../DTO/pcCatalog/types.js";
 import type { EffectDuration } from "../../../../DTO/effects/types.js";
 import { TRANSMUTABLE, type PcCastOption } from "../../../../DTO/pcSheets/types.js";
 import type { Spell } from "../../../dnd5e/spell.js";
@@ -36,7 +37,7 @@ export function extended(duration: EffectDuration): EffectDuration {
  * Only offer what the spell can use. A spell can name a type in a later step alone. An instantaneous spell has no duration
  * to extend, whatever it leaves behind. `quick`: whether a shorter casting time would change this cast.
  */
-export function spellOptions(choices: CastChoice[], printed: Spell | null | undefined, level: number, { brief, quick }: { brief?: boolean; quick: boolean }) {
+export function spellOptions(choices: CastChoice[], printed: Spell | null | undefined, level: number, { brief, quick }: { brief?: PcCastTerms["brief"]; quick: boolean }) {
   if (!choices.some(({ rule }) => rule.change || rule.takes)) return choices;
   const rules = printed && castAt(printed, level).rules;
   const types = new Set([...(printed?.damageTypes ?? []), ...rules?.steps.flatMap(step =>
@@ -117,6 +118,7 @@ export function changedRules(rules: UseRules, options: SelectedOption[] = [], ch
   const choose = area && !steps.some(step => step.targets.who !== "self" && (!step.when || step.when.includes("cast")));
   if (choose) steps.push({ targets: { who: "creatures", count: null }, test: null, results: [] });
   const lines = [
+    ...options.flatMap(({ rule }) => rule.adds ?? []),
     ...(swap ? [`Transmuted: ${swap.from} → ${swap.to}`] : []),
     ...(area ? ["Heightened: Disadvantage on saves only for the creature chosen at casting. No change to checks or other creatures."] : []),
   ];

@@ -24,5 +24,5 @@ export function changedBriefs(before: EffectsState | undefined, after: EffectsSt
 /** The spell that the sheet casts this way, by the terms of the grant that pays. */
 export function briefSpell({ calculated }: Pick<PcSheet, "calculated">, command: PcSheetCommand): number | undefined {
   const spell = command.kind === "cast" ? calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId) : undefined;
-  return command.kind === "cast" && spell && castTermsOf(spell, command.payment)?.brief ? spell.spellId : undefined;
+  return command.kind === "cast" && spell && castTermsOf(spell, command.payment)?.brief === true ? spell.spellId : undefined;
 }

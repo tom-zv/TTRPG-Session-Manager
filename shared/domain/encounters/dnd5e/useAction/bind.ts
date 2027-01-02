@@ -10,7 +10,7 @@ import { castIssue, needsClassLevel, printedNeeds, slotText, type CastFromList, 
 import { leftPreset } from "../../../dnd5e/leftEffect.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import { canonicalJson, sameJson } from "../../../sameJson.js";
-import { briefly, castAt } from "../../../dnd5e/spellEffect.js";
+import { briefly, highest, castAt } from "../../../dnd5e/spellEffect.js";
 import type { Amount, Growing, UseResult, UseRules, UseStep, UseTest } from "../../../dnd5e/useRules.js";
 import { readActionChecks, readActionFacts, type ActionDamagePart } from "../actionFacts.js";
 import type { ActiveUse, EffectApplication, UseOwner } from "../combat/effectsState.js";
@@ -171,7 +171,9 @@ export const attackAddsOf = ({ attackCard }: Pick<PcSpellView, "attackCard">) =>
 function onTerms(known: ReturnType<typeof spellUse> | undefined, terms: PcCastTerms | undefined, sustained: boolean): Pick<BoundUse, "rules" | "owner" | "concentration" | "brief"> {
   const { owner, rules = { steps: [] } } = known ?? {}, text = castTermsText(terms);
   const concentration = !terms?.brief && (owner ? owner.concentration : sustained), note = [rules.note, text].filter(Boolean).join(" ");
-  return { rules: { ...terms?.brief ? briefly(rules) : rules, ...(note && { note }) }, ...(owner && { owner: { ...owner, concentration } }), concentration, ...(terms?.brief && { brief: true }) };
+  const lasting = terms?.brief ? briefly(rules, terms.brief) : rules;
+  return { rules: { ...terms?.highest ? highest(lasting) : lasting, ...(note && { note }) }, ...(owner && { owner: { ...owner, concentration } }), concentration,
+    ...(terms?.brief === true && { brief: true }) };
 }
 
 function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment, rows }: UseIntent, spell: Spell | null): Binding {

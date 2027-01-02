@@ -197,6 +197,7 @@ const AT_WILL: Record<string, string> = {
   "species:yuan-ti|mpmm": "animal friendship@1",
   "species:yuan-ti pureblood|vgm": "animal friendship@1",
   "subclassFeature:thousand forms|druid|phb|moon|phb|14|phb": "alter self@14",
+  "subclassFeature:bewitching magic|warlock|xphb|archfey|xphb|14|xphb": "misty step@14",
   // While the mantle stands, which is what has the Long Rest use.
   "subclass:glamour|bard|phb|xge": "command@6",
   "subclass:glamour|bard|xphb|xge": "command@6",
@@ -307,6 +308,8 @@ describe.skipIf(!existsSync(data))("spell payments of the pinned records", () =>
       "subclassFeature:war god's blessing|cleric|xphb|war|xphb|6|xphb": [["shield of faith@6", channel, { brief: true }], ["spiritual weapon@6", channel, { brief: true }]],
       "subclassFeature:mind magic|cleric|xphb|knowledge|frhof|3|frhof": mind("comprehend languages@3", "detect magic@3", "detect thoughts@3", "identify@3", "mind spike@3",
         "tongues@5", "arcane eye@7", "legend lore@9", "scrying@9"),
+      "optionalFeature:fiendish vigor|xphb": [["false life@undefined", { kind: "atWill" }, { highest: true }]],
+      "subclassFeature:bewitching magic|warlock|xphb|archfey|xphb|14|xphb": [["misty step@14", { kind: "atWill" }, { takes: "nothing", note: expect.stringContaining("Enchantment or Illusion") as string }]],
     });
   });
 

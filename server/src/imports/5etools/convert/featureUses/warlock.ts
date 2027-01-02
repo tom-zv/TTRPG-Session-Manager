@@ -94,6 +94,16 @@ export const warlock: ClassUses = {
     steps: [saves("wis", one, effect)],
     effect: { duration: manual, ...remind("Disadvantage on attack rolls against the Warlock, whose own against it have Advantage. Ends with the bond.") },
   }],
+  "subclassFeature:eldritch hex|warlock|xphb|great old one|xphb|10|xphb": [{
+    key: "eldritch-hex", name: "Eldritch Hex", note: "The effect says it, beside the Disadvantage on checks.", steps: [],
+    onCast: { spells: ["Hex"], adds: "Eldritch Hex: Disadvantage on saving throws with that ability too." },
+  }],
+  "subclassFeature:create thrall|warlock|xphb|great old one|xphb|14|xphb": [
+    { key: "thrall", name: "Create Thrall", steps: [], onCast: { spells: ["Summon Aberration"], brief: "minute", adds: "Once per turn, a hit on the target of the Warlock's Hex deals that spell's extra damage too, as Psychic." },
+      note: "Give the aberration its Temporary Hit Points with Create Thrall: vigor once it is on the board." },
+    { key: "thrall-vigor", name: "Create Thrall: vigor", note: "The aberration that you summoned without Concentration, as it appears.",
+      steps: [gives(one, { kind: "tempHp", amount: { plus: [{ of: "classLevel" }, { of: "cha" }] } })] },
+  ],
   "optionalFeature:eldritch smite|xphb": SMITE,
   "optionalFeature:gaze of two minds|xphb": [{
     key: "gaze", name: "Gaze of Two Minds", timing: "bonus action", note: "A willing creature you touch. On later turns another Bonus Action keeps it up on the same plane.",
@@ -121,8 +131,8 @@ export const warlock: ClassUses = {
 
   "subclassFeature:dark one's blessing|warlock|phb|fiend|phb|1|phb": blessing("As you bring an enemy to 0 Hit Points."),
   "subclassFeature:hurl through hell|warlock|phb|fiend|phb|14|phb": [{
-    key: "hurl", name: "Hurl Through Hell", cost: { pool: "hurl-through-hell", amount: 1 }, note: "The creature you hit with an attack. Apply the damage when it returns at the end of your next turn.",
-    steps: [gives(one, { kind: "damage", if: "it is no Fiend", damageTypes: ["psychic"], amount: { dice: { base: 10, sides: 10 } } }, effect)],
+    key: "hurl", name: "Hurl Through Hell", cost: { pool: "hurl-through-hell", amount: 1 }, note: "The creature you hit with an attack. The damage follows when it returns at the end of your next turn.",
+    steps: [gives(one, effect), { ...gives(one, { kind: "damage", if: "it is no Fiend", damageTypes: ["psychic"], amount: { dice: { base: 10, sides: 10 } } }), when: ["ends"] }],
     effect: { duration: next("source", "end"), ...remind("Gone from the fight. Comes back to its space, or the nearest free one.") },
   }],
 
