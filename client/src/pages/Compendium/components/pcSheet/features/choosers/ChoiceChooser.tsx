@@ -74,8 +74,8 @@ export type ChoiceChooserProps = {
    */
   owner?: {
     references: PcCatalogOptionDetail["references"]; metadata?: PcCatalogOptionDetail["metadata"]; choices?: PcCatalogChoice[]; spellPairs?: PcCatalogOptionDetail["spellPairs"];
-    /** A school's book picks (design §6) read the list of the class the subclass belongs to, and its rank at the award. */
-    id?: number; source?: string; parent?: PcCatalogOptionDetail["parent"];
+    /** A school's book picks (design §6) and `classList` choices read the owning class's spell list. */
+    id?: number; kind?: PcCatalogOptionDetail["kind"]; source?: string; parent?: PcCatalogOptionDetail["parent"];
   };
   /** The class this choice is made for, where two classes can hold the same subclass. */
   classId?: PcClassId;
@@ -262,11 +262,17 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
         ...build ? pcSpellbookIds(build, caster) : [],
         ...caster && stopPicks.bookOf === caster.id ? stopPicks.ordinary : [],
       ]) : undefined;
+      const classListId = definition.filter.classList
+        ? (owner?.kind === "class" ? owner.id : build?.classes.find(entry => entry.id === classId)?.origin.catalogId)
+        : undefined;
       const chooser = (listed?: ReadonlySet<number>) => (
         <SpellChooser
           label={definition.label}
           count={definition.count}
-          query={{ levels: definition.filter.levels, classes: definition.filter.classes, sources: definition.filter.sources, damageTypes: definition.filter.damageTypes }}
+          query={{
+            ...(classListId !== undefined ? { listOptionId: classListId } : {}),
+            levels: definition.filter.levels, classes: definition.filter.classes, sources: definition.filter.sources, damageTypes: definition.filter.damageTypes,
+          }}
           starting={definition.startsAs ? definition : undefined}
           fits={(spell, isStarting) => (isStarting || spellFitsFilter(definition.filter, spell)) && !named.has(spell.name.toLowerCase())
             && (known?.has(spell.id) ?? true) && (book?.has(spell.id) ?? true) && (listed?.has(spell.id) ?? true)}
@@ -279,9 +285,11 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
           disabled={disabled}
         />
       );
-      body = definition.filter.ownList
-        ? <OnLists lists={build ? pcCastingListIds(build) : []} levels={definition.filter.levels}>{chooser}</OnLists>
-        : chooser();
+      body = definition.filter.classList && classListId === undefined
+        ? <p className={styles.muted}>No spell list is available for this class.</p>
+        : definition.filter.ownList
+          ? <OnLists lists={build ? pcCastingListIds(build) : []} levels={definition.filter.levels}>{chooser}</OnLists>
+          : chooser();
       break;
     }
     case "manual":

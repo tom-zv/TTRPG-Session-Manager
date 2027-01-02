@@ -3294,3 +3294,43 @@ describe("a feat taken for an improvement follows its class level when a level m
     expect(labels(result.keeps, "feature")).toEqual(["Hardy"]);
   });
 });
+
+test("P8B-R2: Undo of level 11 after adopting a Mystic Arcanum leaves a hand-added copy of the same spell alone", () => {
+  const WL = "warlock" as PcClassId;
+  const warlock = option(950, "class", "Warlock", {
+    metadata: {
+      hitDie: { count: 1, faces: 8 },
+      spellcasting: { ability: "cha", progression: "pact", preparation: "known" },
+      spellGroups: [{ id: "mystic-arcanum", label: "Mystic Arcanum" }],
+    },
+    choices: [{
+      kind: "spell", key: "mystic-arcanum-6", label: "Mystic Arcanum · Level 6 spell", count: 1, level: 11, mode: "innate",
+      spellGrant: {
+        groupId: "mystic-arcanum", levelBasis: "classLevel", withSlot: false,
+        terms: { kind: "limited", per: "group", bucketId: "mystic-arcanum-6", recovery: "long", capacity: { kind: "fixed", uses: 1 } },
+      },
+      filter: { levels: [6] },
+    }],
+  });
+  const adopted = {
+    id: "adopted-gate" as PcSpellId, name: "Arcane Gate", spellId: 601, level: 6, availability: "alwaysPrepared" as const, withSlot: false,
+    binding: { kind: "limited" as const, per: "group" as const, bucketId: "mystic-arcanum-6", recovery: "long" as const, capacity: { kind: "fixed" as const, uses: 1 }, poolId: "pool-ma-6" as PcPoolId, withSlot: false },
+  };
+  const manual = { id: "manual-gate" as PcSpellId, name: "Arcane Gate", spellId: 601, level: 6, availability: "learned" as const };
+  const origin = {
+    ...pcBuildOrigin(warlock),
+    choices: [{ key: "mystic-arcanum-6", selections: [{ key: "pick-1", label: "Arcane Gate", spellId: 601 }] }],
+    // Only a choice mark (no fixed or level mark) on the class origin, as after Update adopted the pre-import level-11 arcanum.
+    applied: [pcSpellMark(adopted.id, "pact", 11, "classLevel", "mystic-arcanum-6")],
+  };
+  const levels: PcLevelRecord[] = Array.from({ length: 12 }, (_, index) => ({
+    level: index + 1, classId: WL, hp: { method: "average", value: 5 }, spells: index + 1 === 11 ? [601] : [],
+  }));
+  const build = withClasses([{ id: WL, origin, level: 12, hitDie: 8 }], {
+    levels,
+    spellSources: [{ id: "pact" as PcSpellSourceId, classId: WL, origin: pcCatalogOrigin(warlock), spells: [adopted, manual] }],
+  });
+  const undo = plan({ build, entity: ENTITY, play: initialPcPlayState() }, { kind: "removeLevels", fromLevel: 11 }, new Map([[warlock.id, warlock]]));
+  expect(undo.build.spellSources[0].spells).toEqual([manual]);
+  expect(undo.removes.filter(row => row.what === "spell")).toMatchObject([{ id: adopted.id }]);
+});

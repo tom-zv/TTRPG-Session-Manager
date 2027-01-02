@@ -116,10 +116,10 @@ describe.skipIf(!existsSync(data))("the normal and the wider import of the pinne
     expect(row.content.metadata.spellGroups).toContainEqual({ id: "mystic-arcanum", label: "Mystic Arcanum" });
     const arcana = row.content.choices.filter(choice => choice.kind === "spell" && choice.key.startsWith("mystic-arcanum-"));
     expect(arcana.map(choice => [choice.key, choice.level, choice.kind === "spell" ? choice.filter : undefined])).toEqual([
-      ["mystic-arcanum-6", 11, { levels: [6], classes: ["Warlock"] }],
-      ["mystic-arcanum-7", 13, { levels: [7], classes: ["Warlock"] }],
-      ["mystic-arcanum-8", 15, { levels: [8], classes: ["Warlock"] }],
-      ["mystic-arcanum-9", 17, { levels: [9], classes: ["Warlock"] }],
+      ["mystic-arcanum-6", 11, { levels: [6], classList: true }],
+      ["mystic-arcanum-7", 13, { levels: [7], classList: true }],
+      ["mystic-arcanum-8", 15, { levels: [8], classList: true }],
+      ["mystic-arcanum-9", 17, { levels: [9], classList: true }],
     ]);
     for (const choice of arcana) {
       if (choice.kind !== "spell") continue;

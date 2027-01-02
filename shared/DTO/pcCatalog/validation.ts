@@ -317,7 +317,7 @@ const choiceShapes: Record<PcCatalogChoiceInput["kind"], Check> = {
     startsAs: optional(object({ name: label, source })), mode: optional(spellMode), spellGrant: optional(spellGrant), filter: object<PcCatalogSpellFilter>({
       levels: optional(list(integer(0, 9), 1)), classes: optional(list(label, 1)), sources: optional(list(source, 1)),
       schools: optional(list(oneOf(...SPELL_SCHOOLS), 1, SPELL_SCHOOLS.length)),
-      names: optional(list(label, 1)), ritual: optional(oneOf(true)), ownList: optional(oneOf(true)),
+      names: optional(list(label, 1)), ritual: optional(oneOf(true)), ownList: optional(oneOf(true)), classList: optional(oneOf(true)),
       damageTypes: optional(list(label, 1)), known: optional(flag),
       inSpellbook: optional(oneOf(true)), castingUnit: optional(oneOf(...SPELL_CASTING_UNITS)),
     }),

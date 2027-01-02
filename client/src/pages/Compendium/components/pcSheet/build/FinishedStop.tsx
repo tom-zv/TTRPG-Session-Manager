@@ -776,8 +776,24 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     ),
   });
   // The class spells picked at this level, as its record names them (10-r7); a record without them says nothing.
+  // A spell already named by an answer of this level (such as an adopted Mystic Arcanum) is listed under its choice alone.
+  const answeredSpellIds = new Set(answeredHere.flatMap(answer => {
+    if (answer.choice?.kind !== "spell") return [];
+    const stored = answer.featureId !== undefined
+      ? sheet.build.features.find(held => held.id === answer.featureId)?.choices
+      : entry && answer.optionId !== undefined && answer.optionId === entry.origin.catalogId ? entry.origin.choices
+      : entry?.subclass && answer.optionId !== undefined && answer.optionId === entry.subclass.catalogId ? entry.subclass.choices
+      : undefined;
+    return stored?.find(row => row.key === answer.choice?.key)?.selections.flatMap(pick => pick.spellId ?? []) ?? [];
+  }));
+  const answeredSpellNames = new Set(answeredHere.flatMap(answer =>
+    answer.choice?.kind === "spell" ? answer.values.map(name => name.trim().toLowerCase()) : []));
   const heldSpells = sheet.build.spellSources.flatMap(source => source.spells);
-  const spellsHere = (record?.spells ?? []).flatMap(spellId => heldSpells.find(spell => spell.spellId === spellId) ?? []);
+  const spellsHere = (record?.spells ?? []).flatMap(spellId => {
+    if (answeredSpellIds.has(spellId)) return [];
+    const held = heldSpells.find(spell => spell.spellId === spellId);
+    return held && !answeredSpellNames.has(held.name.trim().toLowerCase()) ? [held] : [];
+  });
   // What was taken, closed under the rows (O9), and what a feat or subclass taken here will add.
   const takenHere = [{ group: "Features", lines: asiFeatures.map(({ feature }) => feature.name) }, { group: "Spells", lines: packageSpellsTaken(preview) }];
   const adding = summaryGroups(preview, takenHere);

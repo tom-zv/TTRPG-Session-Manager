@@ -1805,7 +1805,7 @@ function settle(draft: Draft): ChangePlan {
     const lost = new Set(recorded.filter(record => !draft.build.levels?.some(next => next.level === record.level && next.classId === record.classId))
       .flatMap(record => record.spells));
     const marked = pcSpellMarks(before.classes.find(entry => entry.id === source.classId)?.origin)
-      .some(mark => mark.line === "fixed" || mark.line === "level");
+      .some(mark => mark.line === "fixed" || mark.line === "level" || Boolean(mark.choice));
     const spells = marked ? source.spells : source.spells.filter(spell => spell.spellId === undefined || !lost.has(spell.spellId));
     if (!source.featureId && goneWith(source.origin.catalogId, source.classId)) {
       if (!classList || spells.length === 0) return [];

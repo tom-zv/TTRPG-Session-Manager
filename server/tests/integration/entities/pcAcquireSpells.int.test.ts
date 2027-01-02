@@ -3194,22 +3194,35 @@ describe.skipIf(!existsSync(pinnedData))('Mystic Arcanum can be exchanged on 202
     { name: 'Eyebite', level: 6, school: 'necromancy', classes: ['Bard', 'Sorcerer', 'Warlock', 'Wizard'] },
     { name: 'Mass Suggestion', level: 6, school: 'enchantment', classes: ['Bard', 'Sorcerer', 'Warlock', 'Wizard'] },
     { name: 'True Seeing', level: 6, school: 'divination', classes: ['Bard', 'Cleric', 'Sorcerer', 'Warlock', 'Wizard'] },
+    { name: 'Listed Without Tag', level: 6, school: 'necromancy', classes: [] },
+    { name: 'Tagged Not Listed', level: 6, school: 'enchantment', classes: ['Warlock'] },
+    { name: 'Wizard Only Arcanum', level: 6, school: 'abjuration', classes: ['Wizard'] },
     { name: 'Heal', level: 6, school: 'abjuration', classes: ['Cleric', 'Druid'] },
     { name: 'Synaptic Static', level: 5, school: 'enchantment', classes: ['Bard', 'Sorcerer', 'Warlock', 'Wizard'] },
     { name: 'Forcecage', level: 7, school: 'evocation', classes: ['Bard', 'Warlock', 'Wizard'] },
+    { name: 'Maddening Darkness', level: 8, school: 'evocation', classes: ['Warlock'] },
+    { name: 'True Polymorph', level: 9, school: 'transmutation', classes: ['Bard', 'Warlock', 'Wizard'] },
     { name: 'Hidden Arcanum', level: 6, school: 'evocation', classes: ['Warlock'], hidden: true },
   ];
+  const ON_WARLOCK_LIST = new Set([
+    'Arcane Gate', 'Eyebite', 'Mass Suggestion', 'True Seeing', 'Listed Without Tag',
+    'Synaptic Static', 'Forcecage', 'Maddening Darkness', 'True Polymorph', 'Hidden Arcanum',
+  ]);
 
-  async function setupWarlock(source: 'XPHB' | 'WoW', extra?: { earlier?: Parameters<typeof pinnedWorld>[1]; throughLevel?: number }) {
+  async function setupWarlock(source: 'XPHB' | 'WoW', extra?: { earlier?: Parameters<typeof pinnedWorld>[1]; throughLevel?: number; withWizard?: boolean }) {
     const classDefs: [string, string][] = source === 'WoW' ? [['warlock', 'XPHB'], ['warlock', 'WoW']] : [['warlock', 'XPHB']];
+    if (extra?.withWizard) classDefs.push(['wizard', 'XPHB']);
     const records = { classFile: pinnedClasses(...classDefs), throughLevel: extra?.throughLevel ?? 12 };
     const app = await pinnedWorld(records, extra?.earlier);
     const ids = new Map<string, number>();
     for (const spec of WARLOCK_SPELLS) ids.set(spec.name, await makeSpell(app, spec));
     const options = await app.previewOptions();
     const klass = options.find(row => row.kind === 'class' && row.name === 'Warlock' && row.source === source)!;
+    const wizard = options.find(row => row.kind === 'class' && row.name === 'Wizard' && row.source === 'XPHB');
+    for (const name of ON_WARLOCK_LIST) await app.onList(ids.get(name)!, klass.id);
+    if (wizard) await app.onList(ids.get('Wizard Only Arcanum')!, wizard.id);
     const pick = (key: string, name: string) => picks(key, [`new-spell-${ids.get(name)}`, name, { spellId: ids.get(name)! }]);
-    return { app, records, ids, options, klass, pick };
+    return { app, records, ids, options, klass, wizard, pick };
   }
 
   test.each<'XPHB' | 'WoW'>(['XPHB', 'WoW'])('%s Warlock 12 swaps level 6 arcanum (spent and unspent), casts, reloads, refuses wrong level/list/hidden, handles repeated requests, and undoes/retakes level 11', async source => {
@@ -3519,5 +3532,143 @@ describe.skipIf(!existsSync(pinnedData))('Mystic Arcanum can be exchanged on 202
     oldSheet = (await oldApp.command({ kind: 'spendPool', poolId: pactPoolId, amount: 4, expected: { build: oldSheet.revisions.build, play: oldSheet.revisions.play } }).expect(200)).body as PcSheet;
     oldSheet = (await oldApp.command({ kind: 'recoverPactSlots', poolId: oldCunningPoolId, expected: { build: oldSheet.revisions.build, play: oldSheet.revisions.play } }).expect(200)).body as PcSheet;
     expect(oldSheet.calculated.pools.find(pool => pool.id === pactPoolId)).toMatchObject({ current: 4, capacity: 4 });
+  });
+
+  test.each<'XPHB' | 'WoW'>(['XPHB', 'WoW'])('P8B-R1 (%s): Mystic Arcanum follows only the owning class spell list through pick, swap, multiclass and Update', async source => {
+    const { app, ids, options, klass, wizard, pick } = await setupWarlock(source, { throughLevel: 12, withWizard: true });
+    const catalog: Catalog = { options: new Map(options.map(entry => [entry.id, entry])), failed: new Set() };
+
+    // The spell list query offers Listed Without Tag and leaves out Tagged Not Listed and Wizard Only Arcanum.
+    const listedRes = await asToken(app.http.get(`/api/dnd5e/spells?listOptionId=${klass.id}&campaignId=${app.campaign.id}`), app.owner.token).expect(200);
+    const listedNames = (listedRes.body as { spells: { name: string }[] }).spells.map(spell => spell.name);
+    expect(listedNames).toContain('Listed Without Tag');
+    expect(listedNames).not.toContain('Tagged Not Listed');
+    expect(listedNames).not.toContain('Wizard Only Arcanum');
+
+    // Multiclass Warlock 11 / Wizard 9: Wizard's list has Wizard Only Arcanum, Warlock's does not.
+    const start = await app.read();
+    const lv11 = app.levelTo(start, klass, 11);
+    const wzId = 'class-wizard' as PcClassId;
+    const multiBuild: PcBuild = {
+      ...lv11.build,
+      classes: [...lv11.build.classes, { id: wzId, origin: pcBuildOrigin(wizard!), level: 9, hitDie: 6, rules: { spellcasting: wizard!.metadata.spellcasting! } }],
+      levels: [...lv11.build.levels!, ...Array.from({ length: 9 }, (_, i) => ({ level: 12 + i, classId: wzId, spells: [] }))],
+    };
+    const multiRules = previewClassRules(multiBuild, klass);
+    // Refused: tagged Warlock spell not on the class list, and another class's listed spell on a multiclass build.
+    for (const bad of ['Tagged Not Listed', 'Wizard Only Arcanum']) {
+      await app.refused([...lv11.acquire, app.asks({ ...start, build: multiRules }, klass, [pick('mystic-arcanum-6', bad)])], { build: multiBuild });
+    }
+
+    // Accepted: spell on the owning class's list without the Warlock class tag.
+    let sheet = await app.saved([...lv11.acquire, app.asks({ ...start, build: multiRules }, klass, [pick('mystic-arcanum-6', 'Listed Without Tag')])], { build: multiBuild });
+    const arcanum = () => sheet.calculated.spells.find(spell => spell.name === 'Listed Without Tag' && spell.binding?.kind === 'limited');
+    expect(arcanum()).toBeDefined();
+
+    // Swap also refuses a tagged-off-list spell and another class's spell.
+    const { previewAcquire, acquireItemId } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      previewAcquire: PreviewAcquire; acquireItemId: (item: object) => string;
+    };
+    const item = { optionId: klass.id, classId: ID };
+    const swapTo = (of: PcSheet, target: string) => previewAcquire({ build: of.build, previous: of.build, entity: of.entity }, [item], {
+      ticks: {}, choices: { [acquireItemId(item)]: { 'mystic-arcanum-6': { picks: pick('mystic-arcanum-6', target).selections, dirty: true } } },
+    }, catalog);
+    for (const bad of ['Tagged Not Listed', 'Wizard Only Arcanum']) {
+      await app.refused(swapTo(sheet, bad).requests);
+    }
+
+    // First Update and second Update both keep the held listed-without-tag arcanum with zero issues.
+    sheet = (await app.command({ kind: 'refreshOrigin', originRef: `class:${ID}`, expected: { build: sheet.revisions.build } }).expect(200)).body as PcSheet;
+    expect(sheet.refreshIssues).toBeUndefined();
+    expect(arcanum()).toBeDefined();
+    sheet = (await app.command({ kind: 'refreshOrigin', originRef: `class:${ID}`, expected: { build: sheet.revisions.build } }).expect(200)).body as PcSheet;
+    expect(sheet.refreshIssues).toBeUndefined();
+    expect(arcanum()).toBeDefined();
+
+    // When the GM takes the spell off the Warlock's spell list, Update drops it following the existing class-list rule.
+    await asToken(app.http.put(`/api/dnd5e/spells/${ids.get('Listed Without Tag')}/lists?campaignId=${app.campaign.id}`), app.gm.token)
+      .send({ optionIds: [] }).expect(200);
+    const dropped = (await app.command({ kind: 'refreshOrigin', originRef: `class:${ID}`, expected: { build: sheet.revisions.build } }).expect(200)).body as PcSheet;
+    expect(dropped.refreshIssues).toEqual([{
+      field: 'choices.mystic-arcanum-6',
+      message: 'Mystic Arcanum · Level 6 spell no longer fits and was removed: Listed Without Tag.',
+    }]);
+    expect(dropped.calculated.spells.some(spell => spell.name === 'Listed Without Tag')).toBe(false);
+    expect(dropped.build.classes[0].origin.choices?.some(choice => choice.key === 'mystic-arcanum-6')).toBe(false);
+  });
+
+  test.each<'XPHB' | 'WoW'>(['XPHB', 'WoW'])('pre-import %s Warlock 20 with all four arcana (two spent) survives Update and a second Update', async source => {
+    const classDefs: [string, string][] = source === 'WoW' ? [['warlock', 'XPHB'], ['warlock', 'WoW']] : [['warlock', 'XPHB']];
+    const classFile = pinnedClasses(...classDefs);
+    const plan = buildPcCatalogImportPlan({
+      classFiles: [{ file: 'class/class-pinned.json', data: classFile }],
+      races: { race: [], subrace: [] }, backgrounds: { background: [] }, itemsBase: { baseitem: [] }, items: { item: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    const key = `class:warlock|${source.toLowerCase()}`;
+    const rawWarlock = plan.rows.find(row => row.key === key)!.content;
+    const oldWarlock = {
+      metadata: {
+        ...rawWarlock.metadata,
+        spellcasting: { ...rawWarlock.metadata.spellcasting!, fixedUnlocks: [{ level: 11, spellLevel: 6, count: 1 }, { level: 13, spellLevel: 7, count: 1 }, { level: 15, spellLevel: 8, count: 1 }, { level: 17, spellLevel: 9, count: 1 }] },
+        spellGroups: rawWarlock.metadata.spellGroups?.filter(group => group.id !== 'mystic-arcanum'),
+      },
+      choices: rawWarlock.choices.filter(choice => !choice.key.startsWith('mystic-arcanum-')),
+    };
+
+    const { app, records, ids, klass } = await setupWarlock(source, { throughLevel: 20 });
+    await app.load(records, { [key]: oldWarlock });
+    const oldKlass = (await app.previewOptions()).find(row => row.id === klass.id)!;
+    const four = [
+      { level: 11, spellLevel: 6, id: 'fixed-6' as PcSpellId, name: 'Listed Without Tag', spend: true },
+      { level: 13, spellLevel: 7, id: 'fixed-7' as PcSpellId, name: 'Forcecage', spend: false },
+      { level: 15, spellLevel: 8, id: 'fixed-8' as PcSpellId, name: 'Maddening Darkness', spend: true },
+      { level: 17, spellLevel: 9, id: 'fixed-9' as PcSpellId, name: 'True Polymorph', spend: false },
+    ];
+    const start = await app.read();
+    const lv20 = app.levelTo(start, oldKlass, 20);
+    const fixedBuild: PcBuild = {
+      ...lv20.build,
+      levels: lv20.build.levels!.map(row => {
+        const hit = four.find(entry => entry.level === row.level);
+        return hit ? { ...row, spells: [ids.get(hit.name)!] } : row;
+      }),
+      spellSources: [{
+        id: 'pact-src' as PcSpellSourceId, classId: ID, origin: { name: 'Warlock', catalogId: oldKlass.id },
+        spells: four.map(entry => ({
+          id: entry.id, spellId: ids.get(entry.name)!, name: entry.name, level: entry.spellLevel,
+          availability: 'alwaysPrepared' as const, withSlot: false,
+        })),
+      }],
+    };
+    let sheet = await app.saved(lv20.acquire, { build: fixedBuild });
+    for (const entry of four.filter(row => row.spend)) {
+      const poolId = sheet.calculated.spells.find(spell => spell.id === entry.id)!.freeUsePoolId!;
+      sheet = (await app.command({
+        kind: 'cast', sourceId: 'pact-src', spellId: entry.id, payment: { kind: 'freeUse', poolId },
+        expected: { build: sheet.revisions.build, play: sheet.revisions.play },
+      }).expect(200)).body as PcSheet;
+    }
+
+    // Re-import new catalog, then run Update and a second Update.
+    await app.load(records);
+    const first = (await app.command({ kind: 'refreshOrigin', originRef: `class:${ID}`, expected: { build: sheet.revisions.build } }).expect(200)).body as PcSheet;
+    expect(first.refreshIssues).toBeUndefined();
+    const checkFour = (of: PcSheet) => {
+      for (const entry of four) {
+        const row = of.calculated.spells.find(spell => spell.id === entry.id)!;
+        expect(row).toMatchObject({ name: entry.name, eligible: true, prepared: true, withSlot: false });
+        expect(row.binding).toMatchObject({ kind: 'limited', per: 'group', bucketId: `mystic-arcanum-${entry.spellLevel}`, withSlot: false });
+        expect(of.calculated.pools.find(pool => pool.id === row.freeUsePoolId)).toMatchObject({
+          label: entry.name, current: entry.spend ? 0 : 1, capacity: 1,
+        });
+      }
+      expect(of.build.classes[0].origin.choices?.filter(choice => choice.key.startsWith('mystic-arcanum-')).map(choice => choice.key).sort())
+        .toEqual(['mystic-arcanum-6', 'mystic-arcanum-7', 'mystic-arcanum-8', 'mystic-arcanum-9']);
+    };
+    checkFour(first);
+
+    const second = (await app.command({ kind: 'refreshOrigin', originRef: `class:${ID}`, expected: { build: first.revisions.build } }).expect(200)).body as PcSheet;
+    expect(second.refreshIssues).toBeUndefined();
+    checkFour(second);
   });
 });

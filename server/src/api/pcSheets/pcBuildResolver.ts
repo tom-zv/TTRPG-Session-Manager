@@ -870,6 +870,19 @@ export class BuildResolver {
   }
 
   /**
+   * Checks `filter.classList`: the spell must belong to the spell list of the class that owns this choice
+   * (`option.id` for a class, or the owning class entry's `origin.catalogId`), never another class of a multiclass build.
+   */
+  private async onClassList(
+    choice: Extract<PcCatalogChoice, { kind: "spell" }>, option: PcCatalogOptionDetail, found: SpellWithTags, entry?: PcClass,
+  ): Promise<boolean> {
+    if (!choice.filter.classList) return true;
+    const list = option.kind === "class" ? option.id : entry?.origin.catalogId;
+    if (!list) return false;
+    return (await fetchListOptionIds(this.connection, { isGm: false, campaignId: this.viewer.campaignId }, { spellId: found.spell.id })).includes(list);
+  }
+
+  /**
    * The filter parts read from the character rather than the spell: `known` takes a spell the build holds on any
    * source, `ownList` one on the casting list of one of its classes, `inSpellbook` one in the book of `caster`, the class
    * the choice follows.
@@ -972,7 +985,10 @@ export class BuildResolver {
           const found = selection.spellId === undefined || selection.catalogId !== undefined || selection.weight !== undefined ? null
             : await fetchSpellById(this.connection, selection.spellId, { isGm: false, campaignId: this.viewer.campaignId });
           const caster = build && pcSpellbookClass(build, owner, classId);
-          if (!found || !await this.spellFitsChoice(definition, found, heldAnswer) || (build && !await this.fitsCharacter(definition.filter, found, build, caster))) {
+          const ownerClass = entry ?? (build && classId ? build.classes.find(row => row.id === classId) : undefined);
+          if (!found || !await this.spellFitsChoice(definition, found, heldAnswer)
+            || !await this.onClassList(definition, owner, found, ownerClass)
+            || (build && !await this.fitsCharacter(definition.filter, found, build, caster))) {
             throw issue(`selections.${s}.spellId`, "The spell is not available.");
           }
           if (isPcBookChoice(definition)) {
@@ -1860,7 +1876,11 @@ export class BuildResolver {
         const choice = option.choices.find(choice => choice.key === spell.choice);
         const heldPick = spell.choice !== undefined && spell.spellId !== undefined
           && taken.some(answer => answer.key === spell.choice && answer.selections.some(pick => pick.spellId === spell.spellId));
-        if (!found || (choice?.kind === "spell" && (!await this.spellFitsChoice(choice, found, heldPick) || !await this.fitsCharacter(choice.filter, found, context.build, pcSpellbookClass(context.build, option, ownerFeature(context.build, owner)?.classId ?? classId))
+        const ownerClassId = ownerFeature(context.build, owner)?.classId ?? classId;
+        const ownerClass = ownerClassId !== undefined ? context.build.classes.find(row => row.id === ownerClassId) : undefined;
+        if (!found || (choice?.kind === "spell" && (!await this.spellFitsChoice(choice, found, heldPick)
+          || !await this.onClassList(choice, option, found, ownerClass)
+          || !await this.fitsCharacter(choice.filter, found, context.build, pcSpellbookClass(context.build, option, ownerClassId))
           || pcSiblingNamedSpells(await this.said(option), choice).has(found.spell.name.toLowerCase())))) {
           throw issue(at, "The spell is not available.");
         }

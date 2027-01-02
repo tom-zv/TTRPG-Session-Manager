@@ -3,7 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSpellcastingRules } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcFeatureChoice, PcLevelRecord, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeatureChoice, PcLevelRecord, PcPoolId, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
@@ -469,5 +469,103 @@ describe("a Diviner's Savant picks (09)", () => {
       await ordinary.findByRole("checkbox", { name: "Shield" });
       expect(ordinary.queryByRole("checkbox", { name: "Magic Missile" })).toBeNull();
     });
+  });
+});
+
+describe("P8B-R4: a finished level omits spells already named by an answer of that level", () => {
+  const WL = "warlock" as PcClassId;
+  const PACT = "warlock-pact" as PcSpellSourceId;
+  const warlock: PcCatalogOptionDetail = {
+    id: 990, kind: "class", name: "Warlock", source: "XPHB", origin: "imported", revision: 1,
+    sections: [{ text: "Warlock." }],
+    metadata: {
+      hitDie: { count: 1, faces: 8 },
+      spellcasting: { ability: "cha", progression: "pact", preparation: "known" },
+      spellGroups: [{ id: "mystic-arcanum", label: "Mystic Arcanum" }],
+    },
+    choices: [{
+      kind: "spell", key: "mystic-arcanum-6", label: "Mystic Arcanum · Level 6 spell", count: 1, level: 11, mode: "innate",
+      spellGrant: {
+        groupId: "mystic-arcanum", levelBasis: "classLevel", withSlot: false,
+        terms: { kind: "limited", per: "group", bucketId: "mystic-arcanum-6", recovery: "long", capacity: { kind: "fixed", uses: 1 } },
+      },
+      filter: { levels: [6] },
+    }],
+    references: [],
+  };
+  const WARLOCK_SPELLS = [
+    spellSummary(851, "Synaptic Static", 5, ["Warlock"]),
+    spellSummary(861, "Arcane Gate", 6, ["Warlock"]),
+  ];
+
+  function warlockEleven(recordSpells: number[]): PcSheet {
+    const base = realSheet("humanBard");
+    const levels: PcLevelRecord[] = Array.from({ length: 11 }, (_, index) => ({
+      level: index + 1, classId: WL, hp: { method: "average", value: 5 }, spells: index + 1 === 11 ? recordSpells : [],
+    }));
+    const build: PcBuild = {
+      ...base.build,
+      startingClassId: WL,
+      classes: [{
+        id: WL, level: 11, hitDie: 8,
+        origin: {
+          ...pcBuildOrigin(warlock),
+          choices: [{ key: "mystic-arcanum-6", selections: [{ key: "pick-1", label: "Arcane Gate", spellId: 861 }] }],
+          applied: [pcSpellMark("spell-861" as PcSpellId, "pact", 11, "classLevel", "mystic-arcanum-6")],
+        },
+        rules: { spellcasting: warlock.metadata.spellcasting! },
+      }],
+      levels,
+      features: [],
+      pools: [],
+      spellSources: [{
+        id: PACT, classId: WL, origin: { name: "Warlock", catalogId: warlock.id },
+        spells: [
+          { id: "spell-851" as PcSpellId, name: "Synaptic Static", source: "XPHB", spellId: 851, level: 5, availability: "learned" },
+          {
+            id: "spell-861" as PcSpellId, name: "Arcane Gate", source: "XPHB", spellId: 861, level: 6, availability: "alwaysPrepared", withSlot: false,
+            binding: { kind: "limited", per: "group", bucketId: "mystic-arcanum-6", recovery: "long", capacity: { kind: "fixed", uses: 1 }, poolId: "pool-ma-6" as PcPoolId, withSlot: false },
+          },
+        ],
+      }],
+    };
+    return reprojectSheet(base, { build });
+  }
+
+  test("an adopted arcanum stays under its choice alone, while an ordinary spell of that level stays under Spells", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options: [warlock], spells: WARLOCK_SPELLS, spellLists: { [warlock.id]: [851, 861] } });
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>,
+      { sheet: warlockEleven([851, 861]) });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await screen.findByRole("navigation", { name: "Build track" });
+
+    const eleven = await finishedLevel(user, 11);
+    const summary = within(eleven).getByText(/^What this level added/);
+    expect(summary).toHaveTextContent("1 choice · 1 spell");
+    await user.click(summary);
+    const details = summary.closest("details")!;
+    expect(within(details).getByText("Mystic Arcanum · Level 6 spell").closest("li")).toHaveTextContent("Arcane Gate");
+    const spellsRow = within(details).getByText("Spells").closest("li")!;
+    expect(spellsRow).toHaveTextContent("Synaptic Static");
+    expect(spellsRow).not.toHaveTextContent("Arcane Gate");
+  });
+
+  test("when only the adopted arcanum is in the level record, What this level added shows no duplicate Spells row", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options: [warlock], spells: WARLOCK_SPELLS, spellLists: { [warlock.id]: [851, 861] } });
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>,
+      { sheet: warlockEleven([861]) });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await screen.findByRole("navigation", { name: "Build track" });
+
+    const eleven = await finishedLevel(user, 11);
+    const summary = within(eleven).getByText(/^What this level added/);
+    expect(summary).toHaveTextContent("1 choice");
+    expect(summary).not.toHaveTextContent(/spell/);
+    await user.click(summary);
+    const details = summary.closest("details")!;
+    expect(within(details).getByText("Mystic Arcanum · Level 6 spell").closest("li")).toHaveTextContent("Arcane Gate");
+    expect(within(details).queryByText("Spells")).toBeNull();
   });
 });

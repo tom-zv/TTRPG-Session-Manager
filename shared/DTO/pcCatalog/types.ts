@@ -185,6 +185,8 @@ export interface PcCatalogSpellFilter {
   names?: string[];
   ritual?: true;
   ownList?: true;
+  /** Only spells on the spell list of the class that owns this choice (never another class on a multiclass build). */
+  classList?: true;
   schools?: (typeof SPELL_SCHOOLS)[number][];
   levels?: number[];
   classes?: string[];

@@ -217,7 +217,7 @@ export function applyChoiceRules({ key, level: rowLevel, content }: PcCatalogImp
           withSlot: false,
           terms: { kind: "limited", per: "group", bucketId: `mystic-arcanum-${spellLevel}`, recovery: "long", capacity: { kind: "fixed", uses: 1 } },
         },
-        filter: { levels: [spellLevel], classes: ["Warlock"] },
+        filter: { levels: [spellLevel], classList: true },
       });
     }
     delete content.metadata.spellcasting.fixedUnlocks;

@@ -1113,4 +1113,52 @@ describe("a spell choice's filters", () => {
       expect(saved().choices[0].selections).toMatchObject([{ spellId: 402, label: "Arms of Hadar" }]);
     });
   });
+
+  describe("classList offers only the owning class's spell list (P8B-R1)", () => {
+    const xphbWarlock = catalogOption({ id: 501, kind: "class", name: "Warlock", source: "XPHB", origin: "imported" });
+    const wowWarlock = catalogOption({ id: 502, kind: "class", name: "Warlock", source: "WoW", origin: "imported" });
+    const wizard = catalogOption({ id: 503, kind: "class", name: "Wizard", source: "XPHB", origin: "imported" });
+    const listedWithoutTag = spellSummary(601, "Soul Anchor", 6, [], { school: "necromancy" });
+    const taggedNotListed = spellSummary(602, "Stray Hex", 6, ["Warlock"], { school: "enchantment" });
+    const wizardOnly = spellSummary(603, "Globe of Invulnerability", 6, ["Wizard"], { school: "abjuration" });
+    const wowListed = spellSummary(604, "Fel Conduit", 6, [], { school: "conjuration", source: "WoW" });
+    const arcanumChoice: PcCatalogChoice = {
+      kind: "spell", key: "mystic-arcanum-6", label: "Mystic Arcanum · Level 6 spell", count: 1, level: 11, mode: "innate",
+      filter: { levels: [6], classList: true },
+    };
+
+    test("queries the owning Warlock's list, offers a listed spell without the Warlock tag, and hides tagged-off-list and multiclass spells", async () => {
+      const user = userEvent.setup();
+      const build = { spellSources: [], classes: [
+        { id: "c-warlock" as PcClassId, level: 11, hitDie: 8, origin: { name: "Warlock", catalogId: xphbWarlock.id }, rules: { spellcasting: { progression: "pact" } } },
+        { id: "c-wizard" as PcClassId, level: 11, hitDie: 6, origin: { name: "Wizard", catalogId: wizard.id }, rules: { spellcasting: { progression: "full" } } },
+      ] } as unknown as PcBuild;
+      const { saved, calls } = renderChooser(arcanumChoice, {
+        owner: xphbWarlock, classId: "c-warlock" as PcClassId, build,
+        catalog: {
+          spells: [listedWithoutTag, taggedNotListed, wizardOnly, wowListed],
+          spellLists: { [xphbWarlock.id]: [601], [wowWarlock.id]: [604], [wizard.id]: [603] },
+        },
+      });
+      expect(await offered()).toEqual(["Soul Anchor"]);
+      expect(calls.spellSearches.some(search => search.listOptionId === xphbWarlock.id)).toBe(true);
+      await user.click(screen.getByRole("checkbox", { name: "Soul Anchor" }));
+      expect(saved().choices[0].selections).toMatchObject([{ spellId: 601, label: "Soul Anchor" }]);
+    });
+
+    test("Warcraft Warlock reads its own class list, not the XPHB Warlock's", async () => {
+      const build = { spellSources: [], classes: [
+        { id: "c-wow" as PcClassId, level: 11, hitDie: 8, origin: { name: "Warlock", catalogId: wowWarlock.id }, rules: { spellcasting: { progression: "pact" } } },
+      ] } as unknown as PcBuild;
+      const { calls } = renderChooser(arcanumChoice, {
+        owner: wowWarlock, classId: "c-wow" as PcClassId, build,
+        catalog: {
+          spells: [listedWithoutTag, taggedNotListed, wizardOnly, wowListed],
+          spellLists: { [xphbWarlock.id]: [601], [wowWarlock.id]: [604], [wizard.id]: [603] },
+        },
+      });
+      expect(await offered()).toEqual(["Fel Conduit"]);
+      expect(calls.spellSearches.some(search => search.listOptionId === wowWarlock.id)).toBe(true);
+    });
+  });
 });
