@@ -112,7 +112,8 @@ const ONCE = "1 long each";
 const free = (name: string, level: number | "_", slot: boolean, uses = ONCE) =>
   `${name}@${level}: ${uses}, ${slot ? "slot" : "no slot"}`;
 const PALADIN = [free("divine smite", 2, true), free("find steed", 5, true)];
-const PATRON = [free("contact other plane", 9, true)];
+// Each Mystic Arcanum is a pick of its own, cast once per long rest and never with a slot.
+const WARLOCK = [free("contact other plane", 9, true), ...[11, 13, 15, 17].map(level => `choice@${level}: 1 long shared, no slot`)];
 const MAP = [free("guiding bolt", 3, true, "wis long each")];
 const TCE_MAP = [free("guiding bolt", 2, true, "pb long each")];
 const REAGENTS = [free("lesser restoration", 9, false, "int long each")];
@@ -121,8 +122,8 @@ const REAGENTS = [free("lesser restoration", 9, false, "int long each")];
 const FREE_CASTS: Record<string, string[]> = {
   "class:paladin|xphb": PALADIN,
   "class:paladin|wow": PALADIN,
-  "class:warlock|xphb": PATRON,
-  "class:warlock|wow": PATRON,
+  "class:warlock|xphb": WARLOCK,
+  "class:warlock|wow": WARLOCK,
   "subclass:stars|druid|phb|tce": TCE_MAP,
   "subclass:stars|druid|xphb|tce": TCE_MAP,
   "subclass:stars|druid|xphb|xphb": MAP,
