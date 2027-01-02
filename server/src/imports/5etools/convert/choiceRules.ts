@@ -33,6 +33,10 @@ type Rule = Allowance & { on: string };
 const rule = (on: string, text: string, feature?: string): Rule => ({ on, text, ...(feature ? { feature } : {}) });
 const invocations = (name: string) => rule("EI",
   `When you gain ${name} level, you can replace one invocation with another you qualify for. Not one that another of yours requires.`);
+const mysticArcanum = [6, 7, 8, 9].map(level => rule(`mystic-arcanum-${level}`,
+  "When you gain a Warlock level, you can replace one Mystic Arcanum spell with another Warlock spell of the same level."));
+/** XPHB p. 157 (and its WoW copy): each Mystic Arcanum slot can be exchanged for another Warlock spell of the same level. */
+const EXCHANGEABLE_MYSTIC_ARCANUM: ReadonlySet<string> = new Set(["class:warlock|xphb", "class:warlock|wow"]);
 const metamagic = (name: string) => rule("MM", `When you gain ${name} level, you can replace one Metamagic option with one you don't have.`);
 const style = (name: string) => rule("FS", `When you gain ${name} level, you can replace this feat with another Fighting Style feat.`);
 const martialStyle = (family: string) => rule(family,
@@ -151,8 +155,8 @@ export const CHOICE_ALLOWANCES: ReadonlyMap<string, readonly Rule[]> = new Map<s
   // XPHB p. 69 and FRHoF p. 22: exchanges of their own, beside the class's.
   ["subclass:lore|bard|xphb|xphb", [rule("spell", "When you gain a Bard level, you can replace one of these spells with another from the same lists.")]],
   ["subclass:moon|bard|xphb|frhof", [rule("spell", "When you gain a Bard level, you can replace this cantrip with another Druid cantrip.")]],
-  ["class:warlock|xphb", [invocations("a Warlock")]],
-  ["class:warlock|wow", [invocations("a Warlock")]],
+  ["class:warlock|xphb", [invocations("a Warlock"), ...mysticArcanum]],
+  ["class:warlock|wow", [invocations("a Warlock"), ...mysticArcanum]],
   ["class:warlock|phb", [
     rule("EI", "When you gain a Warlock level, you can replace one invocation with another you could learn at that level."),
     rule("PB", "Optional rule: at an Ability Score Improvement level, you can change your Pact Boon, then replace any invocation you no longer qualify for.", "Eldritch Versatility"),
@@ -196,6 +200,28 @@ export const CHOICE_ALLOWANCES: ReadonlyMap<string, readonly Rule[]> = new Map<s
 /** Puts the reviewed repeat flag, distinct packages, starting spells and exchange lines on a converted record. */
 export function applyChoiceRules({ key, level: rowLevel, content }: PcCatalogImportRow): void {
   if (REPEATABLE_OPTIONS.has(key)) content.metadata.repeatable = true;
+  if (EXCHANGEABLE_MYSTIC_ARCANUM.has(key) && content.metadata.spellcasting?.fixedUnlocks?.length) {
+    const unlocks = content.metadata.spellcasting.fixedUnlocks;
+    (content.metadata.spellGroups ??= []).push({ id: "mystic-arcanum", label: "Mystic Arcanum" });
+    for (const { level, spellLevel, count } of unlocks) {
+      content.choices.push({
+        kind: "spell",
+        key: `mystic-arcanum-${spellLevel}`,
+        label: `Mystic Arcanum · Level ${spellLevel} spell`,
+        count,
+        level,
+        mode: "innate",
+        spellGrant: {
+          groupId: "mystic-arcanum",
+          levelBasis: "classLevel",
+          withSlot: false,
+          terms: { kind: "limited", per: "group", bucketId: `mystic-arcanum-${spellLevel}`, recovery: "long", capacity: { kind: "fixed", uses: 1 } },
+        },
+        filter: { levels: [spellLevel], classes: ["Warlock"] },
+      });
+    }
+    delete content.metadata.spellcasting.fixedUnlocks;
+  }
   const exchangeable = EXCHANGEABLE_SUBCLASS_SPELLS.get(key);
   if (exchangeable && content.metadata.spellSuggestions?.length) {
     const kept = [];

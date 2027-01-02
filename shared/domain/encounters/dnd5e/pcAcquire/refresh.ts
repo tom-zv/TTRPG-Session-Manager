@@ -183,7 +183,7 @@ function refreshedPcOrigin(
   const spellSources = updated.spellSources.map(source => {
     const spells = source.spells.map(spell => {
       const mark = marks.find(candidate => candidate.id === spell.id);
-      if (!mark || mark.line === "level" || mark.line === "fixed") return spell;
+      if (!mark || mark.line === "level" || (mark.line === "fixed" && !adoptedLines.has(mark.id))) return spell;
       if (mark.line === "book") {
         const choice = option.choices.find(candidate => pcSpellKey(candidate.key) === mark.choice);
         if (entry && isPcBookChoice(choice) && pcBookRankFits(entry, choice, spell.level)) {
@@ -229,7 +229,7 @@ function refreshedPcOrigin(
   });
   // A school's named cantrip stays as it was when no line grants it now: another package answered, or a grant from before them.
   const given = new Set(pcGivenCopy(option, updated, ref));
-  const old = new Set(marks.filter(mark => mark.line !== "level" && mark.line !== "fixed" && (retained.has(mark.mark) || !given.has(mark.id)))
+  const old = new Set(marks.filter(mark => mark.line !== "level" && (mark.line !== "fixed" || adoptedLines.has(mark.id)) && (retained.has(mark.mark) || !given.has(mark.id)))
     .map(mark => mark.mark));
   next = updateOwnerOrigin({ ...next, spellSources }, ref, origin => ({
     ...origin, applied: origin.applied?.flatMap(mark => old.has(mark) ? retained.get(mark) ?? [] : mark),

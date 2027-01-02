@@ -2425,7 +2425,14 @@ function normalizePrerequisites(raw: unknown, context: NormalizeContext): { sect
         if (groups.length) parts.push(groups.join(" or "));
       } else if (key.toLowerCase().startsWith("spellcasting") || key === "pact") {
         guidance(key, value);
-        if (value) parts.push(key === "pact" ? `Pact of the ${titleCase(String(value))}` : SPELLCASTING_PHRASES[key] ?? "Spellcasting");
+        if (value) {
+          const pact = String(value);
+          parts.push(key === "pact"
+            ? pact.toLowerCase() === "talisman"
+              ? "Pact of the Talisman (a 2024 Warlock has no way to take this pact)"
+              : `Pact of the ${titleCase(pact)}`
+            : SPELLCASTING_PHRASES[key] ?? "Spellcasting");
+        }
       } else if (kind && kind !== "lineage") {
         guidance(key, value);
         const names = asArray(value).flatMap(entry => {

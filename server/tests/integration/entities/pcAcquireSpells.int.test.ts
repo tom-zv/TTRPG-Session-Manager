@@ -3180,3 +3180,252 @@ describe.skipIf(!existsSync(pinnedData))('older Sorcerer subclass spells can be 
     expect(castRes.calculated.pools.find(p => p.id === pointsPool.id)!.current).toBe(3);
   });
 });
+
+describe.skipIf(!existsSync(pinnedData))('Mystic Arcanum can be exchanged on 2024 and Warcraft Warlocks', () => {
+  type SpellSpec = { name: string; level: number; school: Spell['school']; classes: string[]; source?: string; hidden?: boolean };
+  const makeSpell = async (app: Awaited<ReturnType<typeof pinnedWorld>>, { name, level, school, classes, source = 'XPHB', hidden = false }: SpellSpec) => ((await asToken(app.http.post('/api/dnd5e/spells'), app.gm.token).send({
+    name, source, level, school, ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
+    range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous', description: `${name} rules.`,
+    classes, damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden },
+  } satisfies SpellCreateRequest).expect(201)).body as { spell: Spell }).spell.id;
+
+  const WARLOCK_SPELLS: SpellSpec[] = [
+    { name: 'Arcane Gate', level: 6, school: 'conjuration', classes: ['Sorcerer', 'Warlock', 'Wizard'] },
+    { name: 'Eyebite', level: 6, school: 'necromancy', classes: ['Bard', 'Sorcerer', 'Warlock', 'Wizard'] },
+    { name: 'Mass Suggestion', level: 6, school: 'enchantment', classes: ['Bard', 'Sorcerer', 'Warlock', 'Wizard'] },
+    { name: 'True Seeing', level: 6, school: 'divination', classes: ['Bard', 'Cleric', 'Sorcerer', 'Warlock', 'Wizard'] },
+    { name: 'Heal', level: 6, school: 'abjuration', classes: ['Cleric', 'Druid'] },
+    { name: 'Synaptic Static', level: 5, school: 'enchantment', classes: ['Bard', 'Sorcerer', 'Warlock', 'Wizard'] },
+    { name: 'Forcecage', level: 7, school: 'evocation', classes: ['Bard', 'Warlock', 'Wizard'] },
+    { name: 'Hidden Arcanum', level: 6, school: 'evocation', classes: ['Warlock'], hidden: true },
+  ];
+
+  async function setupWarlock(source: 'XPHB' | 'WoW', extra?: { earlier?: Parameters<typeof pinnedWorld>[1]; throughLevel?: number }) {
+    const classDefs: [string, string][] = source === 'WoW' ? [['warlock', 'XPHB'], ['warlock', 'WoW']] : [['warlock', 'XPHB']];
+    const records = { classFile: pinnedClasses(...classDefs), throughLevel: extra?.throughLevel ?? 12 };
+    const app = await pinnedWorld(records, extra?.earlier);
+    const ids = new Map<string, number>();
+    for (const spec of WARLOCK_SPELLS) ids.set(spec.name, await makeSpell(app, spec));
+    const options = await app.previewOptions();
+    const klass = options.find(row => row.kind === 'class' && row.name === 'Warlock' && row.source === source)!;
+    const pick = (key: string, name: string) => picks(key, [`new-spell-${ids.get(name)}`, name, { spellId: ids.get(name)! }]);
+    return { app, records, ids, options, klass, pick };
+  }
+
+  test.each<'XPHB' | 'WoW'>(['XPHB', 'WoW'])('%s Warlock 12 swaps level 6 arcanum (spent and unspent), casts, reloads, refuses wrong level/list/hidden, handles repeated requests, and undoes/retakes level 11', async source => {
+    const { app, ids, options, klass, pick } = await setupWarlock(source);
+    const catalog: Catalog = { options: new Map(options.map(entry => [entry.id, entry])), failed: new Set() };
+    const arcanum6 = klass.choices.find(choice => choice.kind === 'spell' && choice.key === 'mystic-arcanum-6');
+    expect(arcanum6).toBeDefined();
+
+    // Level 1 -> 11 with Arcane Gate as level 6 arcanum.
+    const start = await app.read();
+    const lv11 = app.levelTo(start, klass, 11);
+    const withRules = previewClassRules(lv11.build, klass);
+    // Refusal on initial pick: wrong spell level (5 or 7), non-Warlock spell, hidden spell.
+    for (const bad of ['Synaptic Static', 'Forcecage', 'Heal', 'Hidden Arcanum']) {
+      await app.refused([...lv11.acquire, app.asks({ ...start, build: withRules }, klass, [pick('mystic-arcanum-6', bad)])], { build: lv11.build });
+    }
+    let sheet = await app.saved([...lv11.acquire, app.asks({ ...start, build: withRules }, klass, [pick('mystic-arcanum-6', 'Arcane Gate')])], { build: lv11.build });
+    const arcanumSpell = (of: PcSheet, name: string) => of.calculated.spells.find(spell => spell.name === name && spell.binding?.kind === 'limited');
+    const gate = arcanumSpell(sheet, 'Arcane Gate')!;
+    expect(gate).toMatchObject({ eligible: true, prepared: true, withSlot: false });
+    const poolId = gate.freeUsePoolId!;
+    expect(sheet.calculated.pools.find(pool => pool.id === poolId)).toMatchObject({ label: 'Arcane Gate', current: 1, capacity: 1 });
+    // Pact slot cannot cast a Mystic Arcanum.
+    await app.command({ kind: 'cast', sourceId: gate.sourceId, spellId: gate.id, payment: { kind: 'slot', poolId: `pact:${ID}` }, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(409);
+
+    // Level up to 12: later level leads back to finished level 11 with the reminder line.
+    const lv12 = app.levelTo(sheet, klass, 12);
+    sheet = await app.saved(lv12.acquire, { build: lv12.build });
+    const { previewAcquire, acquireItemId } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      previewAcquire: PreviewAcquire; acquireItemId: (item: object) => string;
+    };
+    const { openDecisions } = await import(/* @vite-ignore */ `${CLIENT}/build/buildStatus.js`) as { openDecisions: OpenDecisions };
+    const answered = openDecisions(sheet.build, sheet.entity, catalog).answered.filter(row => row.optionId === klass.id);
+    const stopFor11 = answered.find(row => row.values.includes('Arcane Gate'))!;
+    expect(stopFor11.stop).toBe('level:11');
+    const markup = await laterLevel(answered, sheet, 12);
+    expect(markup).toContain('aria-label="Change Arcane Gate at level 11"');
+    expect(markup).toContain('replace one Mystic Arcanum spell');
+
+    // Cast Arcane Gate (spends the 1/Long Rest counter -> 0/1), second cast refused.
+    sheet = (await app.command({ kind: 'cast', sourceId: gate.sourceId, spellId: gate.id, payment: { kind: 'freeUse', poolId }, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
+    expect(sheet.calculated.pools.find(pool => pool.id === poolId)?.current).toBe(0);
+    await app.command({ kind: 'cast', sourceId: gate.sourceId, spellId: gate.id, payment: { kind: 'freeUse', poolId }, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(409);
+
+    // Swap Arcane Gate -> Eyebite while use is spent: same counter stays 0/1, old spell leaves, new spell cannot cast until Long Rest.
+    const item = { optionId: klass.id, classId: ID };
+    const swapTo = (of: PcSheet, target: string) => previewAcquire({ build: of.build, previous: of.build, entity: of.entity }, [item], {
+      ticks: {}, choices: { [acquireItemId(item)]: { 'mystic-arcanum-6': { picks: pick('mystic-arcanum-6', target).selections, dirty: true } } },
+    }, catalog);
+    const swap1 = swapTo(sheet, 'Eyebite');
+    expect(swap1.nodes[0].removes).toEqual(['Arcane Gate']);
+    const staleRev = sheet.revisions.build;
+    sheet = await app.saved(swap1.requests);
+    // Repeated request with stale revision is refused (409) and changes nothing.
+    await app.save({ expectedRevision: staleRev, build: sheet.build, acquire: swap1.requests }).expect(409);
+
+    const reloaded = await app.read();
+    expect(arcanumSpell(reloaded, 'Arcane Gate')).toBeUndefined();
+    const eyebite = arcanumSpell(reloaded, 'Eyebite')!;
+    expect(eyebite).toMatchObject({ eligible: true, prepared: true, withSlot: false, freeUsePoolId: poolId });
+    expect(reloaded.calculated.pools.find(pool => pool.id === poolId)).toMatchObject({ label: 'Eyebite', current: 0, capacity: 1 });
+    await app.command({ kind: 'cast', sourceId: eyebite.sourceId, spellId: eyebite.id, payment: { kind: 'freeUse', poolId }, expected: { build: reloaded.revisions.build, play: reloaded.revisions.play } }).expect(409);
+
+    // Long Rest restores the counter -> Eyebite casts once (200) and refuses a second cast (409).
+    let rested = (await app.command({ kind: 'rest', rest: { kind: 'long', completed: true }, expected: { build: reloaded.revisions.build, play: reloaded.revisions.play } }).expect(200)).body as PcSheet;
+    expect(rested.calculated.pools.find(pool => pool.id === poolId)?.current).toBe(1);
+    const castEyebite = (await app.command({ kind: 'cast', sourceId: eyebite.sourceId, spellId: eyebite.id, payment: { kind: 'freeUse', poolId }, expected: { build: rested.revisions.build, play: rested.revisions.play } }).expect(200)).body as PcSheet;
+    expect(castEyebite.calculated.pools.find(pool => pool.id === poolId)?.current).toBe(0);
+
+    // Refusal on exchange: wrong level (5, 7), wrong list, hidden spell leave revision and Eyebite unchanged.
+    for (const bad of ['Synaptic Static', 'Forcecage', 'Heal', 'Hidden Arcanum']) {
+      await app.refused(swapTo(castEyebite, bad).requests);
+    }
+    expect((await app.read()).revisions.build).toBe(castEyebite.revisions.build);
+
+    // Sequential swaps in a row: Eyebite -> Mass Suggestion (keeps 0/1 spent), then Long Rest -> unspent swap to Arcane Gate (stays 1/1).
+    const swap2 = swapTo(castEyebite, 'Mass Suggestion');
+    sheet = await app.saved(swap2.requests);
+    expect(arcanumSpell(sheet, 'Eyebite')).toBeUndefined();
+    expect(arcanumSpell(sheet, 'Mass Suggestion')?.freeUsePoolId).toBe(poolId);
+    expect(sheet.calculated.pools.find(pool => pool.id === poolId)).toMatchObject({ label: 'Mass Suggestion', current: 0, capacity: 1 });
+    rested = (await app.command({ kind: 'rest', rest: { kind: 'long', completed: true }, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
+    // Duplicate acquire entries in one save stay idempotent (one spell, one pool).
+    const swap3 = swapTo(rested, 'Arcane Gate');
+    sheet = await app.saved([...swap3.requests, ...swap3.requests]);
+    expect(sheet.calculated.spells.filter(spell => spell.level === 6)).toHaveLength(1);
+    expect(arcanumSpell(sheet, 'Arcane Gate')?.freeUsePoolId).toBe(poolId);
+    expect(sheet.calculated.pools.find(pool => pool.id === poolId)).toMatchObject({ label: 'Arcane Gate', current: 1, capacity: 1 });
+
+    // Undo level 12 keeps level 11's edited pick; Undo level 11 removes the arcanum, choice, pool and spend; retaking level 11 opens it fresh.
+    await app.command({ kind: 'cast', sourceId: arcanumSpell(sheet, 'Arcane Gate')!.sourceId, spellId: arcanumSpell(sheet, 'Arcane Gate')!.id, payment: { kind: 'freeUse', poolId }, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200);
+    const undone12 = await app.undo(12, options);
+    expect(arcanumSpell(undone12, 'Arcane Gate')?.freeUsePoolId).toBe(poolId);
+    const undone11 = await app.undo(11, options);
+    expect(arcanumSpell(undone11, 'Arcane Gate')).toBeUndefined();
+    expect(undone11.build.classes[0].origin.choices?.some(answer => answer.key === 'mystic-arcanum-6')).toBe(false);
+    expect(undone11.build.pools.some(pool => pool.id === poolId)).toBe(false);
+    expect(undone11.play.spent[poolId]).toBeUndefined();
+
+    const retake11 = app.levelTo(undone11, klass, 11);
+    const retaken = await app.saved([...retake11.acquire, app.asks({ ...undone11, build: retake11.build }, klass, [pick('mystic-arcanum-6', 'Eyebite')])], { build: retake11.build });
+    expect(arcanumSpell(retaken, 'Eyebite')?.freeUsePoolId).toBe(poolId);
+    expect(retaken.calculated.pools.find(pool => pool.id === poolId)).toMatchObject({ label: 'Eyebite', current: 1, capacity: 1 });
+    expect(retaken.build.classes[0].origin.choices?.find(a => a.key === 'mystic-arcanum-6')?.selections[0].spellId).toBe(ids.get('Eyebite'));
+  });
+
+  test('swapping an arcanum that another grant also gives leaves the other grant untouched', async () => {
+    const { app, ids, options, klass, pick } = await setupWarlock('XPHB');
+    const catalog: Catalog = { options: new Map(options.map(entry => [entry.id, entry])), failed: new Set() };
+    const feat = await app.create({
+      kind: 'feat', name: 'Sight Gift', sections: [{ text: 'Grants True Seeing.' }],
+      metadata: {
+        spellGroups: [{ id: 'sight', label: 'Sight Gift', ability: 'cha' }],
+        spellSuggestions: [{ name: 'True Seeing', source: 'XPHB', mode: 'innate', spellGrant: { groupId: 'sight', withSlot: false, daily: { uses: 1, per: 'spell', recovery: 'long' } } }],
+      },
+      choices: [], references: [],
+    });
+
+    const start = await app.read();
+    const lv12 = app.levelTo(start, klass, 12);
+    const withRules = previewClassRules(lv12.build, klass);
+    let sheet = await app.saved([
+      ...lv12.acquire,
+      app.asks({ ...start, build: withRules }, klass, [pick('mystic-arcanum-6', 'True Seeing')]),
+      app.asks({ ...start, build: withRules }, feat, []),
+    ], { build: lv12.build });
+    expect(sheet.calculated.spells.filter(spell => spell.name === 'True Seeing')).toHaveLength(2);
+
+    const { previewAcquire, acquireItemId } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      previewAcquire: PreviewAcquire; acquireItemId: (item: object) => string;
+    };
+    const item = { optionId: klass.id, classId: ID };
+    const swap = previewAcquire({ build: sheet.build, previous: sheet.build, entity: sheet.entity }, [item], {
+      ticks: {}, choices: { [acquireItemId(item)]: { 'mystic-arcanum-6': { picks: pick('mystic-arcanum-6', 'Eyebite').selections, dirty: true } } },
+    }, catalog);
+    sheet = await app.saved(swap.requests);
+    const remaining = sheet.calculated.spells.filter(spell => spell.name === 'True Seeing');
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].spellId).toBe(ids.get('True Seeing'));
+    expect(sheet.build.spellSources.find(source => source.id === remaining[0].sourceId)?.featureId).toBeDefined();
+    expect(sheet.calculated.spells.some(spell => spell.name === 'Eyebite')).toBe(true);
+  });
+
+  test('a pre-import Warlock 12 keeps its fixed arcanum and spent use unchanged before Update, then adopts it on Update', async () => {
+    const oldWarlock = (row: PcCatalogOptionDetail) => ({
+      ...row,
+      metadata: {
+        ...row.metadata,
+        spellcasting: { ...row.metadata.spellcasting!, fixedUnlocks: [{ level: 11, spellLevel: 6, count: 1 }, { level: 13, spellLevel: 7, count: 1 }, { level: 15, spellLevel: 8, count: 1 }, { level: 17, spellLevel: 9, count: 1 }] },
+        spellGroups: row.metadata.spellGroups?.filter(group => group.id !== 'mystic-arcanum'),
+      },
+      choices: row.choices.filter(choice => !choice.key.startsWith('mystic-arcanum-')),
+    });
+    const { app, records, ids, options, klass, pick } = await setupWarlock('XPHB');
+    // Rewrite catalog to pre-import shape (fixedUnlocks, no mystic-arcanum choices) and build Warlock 12.
+    await app.load(records, { 'class:warlock|xphb': oldWarlock(klass) });
+    const oldKlass = (await app.previewOptions()).find(row => row.id === klass.id)!;
+    const start = await app.read();
+    const lv11 = app.levelTo(start, oldKlass, 11);
+    const arcaneGateId = ids.get('Arcane Gate')!;
+    await app.onList(arcaneGateId, oldKlass.id);
+    const fixedBuild: PcBuild = {
+      ...lv11.build,
+      levels: lv11.build.levels!.map(row => row.level === 11 ? { ...row, spells: [arcaneGateId] } : row),
+      spellSources: [{
+        id: 'pact-src' as PcSpellSourceId, classId: ID, origin: { name: 'Warlock', catalogId: oldKlass.id },
+        spells: [{ id: 'fixed-gate' as PcSpellId, spellId: arcaneGateId, name: 'Arcane Gate', level: 6, availability: 'alwaysPrepared', withSlot: false, note: 'Keep this note' }],
+      }],
+    };
+    let sheet = await app.saved(lv11.acquire, { build: fixedBuild });
+    const lv12 = app.levelTo(sheet, oldKlass, 12);
+    const lv12Build: PcBuild = {
+      ...lv12.build,
+      levels: [...sheet.build.levels!, { level: 12, classId: ID, spells: [] }],
+      spellSources: sheet.build.spellSources.map(source => ({
+        ...source, spells: source.spells.map(spell => spell.id === 'fixed-gate' ? { ...spell, note: 'Keep this note' } : spell),
+      })),
+    };
+    sheet = await app.saved(lv12.acquire, { build: lv12Build });
+    const oldPoolId = sheet.calculated.spells.find(spell => spell.id === 'fixed-gate')!.freeUsePoolId!;
+    // Spend the pre-import level 6 arcanum (0/1).
+    sheet = (await app.command({ kind: 'cast', sourceId: 'pact-src', spellId: 'fixed-gate', payment: { kind: 'freeUse', poolId: oldPoolId }, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
+    expect(sheet.calculated.pools.find(pool => pool.id === oldPoolId)?.current).toBe(0);
+
+    // Re-import the new catalog: BEFORE Update, nothing changes and zero Mystic Arcanum choices open.
+    await app.load(records);
+    const beforeUpdate = await app.read();
+    expect(beforeUpdate.catalogStates?.[`class:${ID}`]).toBe('changed');
+    expect(beforeUpdate.calculated.spells.find(spell => spell.id === 'fixed-gate')).toMatchObject({ eligible: true, prepared: true, freeUsePoolId: oldPoolId, note: 'Keep this note' });
+    expect(beforeUpdate.calculated.pools.find(pool => pool.id === oldPoolId)?.current).toBe(0);
+    const afterOpts = await app.previewOptions();
+    const afterCat: Catalog = { options: new Map(afterOpts.map(entry => [entry.id, entry])), failed: new Set() };
+    const { openDecisions } = await import(/* @vite-ignore */ `${CLIENT}/build/buildStatus.js`) as { openDecisions: OpenDecisions };
+    expect(openDecisions(beforeUpdate.build, beforeUpdate.entity, afterCat).decisions.filter(d => 'choice' in d && d.choice?.key.startsWith('mystic-arcanum-'))).toEqual([]);
+
+    // Press Update on Warlock: adopts Arcane Gate in place, keeps ID/note/spent 0/1, zero refreshIssues, enables swapping.
+    const updated = (await app.command({ kind: 'refreshOrigin', originRef: `class:${ID}`, expected: { build: beforeUpdate.revisions.build } }).expect(200)).body as PcSheet;
+    expect(updated.refreshIssues).toBeUndefined();
+    const adopted = updated.calculated.spells.find(spell => spell.id === 'fixed-gate')!;
+    expect(adopted).toMatchObject({ eligible: true, prepared: true, withSlot: false, note: 'Keep this note' });
+    expect(adopted.binding).toMatchObject({ kind: 'limited', per: 'group', bucketId: 'mystic-arcanum-6', withSlot: false });
+    expect(updated.calculated.pools.find(pool => pool.id === adopted.freeUsePoolId)).toMatchObject({ label: 'Arcane Gate', current: 0, capacity: 1 });
+    expect(openDecisions(updated.build, updated.entity, afterCat).decisions.filter(d => 'choice' in d && d.choice?.key.startsWith('mystic-arcanum-'))).toEqual([]);
+
+    // Now swapping works immediately and carries the 0/1 spent use to Eyebite.
+    const { previewAcquire, acquireItemId } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      previewAcquire: PreviewAcquire; acquireItemId: (item: object) => string;
+    };
+    const item = { optionId: klass.id, classId: ID };
+    const swap = previewAcquire({ build: updated.build, previous: updated.build, entity: updated.entity }, [item], {
+      ticks: {}, choices: { [acquireItemId(item)]: { 'mystic-arcanum-6': { picks: pick('mystic-arcanum-6', 'Eyebite').selections, dirty: true } } },
+    }, afterCat);
+    const swapped = await app.saved(swap.requests);
+    const newEyebite = swapped.calculated.spells.find(spell => spell.name === 'Eyebite')!;
+    expect(newEyebite.freeUsePoolId).toBe(adopted.freeUsePoolId);
+    expect(swapped.calculated.pools.find(pool => pool.id === adopted.freeUsePoolId)).toMatchObject({ label: 'Eyebite', current: 0, capacity: 1 });
+    expect(options.length).toBeGreaterThan(0);
+  });
+});

@@ -110,6 +110,47 @@ describe.skipIf(!existsSync(data))("the normal and the wider import of the pinne
       .toMatchObject([{ name: "find familiar", spellGrant: { terms: { kind: "chain", noRitual: true }, withSlot: false } }]);
   });
 
+  test.each(["class:warlock|xphb", "class:warlock|wow"])("%s turns Mystic Arcanum into exchangeable spell choices, while 2014 Warlock keeps fixedUnlocks", key => {
+    const row = normal.get(key)!;
+    expect(row.content.metadata.spellcasting?.fixedUnlocks).toBeUndefined();
+    expect(row.content.metadata.spellGroups).toContainEqual({ id: "mystic-arcanum", label: "Mystic Arcanum" });
+    const arcana = row.content.choices.filter(choice => choice.kind === "spell" && choice.key.startsWith("mystic-arcanum-"));
+    expect(arcana.map(choice => [choice.key, choice.level, choice.kind === "spell" ? choice.filter : undefined])).toEqual([
+      ["mystic-arcanum-6", 11, { levels: [6], classes: ["Warlock"] }],
+      ["mystic-arcanum-7", 13, { levels: [7], classes: ["Warlock"] }],
+      ["mystic-arcanum-8", 15, { levels: [8], classes: ["Warlock"] }],
+      ["mystic-arcanum-9", 17, { levels: [9], classes: ["Warlock"] }],
+    ]);
+    for (const choice of arcana) {
+      if (choice.kind !== "spell") continue;
+      expect(choice.mode).toBe("innate");
+      expect(choice.spellGrant).toEqual({
+        groupId: "mystic-arcanum", levelBasis: "classLevel", withSlot: false,
+        terms: { kind: "limited", per: "group", bucketId: choice.key, recovery: "long", capacity: { kind: "fixed", uses: 1 } },
+      });
+      expect(choice.allowances).toEqual([{
+        text: "When you gain a Warlock level, you can replace one Mystic Arcanum spell with another Warlock spell of the same level.",
+      }]);
+    }
+    const phb = wider.get("class:warlock|phb")!;
+    expect(phb.content.metadata.spellcasting?.fixedUnlocks).toEqual([
+      { level: 11, spellLevel: 6, count: 1 }, { level: 13, spellLevel: 7, count: 1 },
+      { level: 15, spellLevel: 8, count: 1 }, { level: 17, spellLevel: 9, count: 1 },
+    ]);
+    expect(phb.content.choices.filter(choice => choice.key.startsWith("mystic-arcanum-"))).toEqual([]);
+  });
+
+  test("the three Talisman invocations say that a 2024 Warlock has no way to their pact, and other pacts do not", () => {
+    for (const name of ["rebuke of the talisman", "protection of the talisman", "bond of the talisman"]) {
+      const text = normal.get(`optionalFeature:${name}|tce`)!.content.prerequisites?.map(section => section.text).join(" ") ?? "";
+      expect(text).toContain("Pact of the Talisman");
+      expect(text).toMatch(/2024 Warlock.*no way/i);
+    }
+    const blade = normal.get("optionalFeature:improved pact weapon|xge")!.content.prerequisites?.map(section => section.text).join(" ") ?? "";
+    expect(blade).toContain("Pact of the Blade");
+    expect(blade).not.toMatch(/2024 Warlock/);
+  });
+
   test.each([
     "cutting words|bard|xphb|lore|xphb|3|xphb", "peerless skill|bard|xphb|lore|xphb|14|xphb", "mobile flourish|bard|phb|swords|xge|3|xge",
     "inspiring movement|bard|xphb|dance|xphb|6|xphb", "tandem footwork|bard|xphb|dance|xphb|6|xphb", "mantle of inspiration|bard|xphb|glamour|xphb|3|xphb",

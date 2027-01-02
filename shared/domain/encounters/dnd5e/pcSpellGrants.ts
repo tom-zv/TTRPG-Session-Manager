@@ -188,7 +188,7 @@ export function pcSpellAllowanceId(owner: PcOriginRef, source: PcOrigin, id: PcS
   return `${PC_SPELL_POOL}limited-${key}` as PcManualPoolId;
 }
 
-export function pcSpellPool(owner: PcOriginRef, source: PcOrigin, spell: PcSpell, line: string, grant?: Grant): PcPoolDefinition | undefined {
+export function pcSpellPool(owner: PcOriginRef, source: PcOrigin, spell: PcSpell, line: string, grant?: Grant, single?: boolean): PcPoolDefinition | undefined {
   const terms = grant?.spellGrant?.terms;
   if (terms?.kind === "limited") {
     const { capacity } = terms;
@@ -198,7 +198,7 @@ export function pcSpellPool(owner: PcOriginRef, source: PcOrigin, spell: PcSpell
     const recovery: PcPoolDefinition["recovery"] = [{ on: "long", kind: "all" }];
     if (terms.recovery === "short") recovery.unshift({ on: "short", kind: "all" });
     return {
-      id: pcSpellAllowanceId(owner, source, spell.id, terms), source, label: terms.per === "group" ? source.name : spell.name,
+      id: pcSpellAllowanceId(owner, source, spell.id, terms), source, label: terms.per === "group" && !single ? source.name : spell.name,
       capacity: 0, scaling, recovery,
     };
   }

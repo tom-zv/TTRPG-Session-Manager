@@ -47,7 +47,7 @@ import { paladinChoiceOnLockedSheet } from "./pcPaladinChoice.js";
 import { checkDemonHunter } from "./pcDemonHunter.js";
 import { resolvePaladinOath } from "./pcPaladinOath.js";
 import { printingChanged } from "./pcSpellPrintings.js";
-import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { PC_SPELL_POOL, pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { planLevelPreparation } from "shared/domain/encounters/dnd5e/pcLevelPreparation.js";
 import { pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcSettledMaximum, pcWithRebasedCovered } from "shared/domain/encounters/dnd5e/pcVitals.js";
@@ -668,8 +668,26 @@ async function refreshOrigin(
     state = { ...state, build: await resolver.leftOutMarks(build, state.build, command.originRef) };
     state = { ...state, build: await resolver.turnedDownMarks(build, state, command.originRef) };
     const taken = replaced !== unreplaced ? pcLineageLosses(unreplaced, state) : undefined;
+    // Adopting a fixed spell into an exchangeable bucket changes its spell-use pool ID; carry any spent use across.
+    let migratedPlay: PcSheet["play"] | undefined;
+    if (build && locked.row.play) {
+      const beforePools = new Map(build.spellSources.flatMap(source => source.spells.flatMap(spell =>
+        spell.freeUsePoolId?.startsWith(PC_SPELL_POOL) ? [[spell.id, spell.freeUsePoolId] as const] : [])));
+      let spent: PcSheet["play"]["spent"] | undefined;
+      for (const spell of state.build.spellSources.flatMap(source => source.spells)) {
+        const was = beforePools.get(spell.id);
+        const now = spell.freeUsePoolId;
+        if (!was || !now || was === now || !now.startsWith(PC_SPELL_POOL)) continue;
+        const used = locked.row.play.spent[was];
+        if (used && !locked.row.play.spent[now]) {
+          spent ??= { ...locked.row.play.spent };
+          spent[now] = used;
+        }
+      }
+      if (spent) migratedPlay = { ...locked.row.play, spent };
+    }
     const saved = await storeBuild(connection, entityId, viewer, locked, state.build, adds || state.entity !== original ? state.entity : {},
-      { constitution: original.abilityScores.con });
+      { constitution: original.abilityScores.con, ...(migratedPlay ? { effect: { play: migratedPlay } } : {}) });
     const issues = [...fitted?.issues ?? [], ...granted, ...taken?.issues ?? []];
     // A withdrawn suggestion or a raised gate can remove a spell without dropping a
     // choice. Report the held copy once, alongside the answers already reported above.

@@ -189,9 +189,18 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   const holderOrigin = holder ? pcOriginAt(context.build, holder) : undefined;
   const fitting = pcGivenCopy(option, context.build, holder).length > 0 ? pcDefaultPackage(option, context.build, holder) : undefined;
   const settled = fitting && !fitting.substitute && !selected.has(fitting.groupId) ? fitting.key : undefined;
-  // An outdated owner still holding old fixed spells waits for Update to adopt them into their new starting-spell choices.
+  // An outdated owner still holding old fixed spells or fixed-unlock rules waits for Update before opening their new choices.
   const waitingUpdate = !context.answered && holderOrigin && pcIsOutdated(holderOrigin, option)
-    ? new Set(pcAdoptedSpellChoices(context.build, holder, option).map(({ choice }) => choice.key)) : undefined;
+    ? new Set([
+      ...pcAdoptedSpellChoices(context.build, holder, option).map(({ choice }) => choice.key),
+      ...(option.kind === "class" && !option.metadata.spellcasting?.fixedUnlocks?.length && entry?.rules?.spellcasting?.fixedUnlocks?.length
+        ? option.choices.filter(choice => choice.kind === "spell" && choice.mode === "innate" && choice.spellGrant?.withSlot === false
+          && choice.level !== undefined && choice.filter.levels?.length === 1
+          && entry.rules!.spellcasting!.fixedUnlocks!.some(unlock => unlock.level === choice.level && unlock.spellLevel === choice.filter.levels![0]))
+          .map(choice => choice.key)
+        : []),
+    ])
+    : undefined;
   // A catalog imported before expanded spell lists were dropped still holds them as typed "Choose spells".
   const reached = [...pcBranchChoices(option, [...context.selections ?? [], ...storedAnswers(option, context)]), ...own].filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
     && choice.key !== settled

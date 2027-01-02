@@ -101,9 +101,12 @@ export const PC_PICKED_CHOICES = new Set<PcCatalogChoice["kind"]>(["skill", "pro
 export const isPcExchangeableSpell = (choice: PcCatalogChoice) => choice.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-");
 
 /**
- * Old fixed spells an owner holds (`spell.` marks without a choice) that a newer catalog revision turned into
- * single-pick `startsAs` spell choices (TCE Aberrant Mind and Clockwork Soul). Between import and Update they keep
- * those choices from reopening; on Update they are adopted in place with their existing local IDs and edits.
+ * Old fixed spells an owner holds that a newer catalog revision turned into single-pick spell choices:
+ * - `spell.` marks without a choice matching `startsAs` choices (TCE Aberrant Mind and Clockwork Soul), and
+ * - class `effect.spell.fixed.` marks matching single-pick innate slotless choices when `fixedUnlocks` moved to
+ *   choices (2024 and Warcraft Warlock Mystic Arcanum).
+ * Between import and Update they keep those choices from reopening; on Update they are adopted in place with their
+ * existing local IDs and edits.
  */
 export function pcAdoptedSpellChoices(
   build: PcBuild, ref: PcOriginRef | undefined, option: PcCatalogOptionDetail,
@@ -111,9 +114,11 @@ export function pcAdoptedSpellChoices(
   if (!ref) return [];
   const origin = pcOriginAt(build, ref);
   if (!origin) return [];
-  const fixedMarks = pcSpellMarks(origin).filter(mark =>
-    !mark.choice && !mark.branch && mark.mark.startsWith(PC_SPELL_MARK) && mark.line !== "book");
-  if (fixedMarks.length === 0) return [];
+  const allMarks = pcSpellMarks(origin).filter(mark => !mark.choice && !mark.branch);
+  const fixedMarks = allMarks.filter(mark => mark.mark.startsWith(PC_SPELL_MARK) && mark.line !== "book");
+  const classFixedMarks = option.kind === "class" && !option.metadata.spellcasting?.fixedUnlocks?.length
+    ? allMarks.filter(mark => mark.line === "fixed") : [];
+  if (fixedMarks.length === 0 && classFixedMarks.length === 0) return [];
   const listed = new Set((option.metadata.spellSuggestions ?? []).map(entry => entry.name.trim().toLowerCase()));
   const spellsById = new Map(build.spellSources.flatMap(source => source.spells.map(spell => [spell.id, spell] as const)));
   const answered = new Set((ownerFeature(build, ref)?.choices ?? origin.choices ?? [])
@@ -121,15 +126,25 @@ export function pcAdoptedSpellChoices(
   const used = new Set<PcSpellId>();
   const adopted: { choice: Extract<PcCatalogChoice, { kind: "spell" }>; mark: ReturnType<typeof pcSpellMarks>[number]; spell: PcSpell }[] = [];
   for (const choice of option.choices) {
-    if (choice.kind !== "spell" || choice.count !== 1 || !choice.startsAs || answered.has(choice.key)) continue;
-    const targetName = choice.startsAs.name.trim().toLowerCase();
-    const match = fixedMarks.find(mark => {
-      if (used.has(mark.id)) return false;
-      const spell = spellsById.get(mark.id);
-      if (!spell || listed.has(spell.name.trim().toLowerCase())) return false;
-      return same(spell.name, targetName)
-        && (!choice.filter.levels?.length || choice.filter.levels.includes(spell.level));
-    });
+    if (choice.kind !== "spell" || choice.count !== 1 || answered.has(choice.key)) continue;
+    let match: ReturnType<typeof pcSpellMarks>[number] | undefined;
+    if (choice.startsAs) {
+      const targetName = choice.startsAs.name.trim().toLowerCase();
+      match = fixedMarks.find(mark => {
+        if (used.has(mark.id)) return false;
+        const spell = spellsById.get(mark.id);
+        if (!spell || listed.has(spell.name.trim().toLowerCase())) return false;
+        return same(spell.name, targetName)
+          && (!choice.filter.levels?.length || choice.filter.levels.includes(spell.level));
+      });
+    } else if (classFixedMarks.length > 0 && choice.mode === "innate" && choice.spellGrant?.withSlot === false
+      && choice.level !== undefined && choice.filter.levels?.length === 1) {
+      match = classFixedMarks.find(mark => {
+        if (used.has(mark.id) || mark.level !== choice.level) return false;
+        const spell = spellsById.get(mark.id);
+        return spell !== undefined && spell.level === choice.filter.levels![0];
+      });
+    }
     if (!match) continue;
     used.add(match.id);
     adopted.push({ choice, mark: match, spell: spellsById.get(match.id)! });
@@ -540,7 +555,9 @@ export function bindSpell(
     if (old) return pcRetireScionCantrip(old.next, old.id);
   }
   const terms = offer.spellGrant?.terms;
-  const pool = pcSpellPool(owner, pcCatalogOrigin(option), spell, line, offer);
+  const choice = offer.choice === undefined ? undefined : option.choices.find(item => item.key === offer.choice);
+  const single = choice?.kind === "spell" && choice.count === 1;
+  const pool = pcSpellPool(owner, pcCatalogOrigin(option), spell, line, offer, single);
   if (pool) {
     spell.freeUsePoolId = pool.id;
     if (terms?.kind === "limited") spell.binding = { ...terms, poolId: pool.id, withSlot: spell.withSlot === true };

@@ -523,5 +523,81 @@ describe("catalog vitals are marks on their accepted owner (catalog-vitals 02)",
         { name: "Arms of Hadar", source: "XPHB", level: 1, hidden: false },
       ])?.source).toBe("XPHB");
     });
+
+    test("Update on a pre-import Warlock adopts fixed Mystic Arcanum spells in place without opening choices before Update", () => {
+      const WARLOCK = "warlock" as PcClassId;
+      const oldRules = {
+        ability: "cha" as const, progression: "pact" as const, preparation: "prepared" as const, countByLevel: [11],
+        fixedUnlocks: [{ level: 11, spellLevel: 6, count: 1 }, { level: 13, spellLevel: 7, count: 1 }],
+      };
+      const updatedWarlock = option(930, "class", "Warlock", {
+        revision: 2,
+        metadata: {
+          hitDie: { count: 1, faces: 8 },
+          spellcasting: { ability: "cha", progression: "pact", preparation: "prepared", countByLevel: [11] },
+          spellGroups: [{ id: "mystic-arcanum", label: "Mystic Arcanum" }],
+        },
+        choices: [
+          {
+            kind: "spell", key: "mystic-arcanum-6", label: "Mystic Arcanum · Level 6 spell", count: 1, level: 11, mode: "innate",
+            spellGrant: { groupId: "mystic-arcanum", levelBasis: "classLevel", withSlot: false,
+              terms: { kind: "limited", per: "group", bucketId: "mystic-arcanum-6", recovery: "long", capacity: { kind: "fixed", uses: 1 } } },
+            filter: { levels: [6], classes: ["Warlock"] },
+          },
+          {
+            kind: "spell", key: "mystic-arcanum-7", label: "Mystic Arcanum · Level 7 spell", count: 1, level: 13, mode: "innate",
+            spellGrant: { groupId: "mystic-arcanum", levelBasis: "classLevel", withSlot: false,
+              terms: { kind: "limited", per: "group", bucketId: "mystic-arcanum-7", recovery: "long", capacity: { kind: "fixed", uses: 1 } } },
+            filter: { levels: [7], classes: ["Warlock"] },
+          },
+        ],
+      });
+      const oldSpellId = "spell-arcanum-6" as PcSpellId;
+      const oldPoolId = "spell-use-fixed-old6" as PcManualPoolId;
+      const before: PcBuild = withClass(classOf({
+        id: WARLOCK, level: 12, hitDie: 8,
+        origin: {
+          name: "Warlock", catalogId: updatedWarlock.id, catalogRevision: 1, choices: [],
+          applied: [`effect.spell.fixed.c.11...${oldSpellId}`],
+        },
+        rules: { spellcasting: oldRules },
+      }), {
+        spellSources: [{
+          id: "src-warlock" as PcSpellSourceId, classId: WARLOCK, origin: { name: "Warlock", catalogId: updatedWarlock.id },
+          spells: [{
+            id: oldSpellId, spellId: 601, name: "Arcane Gate", level: 6, source: "XPHB",
+            availability: "alwaysPrepared", withSlot: false, freeUsePoolId: oldPoolId, note: "Portal pair",
+          }],
+        }],
+        pools: [{
+          id: oldPoolId, label: "Arcane Gate", capacity: 1,
+          source: { name: "Warlock", catalogId: updatedWarlock.id }, recovery: [{ on: "long", kind: "all" }],
+        }],
+      });
+
+      // Between import and Update: fixedUnlocks covers both arcanum choices so zero choices open before Update.
+      expect(pcAcquireChoices(updatedWarlock, { build: before, classId: WARLOCK, characterLevel: 12 }).map(c => c.key)).toEqual([]);
+      expect(pcUnlistedSpells(before, `class:${WARLOCK}`, updatedWarlock)).toEqual([]);
+
+      // On Update: Arcane Gate is adopted in place, preserving local ID and note, bound to its new limited group pool labeled "Arcane Gate".
+      const refreshed = refreshPcOrigin(before, `class:${WARLOCK}`, updatedWarlock)!;
+      expect(refreshed.classes[0].rules?.spellcasting?.fixedUnlocks).toBeUndefined();
+      expect(refreshed.classes[0].origin.choices).toEqual([
+        { key: "mystic-arcanum-6", selections: [{ key: "pick-1", label: "Arcane Gate", spellId: 601 }] },
+      ]);
+      const adoptedSpell = refreshed.spellSources[0].spells[0];
+      expect(adoptedSpell.id).toBe(oldSpellId);
+      expect(adoptedSpell.note).toBe("Portal pair");
+      expect(adoptedSpell.withSlot).toBe(false);
+      expect(adoptedSpell.binding).toMatchObject({ kind: "limited", per: "group", bucketId: "mystic-arcanum-6", withSlot: false });
+      expect(adoptedSpell.freeUsePoolId).toBe(adoptedSpell.binding?.kind === "limited" ? adoptedSpell.binding.poolId : undefined);
+      expect(refreshed.pools).toMatchObject([{ id: adoptedSpell.freeUsePoolId, label: "Arcane Gate" }]);
+      expect(refreshed.classes[0].origin.applied?.some(mark => mark.startsWith("effect.spell.fixed."))).toBe(false);
+      const afterPlan = resolveAcquirePlan(updatedWarlock, {
+        build: refreshed, classId: WARLOCK, characterLevel: 12, selections: refreshed.classes[0].origin.choices, answered: true,
+      });
+      expect(afterPlan.lines.filter(line => !line.alreadyPresent)).toEqual([]);
+      expect(validatePcBuild(refreshed)).toEqual([]);
+    });
   });
 });

@@ -819,13 +819,22 @@ describe("PC option import planning", () => {
         bookByLevel: [6, 2], allowLowerBookLevels: true, cantripsByLevel: [3, 3, 3, 4],
         ...(source === "PHB" ? { countFormula: { ability: "int", levelFactor: 1 } } : { countByLevel: [4, 5] }),
       });
-      expect(rules("Warlock", source)).toMatchObject({
+      const warlockRow = byName(plan.rows.filter(row => row.source === source), "Warlock", "class");
+      expect(warlockRow.content.metadata.spellcasting).toMatchObject({
         progression: "pact", preparation: source === "PHB" ? "known" : "prepared", countByLevel: [2, 3],
-        fixedUnlocks: [
-          { level: 11, spellLevel: 6, count: 1 }, { level: 13, spellLevel: 7, count: 1 },
-          { level: 15, spellLevel: 8, count: 1 }, { level: 17, spellLevel: 9, count: 1 },
-        ],
+        ...(source === "PHB" ? {
+          fixedUnlocks: [
+            { level: 11, spellLevel: 6, count: 1 }, { level: 13, spellLevel: 7, count: 1 },
+            { level: 15, spellLevel: 8, count: 1 }, { level: 17, spellLevel: 9, count: 1 },
+          ],
+        } : {}),
       });
+      if (source !== "PHB") {
+        expect(warlockRow.content.metadata.spellcasting?.fixedUnlocks).toBeUndefined();
+        expect(warlockRow.content.metadata.spellGroups).toContainEqual({ id: "mystic-arcanum", label: "Mystic Arcanum" });
+        expect(warlockRow.content.choices.filter(choice => choice.key.startsWith("mystic-arcanum-")).map(choice => choice.key))
+          .toEqual(["mystic-arcanum-6", "mystic-arcanum-7", "mystic-arcanum-8", "mystic-arcanum-9"]);
+      }
     }
     expect(rules("Partial", "HB")).toEqual({ progression: "full", preparation: "prepared", cantripsByLevel: [3, 3, 3, 4], countByLevel: [4] });
     expect(rules("Broken", "HB")).toEqual({ progression: "pact", preparation: "none" });
