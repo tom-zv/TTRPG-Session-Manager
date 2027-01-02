@@ -350,8 +350,9 @@ const REVIEWED_USES: Readonly<Record<string, PcCatalogResource[]>> = {
   "subclassFeature:manifest mind|wizard|phb|scribes|tce|6|tce": [
     use("manifest-mind", "Manifest Mind"), use("manifest-mind-spellcasting", "Manifest Mind Spellcasting", proficiency),
   ],
-  // VRGR: back after 1d4 Long Rests, which no rest rule says, so it is marked by hand.
+  // VRGR and TCE: back after 1d4 Long Rests, which no rest rule says, so each is marked by hand.
   "subclassFeature:necrotic husk|warlock|phb|undead|vrgr|10|vrgr": [use("necrotic-husk", "Necrotic Husk", once, [])],
+  "subclassFeature:limited wish|warlock|phb|genie|tce|14|tce": [use("limited-wish", "Limited Wish", once, [])],
   // XPHB and TCE: one shared rescue per Long Rest, whoever is saved.
   "optionalFeature:gift of the protectors|xphb": [use("gift-of-the-protectors", "Gift of the Protectors")],
   "optionalFeature:gift of the protectors|tce": [use("gift-of-the-protectors", "Gift of the Protectors")],

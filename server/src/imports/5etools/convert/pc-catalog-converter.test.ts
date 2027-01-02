@@ -3049,6 +3049,7 @@ describe("named counters and existing resource costs", () => {
       [...long, { on: "short", kind: "fixed", amount: 1, fromLevel: 14 }]]]],
     ["subclassFeature:manifest mind|wizard|phb|scribes|tce|6|tce", [["manifest-mind", fixed(1), long],
       ["manifest-mind-spellcasting", { kind: "formula", by: "proficiency", factor: 1 }, long]]],
+    ["subclassFeature:limited wish|warlock|phb|genie|tce|14|tce", [["limited-wish", fixed(1), []]]],
   ] as const)("%s gets its reviewed counters", (key, expected) => {
     const [kind, name, className, ...parts] = key.split(/[:|]/);
     const sub = kind === "subclassFeature";
