@@ -183,6 +183,22 @@ describe.skipIf(!existsSync(pinnedData))("one at a time", () => {
     expect(await t.lying()).toEqual([`${name}@2`]);
   });
 
+  test("a Paladin's new vow ends the one on the creature before, and its Undo gives that one back", async () => {
+    const t = await fight({ file: "paladin", subclass: "Vengeance|XPHB", spells: ["Bless"] }, 3), vow = "Vow of Enmity";
+    expect(await t.act(vow, [1])).toEqual(SUCCESS);
+    expect(await t.act(vow, [2])).toEqual(SUCCESS);
+    expect(await t.lying()).toEqual([`${vow}@2`]);
+    await t.turnBack();
+    expect(await t.lying()).toEqual([`${vow}@1`]);
+  });
+
+  test("a Monk's weapon has one bonus from ki, whichever was paid", async () => {
+    const t = await fight({ file: "monk", subclass: "Kensei|XGE", book: "PHB", spells: ["Bless"] }, 11);
+    expect(await t.act("Sharpen the Blade +3", [0])).toEqual(SUCCESS);
+    expect(await t.act("Sharpen the Blade +1", [0])).toEqual(SUCCESS);
+    expect((await t.effects()).applications.map(({ snapshot }) => snapshot.name)).toEqual(["Sharpen the Blade +1"]);
+  });
+
   test("one starry form runs at a time, the changed one included", async () => {
     const t = await fight({ file: "druid", subclass: "Stars|XPHB", spells: ["Guidance", "Guiding Bolt"] }, 10);
     const forms = async () => (await t.effects()).applications.map(({ snapshot }) => snapshot.name);

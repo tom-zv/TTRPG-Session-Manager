@@ -195,6 +195,7 @@ const use = object({
     ...["timing", "with", "effect", "concentration", "endsConcentration"].flatMap(field => when(value[field] === undefined, at(path, field), "The cast says this.")),
   ],
   ...when(value.single === undefined || value.effect !== undefined, at(path, "single"), "Without an effect there is none to end."),
+  ...when(value.single === undefined || value.onCast === undefined, at(path, "single"), "The cast says this."),
   ...when(!value.requiresBook || !!value.requiresFeature, at(path, "requiresBook"), "Name the required feature too."),
   ...value.with === undefined ? [] : extraAlone(value, path), ...value.casts === undefined ? [] : castAlone(value, path),
   ...(["replaces", "with"] as const).flatMap(field => when(value[field] !== value.key, at(path, field), "Name another use."))]);

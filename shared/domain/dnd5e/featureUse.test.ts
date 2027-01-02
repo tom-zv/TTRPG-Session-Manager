@@ -138,6 +138,7 @@ test("a use can be one at a time by a name, which needs an effect and is never a
   expect(paths({ ...blessing, single: "A Blessing" })).toEqual(["uses.0.single"]);
   expect(paths({ ...blessing, with: "turn" })).toEqual(["uses.0.single"]);
   expect(paths({ ...heal, single: "blessing" })).toEqual(["uses.0.single"]);
+  expect(paths({ ...blessing, steps: [], onCast: "huntersMark" })).toContain("uses.0.single");
 });
 
 test("a use that casts a chosen spell leaves everything that happens to it, and keeps its limits beside it", () => {

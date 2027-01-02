@@ -123,10 +123,10 @@ export const druid: ClassUses = {
     effect: { duration: minutes(10), endsWithoutTempHp: true, ...change(extra("1d6", "necrotic", { with: ["meleeWeapon"], reach: "melee" })), ...remind("Halo of Spores rolls its die twice. Ends when you use Wild Shape again.") },
   }],
   "subclassFeature:spreading spores|druid|phb|spores|tce|10|tce": [{
-    key: "cube", name: "Spreading Spores", timing: "bonus action", note: "Only while Symbiotic Entity is active, whose second die is counted in. A 10-foot cube up to 30 feet away.",
+    key: "cube", name: "Spreading Spores", timing: "bonus action", single: "spreading-spores", note: "Only while Symbiotic Entity is active, whose second die is counted in. A 10-foot cube up to 30 feet away.",
     steps: [onSelf, { when: ["enters", "targetTurnStart"], targets: { who: "creatures", count: null }, test: { kind: "save", ability: "con" },
       results: [{ on: "landed", kind: "damage", damageTypes: ["necrotic"], amount: { printed: true } }] }],
-    effect: { duration: minutes(1), ...remind("Damages each creature once a turn at most. No Halo of Spores Reaction meanwhile. Ends with Symbiotic Entity, or when you make a new cube.") },
+    effect: { duration: minutes(1), ...remind("Damages each creature once a turn at most. No Halo of Spores Reaction meanwhile. Ends with Symbiotic Entity.") },
   }],
 
   // A 2024 Druid's sheet calls the spirit too, with its Hit Points, and takes the same price.

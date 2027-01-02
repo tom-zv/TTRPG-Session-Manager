@@ -50,6 +50,7 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
     ["an outcome of the client's own", event("effect", { type: "noDamage", dueId: 4, recipientIds: [2], outcome: "hit" })],
   ] },
   { type: "damage timing", valid: event("effect", { type: "edit", applicationId: 1, revision: 1, overrides: { damageTiming: null } }), invalid: [
+    ["what its source has one of at a time", event("effect", { type: "edit", applicationId: 1, revision: 1, single: "blessing", overrides: { damageTiming: null } })],
     ["an unknown boundary", event("effect", { type: "edit", applicationId: 1, revision: 1, overrides: { damageTiming: { anchor: "source", boundary: "middle" } } })],
     ["one recipient's own timing", event("effect", { type: "recipient", applicationId: 1, revision: 1, recipientId: 2, overrides: { damageTiming: null } })],
   ] },

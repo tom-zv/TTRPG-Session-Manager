@@ -202,8 +202,10 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     const useOfThis = extra === undefined ? useId() : undefined;
     const single = effect.kind === "own" && extra === undefined ? use.single : undefined;
     // Only now that the next one takes hold. What this use left itself stays.
-    if (single !== undefined) for (const { id: applicationId, revision } of earlierSingle(now, caster, single).filter(app => !left.includes(app.id))) {
-      run(board.effect({ type: "remove", applicationId, revision }));
+    if (single !== undefined) for (const { id: applicationId } of earlierSingle(now, caster, single).filter(app => !left.includes(app.id))) {
+      // One may have gone with another that it followed.
+      const current = effectsNow().applications.find(app => app.id === applicationId);
+      if (current) run(board.effect({ type: "remove", applicationId, revision: current.revision }));
     }
     const swaps = replacing && !!preset.concentration && !follows;
     const apply = (reached: typeof targets, endsWith?: number) => run(board.effect({ type: "apply", source: caster, ...applied, ...(active && { active }), ...(single !== undefined && { single }),

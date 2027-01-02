@@ -83,9 +83,9 @@ export const rogue: ClassUses = {
   "subclassFeature:rend mind|rogue|phb|soulknife|tce|17|tce": [rendMind],
 
   "subclassFeature:insightful fighting|rogue|phb|inquisitive|xge|3|xge": [{
-    key: "insightful", name: "Insightful Fighting", timing: "bonus action", note: "Once your Insight has beaten the Deception of somebody you see who is not Incapacitated.",
+    key: "insightful", name: "Insightful Fighting", timing: "bonus action", single: "insightful-fighting", note: "Once your Insight has beaten the Deception of somebody you see who is not Incapacitated.",
     steps: [gives(one, effect)],
-    effect: { duration: minutes(1), ...remind("The Rogue's Sneak Attack needs no Advantage against it, but still no Disadvantage. Ends once this works on another creature.") },
+    effect: { duration: minutes(1), ...remind("The Rogue's Sneak Attack needs no Advantage against it, but still no Disadvantage.") },
   }],
   "subclassFeature:ambush master|rogue|phb|scout|xge|13|xge": [{
     key: "ambush", name: "Ambush Master", note: "The first creature you hit in the first round of a fight.",

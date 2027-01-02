@@ -70,7 +70,7 @@ const baitAndSwitch = maneuver("bait", "Bait and Switch", [gives(one, effect)], 
   effect: { duration: YOUR_TURN, ...change(ac({ ask: "the Superiority Die" })) } });
 
 /** One Arcane Shot a turn, whichever it is. */
-const arcane = (hit: string) => (key: string, name: string, steps: UseStep[], more: Pick<FeatureUse, "note" | "effect"> = {}): FeatureUse =>
+const arcane = (hit: string) => (key: string, name: string, steps: UseStep[], more: Pick<FeatureUse, "note" | "effect" | "single"> = {}): FeatureUse =>
   ({ key, name, cost: { pool: "arcane-shot", amount: 1 }, limit: "turn", limitName: "Arcane Shot", ...more, note: `${hit} One Arcane Shot a turn.${more.note ? ` ${more.note}` : ""}`, steps });
 const arrow = arcane("On a hit with an arrow from a shortbow or longbow in your Attack action.");
 const shot = arcane("When a ranged attack with an Ammunition weapon hits and deals damage.");
@@ -256,8 +256,8 @@ export const fighter: ClassUses = {
   "optionalFeature:grasping arrow|xge": [arrow("grasping", "Grasping Arrow", [
     { targets: one, test: null, results: [hurts("poison"), { on: "always", ...effect }] },
     { when: ["trigger"], ...gives({ who: "affected" }, { kind: "damage", damageTypes: ["slashing"], amount: printed }) },
-  ], { effect: { duration: minutes(1), ...change(pace(-10)), reminders: [
-    { context: "active", text: "The first time on each turn that it moves without teleporting it takes the Slashing damage. Ends when the archer uses this option again." },
+  ], { single: "grasping-arrow", effect: { duration: minutes(1), ...change(pace(-10)), reminders: [
+    { context: "active", text: "The first time on each turn that it moves without teleporting it takes the Slashing damage." },
     { context: "active", text: "An action of it or of anybody who reaches it: Strength (Athletics) against the Arcane Shot DC to end this." }] } })],
   "optionalFeature:shadow arrow|xge": [arrow("shadow", "Shadow Arrow", [pierced("psychic", "wis")], { effect: { duration: YOUR_TURN, ...remind("Sees nothing farther than 5 feet away.") } })],
   "optionalFeature:banishing shot|au": [shot("banishing", "Banishing Shot", [pierced("psychic", "cha")], { effect: banished })],

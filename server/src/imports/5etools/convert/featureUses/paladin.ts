@@ -87,8 +87,8 @@ export const paladin: ClassUses = {
   "classFeature:cleansing touch|paladin|phb|14|phb": [{ key: "cleanse", name: "Cleansing Touch", ...own("cleansing-touch", "action"),
     note: "Only one effect, and only a spell, on yourself or on somebody willing.", steps: [always(one, { on: "always", kind: "end" })] }],
 
-  "subclassFeature:sacred weapon|paladin|xphb|devotion|xphb|3|xphb": [{ key: "weapon", name: "Sacred Weapon", cost, note: "As you take the Attack action, on a Melee weapon you hold.", steps: [onSelf],
-    effect: { duration: minutes(10), ...change(sacred), ...remind("Its hits can deal Radiant damage. Bright Light for 20 feet and Dim Light for 20 more. Ends on another use or when you no longer carry it.") } }],
+  "subclassFeature:sacred weapon|paladin|xphb|devotion|xphb|3|xphb": [{ key: "weapon", name: "Sacred Weapon", single: "sacred-weapon", cost, note: "As you take the Attack action, on a Melee weapon you hold.", steps: [onSelf],
+    effect: { duration: minutes(10), ...change(sacred), ...remind("Its hits can deal Radiant damage. Bright Light for 20 feet and Dim Light for 20 more. Ends when you no longer carry it.") } }],
   "subclassFeature:sacred weapon|paladin|phb|devotion|phb|3|phb": [{ key: "weapon", name: "Sacred Weapon", ...channel, note: "On a weapon you hold.", steps: [onSelf],
     effect: { duration: minutes(1), ...change(sacred), ...remind("The weapon is magical. Bright light for 20 feet and dim light for 20 more. Ends when you no longer hold or carry it, or fall unconscious.") } }],
   "subclassFeature:turn the unholy|paladin|phb|devotion|phb|3|phb": [turn("turn-unholy", "Turn the Unholy", ["fiend", "undead"], "Every fiend and undead within 30 feet that sees or hears you.", TURNED)],
@@ -119,8 +119,8 @@ export const paladin: ClassUses = {
   "subclassFeature:elder champion|paladin|phb|ancients|phb|20|phb": [olderForm("elder-champion", "Elder Champion", 1,
     "Enemies within 10 feet have disadvantage on saves against your paladin spells and Channel Divinity. You can cast paladin spells of 1 action as a bonus action.", { steps: [mendsTen] })],
 
-  "subclassFeature:vow of enmity|paladin|xphb|vengeance|xphb|3|xphb": [{ key: "vow", name: "Vow of Enmity", cost, note: "As you take the Attack action, against somebody you see within 30 feet.", steps: [always(one, leaves)],
-    effect: { duration: minutes(1), ...remind("The Paladin's attack rolls against it have Advantage. At 0 HP the vow can go to another creature within 30 feet, for the time that is left. Ends on another use.") } }],
+  "subclassFeature:vow of enmity|paladin|xphb|vengeance|xphb|3|xphb": [{ key: "vow", name: "Vow of Enmity", single: "vow-of-enmity", cost, note: "As you take the Attack action, against somebody you see within 30 feet.", steps: [always(one, leaves)],
+    effect: { duration: minutes(1), ...remind("The Paladin's attack rolls against it have Advantage. At 0 HP the vow can go to another creature within 30 feet, for the time that is left.") } }],
   "subclassFeature:vow of enmity|paladin|phb|vengeance|phb|3|phb": [{ key: "vow", name: "Vow of Enmity", ...swiftly, note: "Somebody you see within 10 feet.", steps: [always(one, leaves)],
     effect: { duration: minutes(1), ...remind("The Paladin's attack rolls against it have advantage. Ends when it drops to 0 HP or falls unconscious.") } }],
   "subclassFeature:abjure enemy|paladin|phb|vengeance|phb|3|phb": [{ key: "abjure-enemy", name: "Abjure Enemy", ...channel,

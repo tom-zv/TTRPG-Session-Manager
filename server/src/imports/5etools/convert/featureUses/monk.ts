@@ -208,8 +208,8 @@ export const monk: ClassUses = {
     effect: { duration: next("source", "start"), ...whileAble, ...change(ac(2)), ...remind("Only while you hold the Kensei weapon.") } }],
   // As many ki as the bonus.
   "subclassFeature:sharpen the blade|monk|phb|kensei|xge|11|xge": [1, 2, 3].map((bonus): FeatureUse => ({
-    key: `sharpen-${bonus}`, name: `Sharpen the Blade +${bonus}`, timing: "bonus action", ...ki(bonus), note: "Not for a magic weapon that already has a bonus.",
-    steps: [onSelf], effect: { duration: minutes(1), ...change(...enchanted(bonus)), ...remind("Using this again ends it.") } })),
+    key: `sharpen-${bonus}`, name: `Sharpen the Blade +${bonus}`, timing: "bonus action", ...ki(bonus), single: "sharpen-the-blade", note: "Not for a magic weapon that already has a bonus.",
+    steps: [onSelf], effect: { duration: minutes(1), ...change(...enchanted(bonus)) } })),
 
   "subclassFeature:searing sunburst|monk|phb|sun soul|xge|11|xge": [{ key: "sunburst", name: "Searing Sunburst", timing: "action",
     note: "Within 20 feet of a point up to 150 feet away. Up to 3 ki, marked on the sheet, add 2d6 each. No save is needed behind opaque total cover.",

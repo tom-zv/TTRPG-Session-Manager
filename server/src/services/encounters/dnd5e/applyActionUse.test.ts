@@ -30,14 +30,16 @@ function caster() {
     ran.push(change.type);
     return step({ type: "effectChange", values: effectReplay(state.effects!, next, change)! });
   };
-  function cast(holds = true) {
+  /** `single`: it also leaves a second effect, which follows the one concentrated on. */
+  function cast(holds = true, single?: string) {
     const name = "Blood Tide";
-    const use = { name, rules, concentration: true, command: null, spends: null, level: 2, castLevel: 2, characterLevel: 5, modifier: 3,
+    const printed = single ? { ...rules, steps: [...rules.steps, ...rules.steps] } : rules;
+    const use = { name, rules: printed, ...(single && { single }), concentration: true, command: null, spends: null, level: 2, castLevel: 2, characterLevel: 5, modifier: 3,
       owner: { kind: "spell", name, id: 7, revision: 1, source: "homebrew", origin: "homebrew", school: "necromancy", concentration: true } } as unknown as BoundUse;
     const held = heldConcentration(state.effects!, 1);
     const intent = { runId: "run", actor, source: { kind: "spell", sourceId: "s", entryId: "v", spell: { id: 7, revision: 1 } }, payment: { kind: "none" },
-      rows: [{ target: actor, step: 0 }], totals: [], effect: { kind: "own" }, added: [], ...(held.applications.length && { replaces: held }) } as unknown as UseIntent;
-    const resolved = resolveUse(rules, intent);
+      rows: printed.steps.map((_, index) => ({ target: actor, step: index })), totals: [], effect: { kind: "own" }, added: [], ...(held.applications.length && { replaces: held }) } as unknown as UseIntent;
+    const resolved = resolveUse(printed, intent);
     if (!resolved.ok) throw new Error(resolved.message);
     const steps = holds ? resolved.steps : resolved.steps.map(row => ({ ...row, rows: row.rows.map(target => ({ ...target, effects: [] })) }));
     const request = { useId: crypto.randomUUID(), controllerRevision: 1, intent };
@@ -67,4 +69,12 @@ test("the earlier effect still ends when nothing takes its place", () => {
   expect(hp()).toEqual([75, 75]);
   expect(running()).toBe(0);
   expect(ran).toEqual(["apply", "endConcentration"]);
+});
+
+test("of a use that is one at a time the earlier effects end once, also where one goes with the other", () => {
+  const { cast, running } = caster();
+  cast(true, "tide");
+  expect(running()).toBe(2);
+  cast(true, "tide");
+  expect(running()).toBe(2);
 });
