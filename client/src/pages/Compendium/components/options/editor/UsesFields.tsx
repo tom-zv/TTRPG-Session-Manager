@@ -160,6 +160,10 @@ function UseFields({ use }: { use: FeatureUse }) {
         <LiveToggle id={`${id}.limit`} label={`${name} can be used once per turn`} text="once" pressed={use.limit === "turn"}
           onToggle={on => change(withField(use, "limit", on ? "turn" : undefined))} />
       </Line>
+      <Line label="One at a time">
+        <LiveSpecField spec={textField(lens, "single", { id: `${id}.single`, label: `${name} is one at a time as`, placeholder: "none" }, { max: LIMITS.key })} />
+        <span className={styles.hint}>A name in lower-case words joined by hyphens. Its effect ends the user’s earlier one of the same name.</span>
+      </Line>
       <Line label="Requires feature">
         <LiveSpecField spec={textField(lens, "requiresFeature", { id: `${id}.requiresFeature`, label: `${name} requires feature`,
           placeholder: "none" }, { max: LIMITS.name })} />

@@ -8,6 +8,7 @@ import { STAT_CHANGE_LIMITS } from "shared/domain/dnd5e/statChange.js";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { unmetText } from "shared/domain/dnd5e/useRulesText.js";
 import { sameJson } from "shared/domain/sameJson.js";
+import { earlierSingle } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { heldConcentration, recipientEffect, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { ownerBehind } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { quickenedWarning, spellTurn, QUICKENED, inThisTurn, metKind, isSpent, spendChoice, spendSeen, spendStatus, spentOn, spentText, TURN_SLOT } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
@@ -274,6 +275,8 @@ export function useForm(props: FormProps) {
     const left = effectOf(bound, variant, extra < 0 ? undefined : extra);
     return !!left && isForWeapon(left);
   });
+  // The other one on a creature out of sight would tell a player of it, so only the GM reads whom it leaves.
+  const earlier = scale.single === undefined ? [] : earlierSingle(board.effects, actor.instanceId, scale.single);
   const filledIn = answersOf(use, { rules, scale, steps, effect, outcomeOf: markOf, extrasFor, asksWeapon, endsFor, memberOf: id => { const member = memberOf(id); return member && copyOf(member); } });
 
   const endsHeld = scale.concentration || !!scale.endsConcentration;
@@ -492,6 +495,8 @@ export function useForm(props: FormProps) {
     ends: holds && (replacedHold(board, actor.instanceId)?.description
       ?? ([...unique(holds.applications.flatMap(({ id }) => board.effects!.applications.filter(held => held.id === id).map(held => shownSpellName(board.viewer, board.members, held)))),
         ...(holds.manual ? ["the current concentration"] : [])].join(" and "))),
+    endsEarlier: lands && earlier.length > 0 ? `Ends your earlier ${[unique(earlier.map(app => shownSpellName(board.viewer, board.members, app))).join(" and "),
+      isGm && unique(earlier.flatMap(app => app.recipients.map(row => nameOf(row.instanceId)))).join(", ")].filter(Boolean).join(" on ")}` : undefined,
     addedIndex: addedStep(rules),
     problem: problem ?? (refusedAt === undefined ? stored.refused : undefined), refusedAt, memberOf, nameOf, rowsAt, outcome, markOf, dealsOn, hitsOn, attackOn, attackAt, extrasFor, asksWeapon, isSpell, answerMoved, endsMoved, paymentIssue, holdMoved, raises, fits, limitOf: (step: number) => targetLimit(rules.steps[step], scale),
     mayMark: (row: RowDraft) => isGm || playerMaySend(rules, { ...intent, rows: [{ step: row.step, target: copyOf(actor), outcome: "landed" }] }),

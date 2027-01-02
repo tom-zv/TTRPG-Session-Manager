@@ -133,7 +133,7 @@ export const ranger: ClassUses = {
 
   // Monster Slayer
   "subclassFeature:slayer's prey|ranger|phb|monster slayer|xge|3|xge": [{
-    key: "slayers-prey", name: "Slayer's Prey", timing: "bonus action", note: "A creature you see within 60 feet. End the one on an earlier target.",
+    key: "slayers-prey", name: "Slayer's Prey", timing: "bonus action", single: "slayers-prey", note: "A creature you see within 60 feet.",
     steps: [gives(one, effect)],
     effect: { duration: manual, ...change(extra("1d6", undefined, { of: "caster", with: WEAPON, when: "on the first hit each turn" })), ...remind("Until the Ranger's next rest.") },
   }],

@@ -13,9 +13,9 @@ export const one: UseTargets = { who: "creatures", count: { base: 1 } };
 export const LEVEL: Amount = { plus: [{ of: "classLevel" }] };
 export const HALF_LEVEL: Amount = { plus: [{ of: "classLevel", times: 0.5 }] };
 
-/** Two minds that speak with each other. */
+/** Two minds that speak with each other. The next one ends it. */
 export const bond = (key: string, name: string, user: string, more: Partial<NonNullable<FeatureUse["effect"]>> = {}): FeatureUse => ({
-  key, name, timing: "bonus action", note: "A creature you see within 30 feet. An earlier bond ends.",
+  key, name, timing: "bonus action", single: key, note: "A creature you see within 30 feet.",
   steps: [{ targets: one, test: null, results: [{ on: "always", kind: "effect" }] }],
   effect: { duration: manual, ...remind(`Speaks telepathically with the ${user}, in a language the other knows, within as many miles as the ${user}'s Charisma modifier and at least 1. Lasts as many minutes as the ${user} level.`), ...more },
 });

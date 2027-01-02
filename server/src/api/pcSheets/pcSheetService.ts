@@ -72,7 +72,7 @@ import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applica
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { holdsMark, markCopy } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
-import { briefSpell, earlierBrief } from "src/services/encounters/dnd5e/briefCasts.js";
+import { briefSpell, earlierBrief } from "src/services/encounters/dnd5e/oneAtATime.js";
 import { readLivePc } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import { huntersMarks } from "./pcRangerMarkModel.js";
 import { readCompanionBeast } from "./pcRangerBeastModel.js";

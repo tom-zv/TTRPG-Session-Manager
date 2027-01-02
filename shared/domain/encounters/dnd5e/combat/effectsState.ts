@@ -94,8 +94,14 @@ export interface EffectApplication {
   endsWith?: number;
   /** The first effect of the use that left this one too, at once or by a later step. Absent for that first one. */
   useId?: number;
+  /** What its source has one of at a time. The next use with this name ends it. Absent on one from before that was kept. */
+  readonly single?: string;
   recipients: EffectRecipient[];
 }
+
+/** What the next use with this name ends, for its user alone. */
+export const earlierSingle = (effects: EffectsState | undefined, user: number, name: string) =>
+  (effects?.applications ?? []).filter(({ source, single }) => source === user && single === name);
 
 /** With the application, recipient, boundary and rule this identifies a save across a new forecast,
  * whose allocated IDs can move. */

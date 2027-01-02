@@ -136,5 +136,5 @@ export async function castFight(app: CastWorld) {
     if (!correction?.ok) throw new Error(`no Undo: ${JSON.stringify(correction)}`);
     expect(await board.send([{ type: "history", values: correction.preview }], correction.preview.version, gm)).toEqual({ success: true });
   };
-  return { ...board, members, spell, effects, held, bound, use, cast, feature, castBy, sheetCast, marks, lying, standing, rewind, end, turnBack };
+  return { ...board, members, journal, spell, effects, held, bound, use, cast, feature, castBy, sheetCast, marks, lying, standing, rewind, end, turnBack };
 }

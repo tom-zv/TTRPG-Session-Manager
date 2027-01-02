@@ -124,8 +124,8 @@ const oldPathToGrave = (): FeatureUse[] => [{
 // ─── The rest ─────────────────────────────────────────────────────────────────
 
 const bond = (key: string, range: number, more: Pick<FeatureUse, "replaces"> = {}): FeatureUse => ({
-  key, name: "Emboldening Bond", ...own("emboldening-bond", "action"), ...more,
-  note: "Willing creatures within 30 feet, you too, as many as your Proficiency Bonus. An earlier bond ends.",
+  key, name: "Emboldening Bond", ...own("emboldening-bond", "action"), ...more, single: "emboldening-bond",
+  note: "Willing creatures within 30 feet, you too, as many as your Proficiency Bonus.",
   steps: [gives(some, effect)],
   effect: { duration: minutes(10), ...change(
     toHit("1d4", { when: `once a turn, with another of the bond within ${range} feet` }),
@@ -134,7 +134,7 @@ const bond = (key: string, range: number, more: Pick<FeatureUse, "replaces"> = {
 });
 
 const blessing = (note: string, duration: EffectDuration): FeatureUse[] => [{
-  key: "blessing", name: "Blessing of the Trickster", timing: "action", note: `${note} An earlier blessing ends.`,
+  key: "blessing", name: "Blessing of the Trickster", timing: "action", single: "blessing", note,
   steps: [gives(one, effect)], effect: { duration, ...remind("Advantage on Dexterity (Stealth) checks.") },
 }];
 

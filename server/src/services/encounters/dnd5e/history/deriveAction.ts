@@ -22,7 +22,7 @@ import { controlsEntity, isInPlay } from "shared/domain/encounters/dnd5e/view.js
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { PreparedDamage } from "../damageRequest.js";
-import { briefKey, changedBriefs } from "../briefCasts.js";
+import { briefKey, changedSingles } from "../oneAtATime.js";
 import { deathCauses } from "../death.js";
 import { changedIds, effectDelta, spendsReaction, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import { movingSpell } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
@@ -769,7 +769,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     if (before.effects !== state.effects) {
       observeMaximums(state.entityStates, before.effects, state.effects, read, write);
       observeParts(before.effects, state.effects, read, write);
-      for (const key of changedBriefs(before.effects, state.effects)) write.add(key);
+      for (const key of changedSingles(before.effects, state.effects)) write.add(key);
     }
     const opens = opensTurn(event, before, rosterState(state));
     if (opens) read.add("settings:automation");

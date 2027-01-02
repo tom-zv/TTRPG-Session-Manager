@@ -59,6 +59,8 @@ export interface BoundUse extends UseScale {
   brief?: true;
   /** For replacement and history only. The locked grant can know this even if the viewer cannot. */
   briefSpellId?: number;
+  /** What its user has one of at a time. Once it leaves its effect, the one before ends. */
+  single?: string;
   /** Null when nothing is taken: a creature's action, a later step, or one marked before. */
   command: PcSheetCommand | null;
   /** The spell that `command` casts where the sheet does not have it. */
@@ -402,7 +404,7 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
   return { ok: true, use: {
     name: use.name, rules, command, ...numbers, owner, ...(lent && { lent }),
     level: 0, castLevel: main.slotLevel ?? 0, characterLevel: sheet.calculated.level, modifier: 0, concentration: owner.concentration,
-    spends: marked ? null : spends, ...(use.endsConcentration && { endsConcentration: true }),
+    spends: marked ? null : spends, ...(use.endsConcentration && { endsConcentration: true }), ...(use.single !== undefined && { single: use.single }),
     ...(use.limit && !marked && { limit: use.limitName ?? use.name }), ...(use.cost?.per && { cost: use.cost }),
     ...(chosen && { ...chosen.cast, rules }),
   } };

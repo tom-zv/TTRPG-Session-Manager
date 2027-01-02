@@ -33,8 +33,8 @@ const endOfStars = (older: boolean): Pick<DruidEffect, "endsWhen"> => ({ endsWhe
 const starForms = (older: boolean, full: boolean): FeatureUse[] => (Object.keys(SIGNS) as Sign[]).map(sign => {
   const { name, text, step } = SIGNS[sign];
   return {
-    key: `star-${sign}${full ? "-14" : ""}`, name: `Starry Form: ${name}`, timing: "bonus action", ...wildShape(1), ...(full && { replaces: `star-${sign}` }),
-    note: sign === "archer" ? "The first arrow flies at once, at one creature within 60 feet. End an earlier form." : "End an earlier form.",
+    key: `star-${sign}${full ? "-14" : ""}`, name: `Starry Form: ${name}`, timing: "bonus action", ...wildShape(1), ...(full && { replaces: `star-${sign}` }), single: "starry-form",
+    ...(sign === "archer" && { note: "The first arrow flies at once, at one creature within 60 feet." }),
     steps: [onSelf, ...step ? [step(true)] : []],
     effect: { duration: minutes(10), ...endOfStars(older), ...remind(text),
       ...(sign === "dragon" ? defend(full ? { resist: WEAPON_DAMAGE } : {}, { ...grantSpeed("fly", 20, true), ...(!full && { when: "Druid level 10+" }) })
@@ -42,9 +42,9 @@ const starForms = (older: boolean, full: boolean): FeatureUse[] => (Object.keys(
   };
 });
 const twinkling = (older: boolean, full: boolean): FeatureUse => ({
-  key: full ? "twinkle-14" : "twinkle", name: "Twinkling Constellations", ...(full && { replaces: "twinkle" }),
-  note: "At the start of your turn in Starry Form. Choose the running form as what ends. Its 10 minutes go on, so this may end sooner than it says.",
-  steps: [{ ...onSelf, results: [{ on: "always", kind: "end" }, ...onSelf.results] }, SIGNS.archer.step!(false), SIGNS.chalice.step!(false)],
+  key: full ? "twinkle-14" : "twinkle", name: "Twinkling Constellations", ...(full && { replaces: "twinkle" }), single: "starry-form",
+  note: "At the start of your turn in Starry Form. This one takes the place of the running form. Its 10 minutes go on, so this may end sooner than it says.",
+  steps: [onSelf, SIGNS.archer.step!(false), SIGNS.chalice.step!(false)],
   effect: { duration: minutes(10), ...(full && defend({ resist: WEAPON_DAMAGE })), ...endOfStars(older),
     variants: (Object.keys(SIGNS) as Sign[]).map(sign => ({ key: sign, name: SIGNS[sign].name, rules: { ...remind(SIGNS[sign].text), ...(sign === "dragon" && defend(full ? { resist: WEAPON_DAMAGE } : {}, grantSpeed("fly", 20, true))) } })) },
 });

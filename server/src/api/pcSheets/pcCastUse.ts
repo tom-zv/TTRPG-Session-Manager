@@ -11,7 +11,7 @@ import { markCopy, markEffect } from "shared/domain/encounters/dnd5e/pcRangerMar
 import { FOE_SLAYER_LEVEL, hasFoeSlayer } from "shared/domain/encounters/dnd5e/pcRangerFocus.js";
 import { LEVELLED_CAST, slotMark, type TurnKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
-import { briefSpell, earlierBrief } from "src/services/encounters/dnd5e/briefCasts.js";
+import { briefSpell, earlierBrief } from "src/services/encounters/dnd5e/oneAtATime.js";
 import { itemPayment } from "./itemPayments.js";
 import { publicRecall, reactionCast } from "./pcReactionCast.js";
 import { reactionPayment, type PaidReaction } from "./pcReactionUse.js";

@@ -132,6 +132,14 @@ test("its effect can be held by concentration, which an extra leaves to the use 
   expect(paths({ ...held, with: "turn" })).toEqual(["uses.0.concentration"]);
 });
 
+test("a use can be one at a time by a name, which needs an effect and is never an extra's", () => {
+  const blessing = { key: "blessing", name: "Blessing", single: "blessing", steps: leaves.steps, effect: { duration: { kind: "manual" } } } satisfies FeatureUse;
+  expect([paths(blessing), termsOfUse(blessing)]).toEqual([[], ["one at a time"]]);
+  expect(paths({ ...blessing, single: "A Blessing" })).toEqual(["uses.0.single"]);
+  expect(paths({ ...blessing, with: "turn" })).toEqual(["uses.0.single"]);
+  expect(paths({ ...heal, single: "blessing" })).toEqual(["uses.0.single"]);
+});
+
 test("a use that casts a chosen spell leaves everything that happens to it, and keeps its limits beside it", () => {
   const plea = { key: "plea", name: "Plea", timing: "action", cost: { pool: "plea", amount: 1 }, steps: [], casts: { upTo: 5, noReaction: true, also: ["Wish"], terms: { noMaterials: true } } } satisfies FeatureUse;
   expect(paths(plea)).toEqual([]);

@@ -3,7 +3,7 @@ import type { RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/da
 import type { EffectContext } from "shared/DTO/effects/types.js";
 import { endsWhole, heldConcentration, keptOff, projectEffects, spellRiders, type EffectChange, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { metKind } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
-import { useOf, type EffectsState, type SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { earlierSingle, useOf, type EffectsState, type SpellRider } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { noticeOf } from "shared/domain/encounters/dnd5e/combat/followUps.js";
 import { fullHpNow, hitPointCandidates } from "shared/domain/encounters/dnd5e/combat/hitPointsNow.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
@@ -17,10 +17,10 @@ import type { TypedAmount, UseActionRequest } from "shared/domain/encounters/dnd
 import { originOf, ownApplication, type Application } from "src/api/compendium/effects/spellApplication.js";
 import { ConflictError } from "src/api/HttpErrors.js";
 import { prepareDamageRequest, type PreparedDamage } from "./damageRequest.js";
-import { earlierBrief } from "./briefCasts.js";
 import { isDead } from "./death.js";
 import type { NewAction } from "./history/actionRecord.js";
 import { isDeathWard, restingOn } from "./history/dependencyKeys.js";
+import { earlierBrief } from "./oneAtATime.js";
 import type { readConditionImmunities } from "./damageDefenses.js";
 
 /** The executor's own steps. Each runs with all its consequences before the next one starts. */
@@ -200,8 +200,13 @@ export function applyActionUse(plan: UsePlan, board: UseBoard): DnD5eEncounterEv
     const dc = dcAt(use, step);
     const next = now.nextId;
     const useOfThis = extra === undefined ? useId() : undefined;
+    const single = effect.kind === "own" && extra === undefined ? use.single : undefined;
+    // Only now that the next one takes hold. What this use left itself stays.
+    if (single !== undefined) for (const { id: applicationId, revision } of earlierSingle(now, caster, single).filter(app => !left.includes(app.id))) {
+      run(board.effect({ type: "remove", applicationId, revision }));
+    }
     const swaps = replacing && !!preset.concentration && !follows;
-    const apply = (reached: typeof targets, endsWith?: number) => run(board.effect({ type: "apply", source: caster, ...applied, ...(active && { active }),
+    const apply = (reached: typeof targets, endsWith?: number) => run(board.effect({ type: "apply", source: caster, ...applied, ...(active && { active }), ...(single !== undefined && { single }),
       ...(use.heightened && { heightened: use.heightened }), targets: reached, ...(swaps && { concentration: "replace" as const }), ...(endsWith !== undefined && { endsWith }), ...(useOfThis !== undefined && { useId: useOfThis }),
       ...(follows && { overrides: { concentration: false,
         ...(holds && { endsWhen: [...new Set([...preset.endsWhen ?? [], "sourceConcentrationEnds" as const])] }) } }),

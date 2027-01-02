@@ -604,6 +604,17 @@ const one = { who: "creatures", count: { base: 1 } } as const;
 const touch = (key: string, conditions: ("poisoned" | "blinded")[]): FeatureUse => ({ key, name: "Touch", timing: "bonus action", cost: { pool: "breath", per: { hp: 1, condition: 1 } },
   steps: [{ targets: one, test: null, results: [{ on: "always", kind: "heal", amount: "byHand" }, { on: "always", kind: "end", conditions }] }] });
 
+test.each([["phone", "Blessing", "Ends your earlier Blessing"], ["gm", "Blessing", "Ends your earlier Blessing on Orc"], ["phone", "Ward", undefined]] as const)(
+  "one at a time: the form says that the earlier one ends, and only the GM's names whom it leaves (%s, %s)", async (seat, name, line) => {
+    const blessing = (key: string, name: string, single: string): FeatureUse => ({ key, name, single, steps: [{ targets: one, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } });
+    table.sheet = trained([blessing("blessing", "Blessing", "blessing"), blessing("ward", "Ward", "ward")]);
+    board("Blessing", 0, { single: "blessing" });
+    const { user } = open(seat);
+    const form = await useSpell(user, name, seat);
+    await form.findByRole("button", { name: "Apply" });
+    expect(form.queryByText(/Ends your earlier/)?.textContent).toBe(line);
+  });
+
 test("a price follows from what is entered, stands in the form, and is not sent above what the counter holds", async () => {
   table.sheet = trained([touch("touch", ["poisoned"]), { ...touch("touch-2", ["poisoned", "blinded"]), replaces: "touch" }]);
   board(undefined, 0, { conditions: ["poisoned", "blinded"] });

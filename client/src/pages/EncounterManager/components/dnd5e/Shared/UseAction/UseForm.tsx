@@ -119,6 +119,7 @@ function Leaves({ form }: { form: Form }) {
         {choice.variants.map(({ key, name }, index) => <option key={key} value={index}>{name}</option>)}
       </select>}
     </div>)}
+    {form.endsEarlier && <p className={s.hint}>{form.endsEarlier}</p>}
     {(scale.concentration || ends || form.holdMoved) && <p className={ends || form.holdMoved ? s.warn : s.hint} role={form.holdMoved ? "alert" : undefined}>
       {form.holdMoved && "Changed since this was filled in · "}{[scale.concentration && "Concentration", ends && `ends ${ends}`].filter(Boolean).join(" · ")}
       {form.holdMoved && <> <Button size="sm" variant="ghost" onClick={form.confirmHold}>Go on with this</Button></>}</p>}

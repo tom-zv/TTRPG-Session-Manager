@@ -31,7 +31,7 @@ const REVELATION: FeatureUse[] = [{
 }];
 
 const BASTION: FeatureUse[] = [{
-  key: "bastion", name: "Bastion of Law", timing: "action", note: "You or somebody you see within 30 feet. Take 1 to 5 Sorcery Points off by hand: one d8 for each. An earlier ward ends.",
+  key: "bastion", name: "Bastion of Law", timing: "action", single: "bastion", note: "You or somebody you see within 30 feet. Take 1 to 5 Sorcery Points off by hand: one d8 for each.",
   steps: [gives(one, effect)],
   effect: { duration: manual, ...remind("As it takes damage it can roll any of the ward's d8s and lower the damage by the total. Ends without dice or after the Sorcerer's Long Rest.") },
 }];

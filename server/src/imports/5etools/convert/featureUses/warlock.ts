@@ -137,7 +137,7 @@ export const warlock: ClassUses = {
   }],
 
   "subclassFeature:create thrall|warlock|phb|great old one|phb|14|phb": [{
-    key: "thrall", name: "Create Thrall", timing: "action", note: "An Incapacitated Humanoid you touch. An earlier thrall is freed.",
+    key: "thrall", name: "Create Thrall", timing: "action", single: "thrall", note: "An Incapacitated Humanoid you touch.",
     steps: [gives(one, effect)], effect: { duration: manual, ...impose("charmed"), ...remind("Until Remove Curse or the condition is removed. The Warlock speaks telepathically with it on the same plane.") },
   }],
 

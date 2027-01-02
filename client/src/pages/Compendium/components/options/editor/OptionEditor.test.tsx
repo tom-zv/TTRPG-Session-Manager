@@ -153,13 +153,14 @@ describe("Option editor", () => {
     await user.click(effect.getByRole("checkbox", { name: /dice of the feature’s card/ }));
     expect(effect.queryByRole("heading", { name: "Higher slots" })).toBeNull();
     await user.click(effect.getByRole("button", { name: "Done" }));
+    await user.type(mend.getByRole("textbox", { name: "Mend is one at a time as" }), "mend");
     await user.click(mend.getByRole("button", { name: "+ note for the table" }));
     await user.type(within(screen.getByRole("dialog")).getByRole("textbox", { name: "Note" }), "Once.");
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }));
     await save(user);
     expect(catalog.calls.updates[0]?.input.metadata?.uses).toEqual([{ key: "mend", name: "Mend", requiresFeature: "Training", timing: "bonus action", cost: { pool: "breath", amount: 2 },
       steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }],
-      effect: { duration: { kind: "manual" }, shows: "printed" }, note: "Once." }]);
+      effect: { duration: { kind: "manual" }, shows: "printed" }, single: "mend", note: "Once." }]);
   });
 
   test("a use can be priced by what it does, allowed once per turn, and reach whom the use it goes with landed on", async () => {
