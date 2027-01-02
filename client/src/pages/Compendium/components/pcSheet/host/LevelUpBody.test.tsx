@@ -329,7 +329,7 @@ test("a missing level grant blocks submission through repeated read failures and
   expect(saved.features.filter(entry => entry.source.catalogId === feature.id)).toHaveLength(1);
 });
 
-test("a Wizard whose subclass added spells to the book reads each record once and confirms the next level", async () => {
+test("a Wizard whose subclass added spells to the book stops reading and can confirm the next level", async () => {
   const user = userEvent.setup();
   const base = realSheet("humanBard");
   const WIZARD = "wizard" as PcClassId;
