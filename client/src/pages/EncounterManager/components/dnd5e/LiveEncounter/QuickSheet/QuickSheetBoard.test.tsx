@@ -861,6 +861,20 @@ describe("Hunter's Mark on the board", () => {
       await waitFor(() => expect(anyStrip()).toBeNull());
     });
 
+    test("moves Hex too, under its own name", async () => {
+      fallen();
+      joinState.effects!.applications[0] = { ...markedBy(7, 1, "Hex"), cast: { name: "hex", printing: "revised" } };
+      const user = userEvent.setup();
+      socket().autoAck("encounter:request", () => ({ success: true }));
+      await openSheet(user);
+      const hex = within(screen.getByRole("region", { name: "Move Hex" }));
+      expect(hex.getByText("Goblin dropped to 0 HP. Hex can move.")).toBeVisible();
+      await user.selectOptions(hex.getByRole("combobox", { name: "New quarry" }), "Ember");
+      await user.click(hex.getByRole("button", { name: "Move · Bonus Action" }));
+      await waitFor(() => expect(asked()).toHaveLength(1));
+      expect(asked()[0][0]).toMatchObject({ requestedEvents: [{ type: "moveMark", values: { applicationId: 7, quarryId: 2 } }] });
+    });
+
     test("says when it can move and offers nothing until then", async () => {
       fallen(1);
       const user = userEvent.setup();

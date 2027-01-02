@@ -25,6 +25,7 @@ import type { PreparedDamage } from "../damageRequest.js";
 import { briefKey, changedBriefs } from "../briefCasts.js";
 import { deathCauses } from "../death.js";
 import { changedIds, effectDelta, spendsReaction, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
+import { movingSpell } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
 import { anchorKeys, boundaryKeys, deadKey, defendsKey, hasTempHpKey, maximumKey, printedReactionKeys, restingOn, timingKey } from "./dependencyKeys.js";
 
@@ -477,7 +478,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         // Only the resolved side can start a clock or save, which depends on the turn it starts in.
         const old = resolved.applications.includes(app) ? previous.find(candidate => candidate.id === app.id) : app;
         for (const r of app.recipients) {
-          if (app.cast && app.cast.name !== "huntersMark" && !r.dormant) write.add(`linkEdit:${app.cast.name}:${r.instanceId}`);
+          if (app.cast && !movingSpell(app) && !r.dormant) write.add(`linkEdit:${app.cast.name}:${r.instanceId}`);
           const kept = old?.recipients.find(candidate => candidate.id === r.id);
           const defends = (item: EffectApplication, row: typeof r) => row.dormant ? [] : [row.instanceId, ...recipientEffect(item, row).changes ?? []];
           const given = defends(app, r);

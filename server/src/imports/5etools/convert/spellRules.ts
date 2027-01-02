@@ -2,18 +2,13 @@ import { pace, grantSpeed, speedLimit, scaleSpeed, gaseous, rollBonus, ac, allBu
 import { isDeepStrictEqual } from "node:util";
 import type { SpellCast, SpellEffect } from "shared/domain/dnd5e/spellCast.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { OTHER_SPELL_RULES } from "./otherSpellRules.js";
+import { HEX, OTHER_SPELL_RULES } from "./otherSpellRules.js";
 import { asString } from "./primitives.js";
 import { deriveSpellCast } from "./spell-cast.js";
 import {
   affected, always, area, attack, creatures, damage, dice, effect, halved, held, humanoids, on, only, OUTSIDERS, released, RETURNS, save, SKILLS, SUMMON_GONE,
   type Correction, type SpellRule,
 } from "./spellRule.js";
-
-/** What the caster chooses at the cast. A variant replaces the reminder, so each one says everything. */
-const ABILITIES = ["Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"];
-const hexed = (ability: string) => `It has Disadvantage on checks with ${ability}. If the target drops to 0 HP, even while making death saves, you may transfer the curse to a new creature as a Bonus Action on a later turn. Keep concentration and remaining time.`;
-const HEX = change(extra("1d6", "necrotic", { of: "caster" }));
 
 /** The revised book by printed name. A spell without a row leaves only what its text says. */
 export const SPELL_RULES: Record<string, SpellRule> = {
@@ -922,8 +917,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(1), ...defend({ conditionImmune: ["frightened"] }) },
   },
   "Hex": {
-    effect: { duration: minutes(60), ...HEX, ...remind(hexed("the chosen ability")) },
-    variants: ABILITIES.map(name => ({ name, rules: { ...HEX, ...remind(hexed(name)) } })),
+    ...HEX,
     bySlot: [{ from: 2, duration: minutes(240) }, { from: 3, duration: minutes(480) }, { from: 5, duration: minutes(1440) }],
   },
   "Hold Monster": {

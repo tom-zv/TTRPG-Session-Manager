@@ -74,8 +74,8 @@ const membershipRefusals: Record<MembershipRefusal, string> = {
     score: "That initiative no longer fits these combatants. Refresh the encounter and try again.",
 };
 const markWaits = {
-    turn: "The mark can move on the caster's turn.",
-    laterTurn: "The mark can move on a later turn of the caster.",
+    turn: "It can move on the caster's turn.",
+    laterTurn: "It can move on a later turn of the caster.",
 };
 const hpEvents = new Set<DnD5eEncounterEvent["type"]>(["damage", "heal", "setHp", "setCurrentHp"]);
 

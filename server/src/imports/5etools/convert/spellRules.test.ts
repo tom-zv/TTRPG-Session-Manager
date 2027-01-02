@@ -18,7 +18,7 @@ const spells = importedSpells();
 
 describe.skipIf(spells.length === 0)("the rules of every imported spell", () => {
   const keyOf = (source: string, name: string) => `${name}|${source}`;
-  const printed = new Map(spells.map(spell => [keyOf(spell.source, spell.name), spell]));
+  const printed = new Map([...importedSpells({ legacy: true }), ...spells].map(spell => [keyOf(spell.source, spell.name), spell]));
   const wrong = (is: (spell: SpellRecord) => boolean) => spells.filter(is).map(({ source, name }) => keyOf(source, name));
 
   test("each row has its spell, and each correction still finds the steps it corrects", () => {
@@ -93,6 +93,16 @@ describe.skipIf(spells.length === 0)("the rules of every imported spell", () => 
     const [first] = cast.steps[step].results;
     expect({ dice: first.kind === "damage" && diceOf(first.amount, { level: spell.level, castLevel: slot, characterLevel: 11, modifier: 4 }).text,
       damage: row?.damage.map(({ amount }) => amount), effects: row?.effects.length }).toEqual(expected);
+  });
+
+  test("the 2014 Hex deals its damage, asks for an ability and lasts longer from a higher slot", () => {
+    const spell = printed.get("Hex|PHB")!;
+    const preset = (castLevel: number) => spellEffectPreset({ name: "Hex", level: 1, concentration: true, cast: spellCastOf(spell) }, { castLevel })!;
+    expect([1, 2, 3, 4, 5, 9].map(castLevel => preset(castLevel).duration)).toEqual([60, 60, 480, 480, 1440, 1440].map(count => expect.objectContaining({ kind: "minutes", count }) as unknown));
+    const damage = [{ kind: "add", to: "damage", amount: { count: 1, sides: 6 }, type: "necrotic", of: "caster" }];
+    expect(preset(1)).toMatchObject({ concentration: true, changes: damage });
+    expect(preset(1).variants).toHaveLength(6);
+    expect(preset(1).variants!.every(({ rules }) => isDeepStrictEqual(rules.changes, damage))).toBe(true);
   });
 
   test("two books can have a spell of the same name", () => {

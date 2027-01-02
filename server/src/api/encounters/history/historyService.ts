@@ -39,6 +39,7 @@ import { getSnapshot } from "../dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterModel from "../encounterModel.js";
 import { ENCOUNTER_NOT_FOUND } from "../encounterService.js";
 import { eventsForPlayer, recordedRoles, toCombatEventRecord } from "../stats/combatEventRecords.js";
+import { movingSpell } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import combatEventsModel from "../stats/combatEventsModel.js";
 import actionModel from "./actionModel.js";
 import { type HistoryAccess, readAccess, readBindings } from "./actionReadModel.js";
@@ -245,7 +246,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
         // marked creature, whose HP this reader may not be shown.
         if (event.values.kind !== "exhaustion" && (event.values.keys.dueDamage || event.values.keys.markDrops)
           && Object.entries(event.values.keys).every(([list, ids]) => list === "dueDamage" || list === "markDrops" || !ids.length)) break;
-        if (event.values.kind === "moveMark") labels.add("Hunter's Mark moved (Bonus Action)");
+        if (event.values.kind === "moveMark") labels.add(`${event.values.resolved.applications.map(movingSpell).find(name => name) ?? "Mark"} moved (Bonus Action)`);
         else if (event.values.kind !== "settlement") labels.add("Effects updated");
         else if (!action.reviewedDamage) {
           // The GM's own bookkeeping. With a hit it adds nothing to say.

@@ -8,6 +8,8 @@ import type { SlotId } from "./rosterTypes.js";
 import type { BuriedTurn, EffectClock } from "./timing.js";
 
 export type ApplicationSource = number | "manual" | "environment";
+/** The spells whose casting goes to another creature once theirs has dropped to 0 HP. */
+export type MovingSpell = "huntersMark" | "hex";
 export type SpellRider = "bladeWard" | "chillTouch" | "viciousMockery" | "guidingBolt" | "shockingGrasp" | "armsOfHadar" | "deathWard";
 
 /**
@@ -75,7 +77,7 @@ export interface EffectApplication {
   /** Only on a board made for a player: the names that its texts must not say. Never stored. */
   unnamed?: string[];
   /** The verified cast that put it here, set by the server alone. An edit keeps it. */
-  readonly cast?: { name: "huntersMark"; printing: "revised" | "older" }
+  readonly cast?: { name: MovingSpell; printing: "revised" | "older" }
     | { name: SpellRider; printing: "revised" };
   /** On the one effect that keeps a use with later steps going. It goes when the effect is given another source. */
   active?: ActiveUse;

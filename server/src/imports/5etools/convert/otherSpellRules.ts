@@ -20,8 +20,23 @@ const LIVING = ["aberration", "beast", "celestial", "dragon", "elemental", "fey"
 const summoned = (form: string) =>
   `Use ${form} statistics for the slot. Takes its turn after yours and obeys spoken commands (no action); without one it Dodges and avoids danger. Gone at 0 HP.`;
 
+/** What the caster chooses at the cast. A variant replaces the reminder, so each one says everything. */
+const hexed = (ability: string) => remind(`It has Disadvantage on checks with ${ability}. If the target drops to 0 HP, even while making death saves, you may transfer the curse to a new creature as a Bonus Action on a later turn. Keep concentration and remaining time.`);
+const HEX_DAMAGE = change(extra("1d6", "necrotic", { of: "caster" }));
+/** Both printings of Hex. Only what a higher slot gives differs. */
+export const HEX: SpellRule = {
+  effect: { duration: minutes(60), ...HEX_DAMAGE, ...hexed("the chosen ability") },
+  variants: ["Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"].map(name => ({ name, rules: { ...HEX_DAMAGE, ...hexed(name) } })),
+};
+
 /** The spells of every other book, by source. A spell without a row leaves only what its text says. */
 export const OTHER_SPELL_RULES: Record<string, Record<string, SpellRule>> = {
+  PHB: {
+    "Hex": {
+      ...HEX,
+      bySlot: [{ from: 3, duration: minutes(480) }, { from: 5, duration: minutes(1440) }],
+    },
+  },
   XGE: {
     "Abi-Dalzim's Horrid Wilting": {
       note: "Plants and water elementals save with Disadvantage.",

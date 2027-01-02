@@ -11,7 +11,7 @@ import { spellTurn, flipSpend, inThisTurn, spendChoice, spendStatus, spentText, 
 import type { PcTradeCommand } from "shared/domain/encounters/dnd5e/pcTrade.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
-import { canBeQuarry, holdsMark, movableMark, type MovableMark } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
+import { canBeQuarry, holdsMark, movableMark, movingSpell, type MovableMark } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import type { PcMarkBoard, PcReactionDesk, PcTradeDesk } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import { reactionRestriction } from "../Shared/Reactions/reactionRestriction.js";
 import { ReactionMark } from "../Shared/DnD5eEntityRow/ReactionMark.js";
@@ -33,6 +33,8 @@ export type BoardReaction = Omit<PcReactionDesk, "use"> & {
   trades?: Omit<PcTradeDesk, "send">;
   /** The mark of a quarry that fell. Absent also when the viewer is not shown that it fell. */
   markMove?: MovableMark & {
+    /** The spell that moves. */
+    name: string;
     from: string;
     quarries: { id: number; name: string }[];
     /** The bonus action is gone already, and what it went on. */
@@ -71,6 +73,7 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
   const movable = mayMark && controller.board
     ? movableMark(controller.board, id, controller.viewer, member => memberOf(member.instanceId)?.role) : undefined;
   const fallen = movable && memberOf(movable.quarryId);
+  const moving = effects?.applications.find(app => app.id === movable?.applicationId);
   return {
     name: entity.displayName ?? entity.name,
     spent: reaction.spent,
@@ -93,7 +96,7 @@ export function boardReaction(controller: LiveEncounterController, entity: DnD5e
       { command, spends: kind && spendChoice(encounter, entity, kind) }, encounter.version, controller.board?.turnGeneration) : undefined,
     trades: { unanswered: poolId => uses.unansweredTrade(id, poolId, controller.board?.turnGeneration), forget: poolId => uses.forgetTrade(id, poolId) },
     markMove: movable && fallen && {
-      ...movable, from: memberLabel(fallen, controller.isGm), quarries: quarries.filter(row => row.id !== movable.quarryId),
+      ...movable, name: moving && movingSpell(moving) || "The mark", from: memberLabel(fallen, controller.isGm), quarries: quarries.filter(row => row.id !== movable.quarryId),
       used: spentText(encounter, entity, "bonus"),
       send: request => uses.send("the moved mark", id, { ...request, spends: spendChoice(encounter, entity, "bonus") }, encounter.version),
     },

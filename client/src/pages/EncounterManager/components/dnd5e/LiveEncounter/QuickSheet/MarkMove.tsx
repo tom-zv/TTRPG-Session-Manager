@@ -12,7 +12,7 @@ type Props = {
   sheet: RefObject<HTMLElement | null>;
 };
 
-/** Offers the same Hunter's Mark a new quarry once the marked creature fell. A pick never outlives that mark on that creature. */
+/** Offers the same Hunter's Mark or Hex a new quarry once the marked creature fell. A pick never outlives that mark on that creature. */
 export function MarkMove(props: Props) {
   const { caster, move } = props;
   return <MoveForm key={`${caster.instanceId}:${move.applicationId}:${move.quarryId}`} {...props} />;
@@ -44,10 +44,10 @@ function MoveForm({ caster, move, offline, sheet }: Props) {
     else setProblem(outcome.kind === "conflict" ? outcome.reason : outcome.kind === "failed" ? outcome.message : undefined);
   };
   return (
-    <section className={styles.move} aria-label="Move Hunter's Mark">
+    <section className={styles.move} aria-label={`Move ${move.name}`}>
       <p id={id}>{move.from} dropped to 0 HP. {move.wait
-        ? `Hunter's Mark can move on ${move.wait === "laterTurn" ? "a later turn of " : ""}${name}${move.wait === "turn" ? "'s turn" : ""}.`
-        : "Hunter's Mark can move."}</p>
+        ? `${move.name} can move on ${move.wait === "laterTurn" ? "a later turn of " : ""}${name}${move.wait === "turn" ? "'s turn" : ""}.`
+        : `${move.name} can move.`}</p>
       {!move.wait && move.used && <p>{move.used}</p>}
       {!move.wait && <div className={styles.controls}>
         <select aria-label="New quarry" aria-describedby={id} value={picked ?? ""} disabled={disabled || busy}
