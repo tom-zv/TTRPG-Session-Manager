@@ -15,6 +15,8 @@ test("a request opens and goes back with the same result as often as it was adde
     intent: { runId: "11111111-1111-4111-8111-111111111111", actor: target(9), source: { kind: "feature", featureId: "f" as never, use: "a", option: { id: 1, revision: 1 } }, payment: { kind: "none" }, rows: [], totals: [], effect: null, added } };
   for (const gm of [true, false]) {
     const { use } = openProposal(proposal, gm);
+    // Nothing was ticked along with it, which is an answer too.
+    expect(use.with).toEqual([]);
     expect(use.added.map(group => group.targets)).toEqual([[1, 2], [1]]);
     const { answers } = answersOf(use, { rules: { steps: [] }, scale: { level: 1, castLevel: 1, characterLevel: 1, modifier: 0 }, steps: [], effect: null,
       memberOf: target, endsFor: () => [], outcomeOf: () => undefined });

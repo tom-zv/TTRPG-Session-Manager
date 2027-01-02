@@ -24,6 +24,8 @@
   z-index: var(--z-raised);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  /* A line that scrolls by itself would otherwise give way until the next one covers it. */
+  grid-auto-rows: max-content;
   max-height: 45dvh;
   overflow: auto;
   border-bottom: 1px solid var(--border-color);

@@ -35,6 +35,8 @@ export interface FeatureUse extends UseRules {
   replaces?: string;
   /** The key of another use of the same class that this one is an extra of: chosen in its form and applied after it. */
   with?: string;
+  /** An extra that the rules give with every such use: it starts chosen. */
+  always?: true;
   /** Its effect is held by concentration. */
   concentration?: true;
   /** The concentration its user holds ends, and nothing takes its place. */
@@ -209,7 +211,7 @@ const use = object({
   key: useKey, name: useText(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
   requiresFeature: optional(useText(FEATURE_USE_LIMITS.name)), requiresBook: optional(useText(FEATURE_USE_LIMITS.name)),
   onCast: optional(onCast), branch: optional(object({ groupId: useKey, alternativeId: useKey })),
-  cost: optional(cost), slot: optional(slot), limit: optional(oneOf("turn")), limitName: optional(useText(FEATURE_USE_LIMITS.name)), replaces: optional(useKey), with: optional(useKey),
+  cost: optional(cost), slot: optional(slot), limit: optional(oneOf("turn")), limitName: optional(useText(FEATURE_USE_LIMITS.name)), replaces: optional(useKey), with: optional(useKey), always: optional(oneOf(true)),
   concentration: optional(oneOf(true)), endsConcentration: optional(oneOf(true)), single: optional(useKey), casts: optional(casts), ...fields,
 }, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...slotFits(value, path), ...grows(value, path), ...pricedContent(value, path),
   ...typeof value.onCast !== "object" ? [] : [
@@ -218,6 +220,7 @@ const use = object({
   ],
   ...when(value.single === undefined || value.effect !== undefined, at(path, "single"), "Without an effect there is none to end."),
   ...when(value.single === undefined || value.onCast === undefined, at(path, "single"), "The cast says this."),
+  ...when(value.always === undefined || value.with !== undefined, at(path, "always"), "Only what goes with another use comes with it."),
   ...when(!value.requiresBook || !!value.requiresFeature, at(path, "requiresBook"), "Name the required feature too."),
   ...value.with === undefined ? [] : extraAlone(value, path), ...value.casts === undefined ? [] : castAlone(value, path),
   ...(["replaces", "with"] as const).flatMap(field => when(value[field] !== value.key, at(path, field), "Name another use."))]);
@@ -239,13 +242,13 @@ export function validateFeatureUses(input: unknown, path = ""): WriteValidation<
 export const slotText = (price: PcSlotPrice) => price.kind === "pact" ? "a Pact Magic slot" : price.level === 1 && !price.exact ? "a spell slot" : `a level ${price.level}${price.exact ? "" : "+"} spell slot`;
 
 /** What a use costs, how often it can be made and which other it belongs to, in a few words. */
-export function termsOfUse({ onCast: choice, cost, slot, limit, concentration, single, with: main, replaces, requiresFeature, requiresBook, casts: cast }: FeatureUse): string[] {
+export function termsOfUse({ onCast: choice, cost, slot, limit, concentration, single, with: main, always, replaces, requiresFeature, requiresBook, casts: cast }: FeatureUse): string[] {
   const words = (key: string) => key.replaceAll("-", " ");
   const each = [cost?.per?.level && `${cost.per.level} per spell level (at least one)`, cost?.per?.hp && `${cost.per.hp} for each Hit Point`, cost?.per?.condition && `${cost.per.condition} for each condition`].filter(Boolean).join(", ");
   return [...typeof choice === "object" ? [`When casting ${choice.spells?.join(" or ") ?? "a spell"}`] : [], ...cost || slot ? [[cost && `${each || cost.amount} of ${words(cost.pool)}`, slot && slotText(slot)].filter(Boolean).join(slot?.either ? " or " : " and ")] : [], ...limit ? ["once per turn"] : [], ...concentration ? ["Concentration"] : [], ...single === undefined ? [] : ["one at a time"],
     ...cast ? [`casts a spell of its class up to level ${cast.upTo}${cast.noReaction ? ", no Reaction" : ""}${cast.also ? `, or ${cast.also.join(", ")}` : ""}`] : [],
     ...requiresFeature ? [`requires ${requiresFeature}${requiresBook ? ` (${requiresBook})` : ""}`] : [],
-    ...main === undefined ? [] : [`goes with ${words(main)}`], ...replaces === undefined ? [] : [`replaces ${words(replaces)}`]];
+    ...main === undefined ? [] : [`${always ? "always " : ""}goes with ${words(main)}`], ...replaces === undefined ? [] : [`replaces ${words(replaces)}`]];
 }
 
 const amountsOf = ({ steps }: Pick<UseRules, "steps">): Amount[] =>

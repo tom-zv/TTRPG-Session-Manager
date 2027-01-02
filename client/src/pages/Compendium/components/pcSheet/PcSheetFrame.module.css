@@ -779,6 +779,11 @@
   z-index: 3;
 }
 
+/* The same where messages above the sheet leave it a low pane. */
+.sheet[data-quick][data-tight]:not([data-gm-reader]) > :is(.playerHeader, .tablist) {
+  position: static;
+}
+
 /* On a turned phone the pinned rows would take the whole pane. They scroll away and only the line stays. */
 @media (max-height: 500px) {
   .sheet[data-quick]:not([data-gm-reader]) > .playerHeader,

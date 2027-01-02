@@ -92,7 +92,7 @@ export interface ActionDraft {
   given?: Partial<Record<keyof GivenNumbers, string>>;
   /** What was typed for the numbers that its effects ask for. */
   typed?: Record<string, string>;
-  /** The extras ticked, in the order of their steps, each as it was read. */
+  /** The extras ticked, in the order of their steps, each as it was read. Absent: those that always come with the use. */
   with?: UseExtra[];
   options?: PcCastOption[];
   /** One of them is gone or changed, and what was filled in for it went too. Said until the next edit. */
@@ -224,9 +224,14 @@ export const withoutExtra = (use: ActionDraft, at: number, main: HeldUse, offere
 /**
  * The answers of an extra stand behind those of the use and of the extras ticked before it. Once one is gone from the sheet
  * or was changed, its own go, and those behind it, whose place nobody can tell any more. A changed one stays ticked.
+ * Until somebody chose, those are ticked that always come with the use.
  */
 export function settleExtras(use: ActionDraft, main: HeldUse, offered: readonly HeldUse[]): ActionDraft {
-  const chosen = use.with ?? [];
+  if (!use.with) {
+    const always = offered.filter(held => held.use.always);
+    return always.length ? { ...use, with: always.map(({ feature, use: { key }, option }) => ({ featureId: feature.id, use: key, option })) } : use;
+  }
+  const chosen = use.with;
   const now = chosen.map(row => heldAs(row, offered));
   const lost = chosen.findIndex((row, index) => !now[index] || !sameJson(row.option, now[index].option));
   if (lost < 0) return use;
@@ -451,7 +456,7 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
     ...newDraft(), useId, proposal, actor: { ...intent.actor, controllerRevision },
     pick: pickOf(source),
     ...(source.kind === "spell" && source.with && { options: source.with }),
-    ...(source.kind === "feature" && source.with && { with: source.with }),
+    ...(source.kind === "feature" && { with: source.with ?? [] }),
     ...(numbers && { typed: Object.fromEntries(Object.entries(numbers).map(([ask, number]) => [ask, String(number)])) }),
     payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { record: recordOf(source), castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
     totals: Object.fromEntries(totals.map(({ step, result, amount, damageType }) => [totalKey(step, result), { text: String(amount), damageType }])),

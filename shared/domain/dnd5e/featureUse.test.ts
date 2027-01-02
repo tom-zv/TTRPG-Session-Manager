@@ -132,6 +132,12 @@ test("its effect can be held by concentration, which an extra leaves to the use 
   expect(paths({ ...held, with: "turn" })).toEqual(["uses.0.concentration"]);
 });
 
+test("only an extra can always come with its use", () => {
+  const extra = { key: "mind", name: "Mind", with: "turn", always: true, steps: leaves.steps, effect: { duration: { kind: "manual" } } } satisfies FeatureUse;
+  expect([paths(extra), termsOfUse(extra)]).toEqual([[], ["always goes with turn"]]);
+  expect(paths({ ...extra, with: undefined })).toContain("uses.0.always");
+});
+
 test("a use can be one at a time by a name, which needs an effect and is never an extra's", () => {
   const blessing = { key: "blessing", name: "Blessing", single: "blessing", steps: leaves.steps, effect: { duration: { kind: "manual" } } } satisfies FeatureUse;
   expect([paths(blessing), termsOfUse(blessing)]).toEqual([[], ["one at a time"]]);

@@ -391,6 +391,9 @@ function ReconcileNotice() {
   );
 }
 
+/** What a pane must have below the pinned rows for them to stay, in pixels. */
+const LEAST_READING_ROOM = 120;
+
 /** Header, rests, tablist and tab panels for every sheet host (surfaces U3). */
 export function PcSheetFrame({
   layout: layoutOverride, flush = false, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", gmReader = false, visibleTabs, quickVitals, turnMarks, identitySwitch, liveEncounterName, unavailable, footer,
@@ -405,9 +408,13 @@ export function PcSheetFrame({
     if (!article || !header || variant !== "quick" || gmReader || typeof ResizeObserver === "undefined") return;
     const tabs = article.querySelector(':scope > [role="tablist"]');
     const line = article.querySelector(":scope > [data-pinned-notice]");
+    const pane = article.parentElement;
     const publish = () => {
-      const height = header.getBoundingClientRect().height;
-      const rows = height + (tabs?.getBoundingClientRect().height ?? 0);
+      const own = header.getBoundingClientRect().height, both = own + (tabs?.getBoundingClientRect().height ?? 0);
+      // In a pane that the lines above it left little of, they scroll away as on a turned phone.
+      const tight = !!pane?.clientHeight && pane.clientHeight < both + LEAST_READING_ROOM;
+      article.toggleAttribute("data-tight", tight);
+      const [height, rows] = tight ? [0, 0] : [own, both];
       article.style.setProperty("--pc-sheet-header", `${height}px`);
       article.style.setProperty("--pc-sheet-rows", `${rows}px`);
       article.style.setProperty("--pc-sheet-pinned", `${rows + (line?.getBoundingClientRect().height ?? 0)}px`);
@@ -417,6 +424,7 @@ export function PcSheetFrame({
     observer.observe(header);
     if (tabs) observer.observe(tabs);
     if (line) observer.observe(line);
+    if (pane) observer.observe(pane);
     return () => observer.disconnect();
   });
   const { sheet } = usePcSheetAdapter();

@@ -39,6 +39,11 @@
     max-height: 96px;
     overflow: auto;
   }
+
+  /* One row and the edge of the next. */
+  .requests[data-brief] {
+    max-height: 72px;
+  }
 }
 
 @media (min-width: 821px) and (max-height: 500px) {

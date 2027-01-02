@@ -13,8 +13,8 @@ import { proposalLine } from "../Shared/UseAction/proposalText.js";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
 import styles from "./PlayerProposals.module.css";
 
-/** What a player sent to the GM: waiting, returned for changes, or just applied. None of it holds up play. */
-export function PlayerProposals({ controller, board }: { controller: LiveEncounterController; board: Board }) {
+/** What a player sent to the GM: waiting, returned for changes, or just applied. None of it holds up play. `brief`: an open sheet needs the room on a phone. */
+export function PlayerProposals({ controller, board, brief }: { controller: LiveEncounterController; board: Board; brief?: boolean }) {
   const runId = controller.isRunning && !controller.isHistory ? controller.run?.runId : undefined;
   const where = { campaignId: controller.campaignId, encounterId: controller.encounterId, runId };
   const { proposals, fresh, failed, retry } = useProposals(where);
@@ -27,7 +27,7 @@ export function PlayerProposals({ controller, board }: { controller: LiveEncount
   const { targets } = board;
   const open = targets?.draft?.use?.proposal?.useId;
   if (!own.length && !applied && !failed) return null;
-  return <div className={styles.requests}>
+  return <div className={styles.requests} data-brief={brief || undefined}>
     {failed && <p role="alert">Could not load your pending actions. <Button size="sm" onClick={retry}>Retry</Button></p>}
     {own.filter(row => row.useId !== open).map(proposal => {
       const action = proposal.name;

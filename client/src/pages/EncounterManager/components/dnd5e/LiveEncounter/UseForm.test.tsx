@@ -310,6 +310,15 @@ test("fewer temporary HP keep what is there, unless the player replaces their ow
   await waitFor(() => expect(used()).toMatchObject([{ intent: { rows: [{ target: copy(PC), results: [{ result: 0, replace: true }] }] } }]));
 });
 
+test("several later steps take one line above an open phone sheet until it is pressed", async () => {
+  board("Moonfire", 0, { turn: ORC, twice: true });
+  const { user } = open("phone");
+  const line = await screen.findByRole("button", { name: /^Later steps/ });
+  expect([line.textContent, line.getAttribute("aria-expanded"), screen.queryByRole("group", { name: "Later steps of Moonfire" })]).toEqual(["Later stepsMoonfire • Moonfire", "false", null]);
+  await user.click(line);
+  expect(screen.getAllByRole("group", { name: "Later steps of Moonfire" })).toHaveLength(2);
+});
+
 test("the turn of a target offers the spell's later step, which opens on them at the level it was cast and pays nothing", async () => {
   board("Moonfire", 0, { turn: ORC });
   // The level 4 slot is gone since. Nothing is read from the sheet.
@@ -635,6 +644,26 @@ test("a price follows from what is entered, stands in the form, and is not sent 
   await user.click(blinded);
   await user.click(form.getByRole("button", { name: /^(Apply|Send to GM)$/ }));
   await waitFor(() => expect([...used(), ...table.commands]).toMatchObject([{ intent: { source: { use: "touch-2" }, rows: [{ results: [{ ends: [{ conditions: ["poisoned"] }] }] }], totals: [{ amount: 1 }] } }]));
+});
+
+test("what always comes with a use starts ticked, goes along unasked and can be left out", async () => {
+  const lies = { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } } satisfies Partial<FeatureUse>;
+  table.sheet = trained([
+    { key: "rage", name: "Fury", cost: { pool: "breath", amount: 1 }, ...lies },
+    { key: "frenzy", name: "Frenzy", with: "rage", ...lies },
+    { key: "mindless", name: "Mindless", with: "rage", always: true, ...lies },
+  ]);
+  const { user } = open("phone");
+  const form = await useSpell(user, "Fury");
+  const box = (name: string) => form.getByRole("checkbox", { name: `With ${name}` });
+  expect([box("Mindless"), box("Frenzy")].map(row => (row as HTMLInputElement).checked)).toEqual([true, false]);
+  await user.click(box("Mindless"));
+  expect(box("Mindless")).not.toBeChecked();
+  await user.click(box("Mindless"));
+  await user.click(form.getByRole("button", { name: /^(Apply|Send to GM)$/ }));
+  await waitFor(() => expect(table.commands.length + used().length).toBe(1));
+  const [sent] = table.commands as Extract<(typeof table.commands)[number], { kind: "send" }>[];
+  expect((sent?.intent ?? used()[0].intent).source).toMatchObject({ use: "rage", with: [{ featureId: "training", use: "mindless", option: { id: 90, revision: 3 } }] });
 });
 
 test("an extra is ticked in the form of its use, reaches whom that landed on, and goes in the same request", async () => {

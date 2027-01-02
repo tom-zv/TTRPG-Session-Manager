@@ -56,7 +56,8 @@ function feedback(controller: LiveEncounterController, before: EffectsState, aft
   return lines;
 }
 
-export function TurnReminders({ controller, effectBoard }: { controller: LiveEncounterController; effectBoard?: Board }) {
+/** `brief`: an open sheet needs the room on a phone, so several later steps take one line until it is pressed. */
+export function TurnReminders({ controller, effectBoard, brief }: { controller: LiveEncounterController; effectBoard?: Board; brief?: boolean }) {
   const { board, saves, activeMembers, isGm, lastOperation } = controller;
   const [seen, setSeen] = useState(board);
   const [recent, setRecent] = useState<Reminder[]>([]);
@@ -112,22 +113,33 @@ export function TurnReminders({ controller, effectBoard }: { controller: LiveEnc
   return <>
     {lines.length > 0 && <ReminderList key={controller.sourceScope} lines={lines} player={!isGm} />}
     {effectBoard && <EndNotices board={effectBoard} />}
-    {effectBoard && <TurnOffers board={effectBoard} />}
+    {effectBoard && <TurnOffers board={effectBoard} brief={brief} />}
   </>;
 }
 
 /** What the active spells do on this turn, each one press away. Nothing here applies by itself. */
-function TurnOffers({ board }: { board: Board }) {
+function TurnOffers({ board, brief }: { board: Board; brief?: boolean }) {
+  const [expanded, setExpanded] = useState(false);
   const { effects, viewer, members, acting } = board;
   if (!effects) return null;
   const offers = effects.applications.flatMap(app => {
     const moments = turnMoments(app, effects, offeredMoments(board, app), acting);
     return moments.length ? [{ app, moments }] : [];
   });
-  return offers.length > 0 && <div className={own.offers}>{offers.map(({ app, moments }) => <div key={app.id} className={own.offer}>
-    <span><strong>{shownSpellName(viewer, members, app)}</strong>{viewer.isGm && typeof app.source === "number" && ` · ${describe(board, app.source)}`}</span>
-    <LaterSteps board={board} app={app} moments={moments} className={own.steps} />
-  </div>)}</div>;
+  if (!offers.length) return null;
+  const folds = brief && offers.length > 1;
+  return <>
+    {folds && <div className={`${styles.reminders} ${own.player}`}>
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <strong>Later steps</strong>
+        {!expanded && <span>{offers.map(({ app }) => shownSpellName(viewer, members, app)).join(" • ")}</span>}
+      </button>
+    </div>}
+    {(!folds || expanded) && <div className={own.offers}>{offers.map(({ app, moments }) => <div key={app.id} className={own.offer}>
+      <span><strong>{shownSpellName(viewer, members, app)}</strong>{viewer.isGm && typeof app.source === "number" && ` · ${describe(board, app.source)}`}</span>
+      <LaterSteps board={board} app={app} moments={moments} className={own.steps} />
+    </div>)}</div>}
+  </>;
 }
 
 function ReminderList({ lines, player }: { lines: Reminder[]; player: boolean }) {

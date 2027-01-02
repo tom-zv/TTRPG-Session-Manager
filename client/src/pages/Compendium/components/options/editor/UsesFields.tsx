@@ -176,6 +176,8 @@ function UseFields({ use }: { use: FeatureUse }) {
           <span key={field} className={styles.pair}>{field === "with" ? "goes with" : field} <LiveSpecField spec={textField(lens, field, { id: `${id}.${field}`, label: `${name} ${field === "with" ? "goes with" : field}`,
             placeholder: "none", suggestions: others }, { max: LIMITS.key })} /></span>
         ))}
+        {(use.with !== undefined || use.always) && <LiveToggle id={`${id}.always`} label={`${name} always comes with it`} text="always" pressed={use.always === true}
+          onToggle={on => change(withField(use, "always", on || undefined))} />}
         <span className={styles.hint}>By its key, in this feature or another of the same class. The key of this use is {key}.{use.with !== undefined && " What goes with another use costs nothing of its own."}</span>
       </Line>
       <RulesEditContext value={rules}><UseRulesFields /></RulesEditContext>

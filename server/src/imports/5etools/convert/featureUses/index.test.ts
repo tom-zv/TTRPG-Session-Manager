@@ -85,7 +85,14 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
     expect(uses("optionalFeature:grasping shot|au")).toMatchObject([{ single: "grasping-shot" }]);
   });
 
-  test("the Elk totem's speed is chosen with the Rage, and one creature at a time is under Quivering Palm", () => {
+  test("what every Rage gives comes with it by itself, and Frenzy is its holder's choice", () => {
+    const always = (key: string) => byKey.get(`subclassFeature:${key}`)!.content.metadata.uses!.filter(use => use.with === "rage").map(use => use.always);
+    for (const key of ["mindless rage|barbarian|xphb|berserker|xphb|6|xphb", "mindless rage|barbarian|phb|berserker|phb|6|phb", "rage of the wilds|barbarian|xphb|wild heart|xphb|3|xphb",
+      "power of the wilds|barbarian|xphb|wild heart|xphb|14|xphb", "vitality of the tree|barbarian|xphb|world tree|xphb|3|xphb", "bear|barbarian|phb|totem warrior|phb|3|phb"]) expect([key, always(key)]).toEqual([key, [true]]);
+    expect(always("frenzy|barbarian|phb|berserker|phb|3|phb")).toEqual([undefined]);
+  });
+
+  test("the Elk totem's speed comes with the Rage, and one creature at a time is under Quivering Palm", () => {
     const uses = (key: string) => byKey.get(key)!.content.metadata.uses;
     expect(uses("subclassFeature:elk|barbarian|phb|totem warrior|phb|3|scag"))
       .toMatchObject([{ with: "rage", effect: { changes: [{ to: "speed", amount: 15, only: { modes: ["walk"] } }] } }]);

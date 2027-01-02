@@ -96,7 +96,7 @@ function TurnStrip({ controller, effectBoard, endSlot, sheetOpen }: ViewProps & 
             retry={retryTurn}
             canMutate={false}
           />
-          <TurnReminders controller={controller} effectBoard={effectBoard} />
+          <TurnReminders controller={controller} effectBoard={effectBoard} brief={sheetOpen} />
         </>
       )}
     </header>
@@ -407,7 +407,7 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
         {controller.phase === "ended" && !encounterEnded && <PlayerEndedStrip controller={controller} />}
         <BoardHoldNotice />
         <PlayerSaves controller={controller} board={effectBoard} />
-        <PlayerProposals controller={controller} board={effectBoard} />
+        <PlayerProposals controller={controller} board={effectBoard} brief={!!panel} />
         {!controller.connectionLost && lifecycleError && <p role="alert">Connection error: {lifecycleError}</p>}
         {commandError && <p role="alert" className={styles.retiredNote}>{commandError}</p>}
         {controller.retiredNote && !controller.reconnecting && <p role="status" className={styles.retiredNote}>{controller.retiredNote}</p>}

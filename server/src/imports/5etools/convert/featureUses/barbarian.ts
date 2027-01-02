@@ -23,9 +23,9 @@ const OLD_RAGE = "Advantage on Strength checks and saves. In Heavy armor neither
 const OLD_NOTE = "In Heavy armor its benefits, the Resistance too, do not count.";
 
 const YOUR_TURN = next("source", "start");
-/** What lies on its holder while the Rage lasts, chosen with it. */
+/** What lies on its holder while the Rage lasts. It comes with every Rage, unless the rules leave it to its holder. */
 const whileRaging = (key: string, name: string, rules: Omit<RageEffect, "duration">, note?: string): FeatureUse => ({
-  key, name, with: "rage", ...(note && { note }), steps: [gives(self, effect)], effect: { duration: manual, ...rules },
+  key, name, with: "rage", always: true, ...(note && { note }), steps: [gives(self, effect)], effect: { duration: manual, ...rules },
 });
 /** One effect of a Brutal Strike on whoever it hit. Its extra damage goes into the attack. */
 const blow = (key: string, name: string, text: string | number, note?: string): FeatureUse => ({
@@ -66,7 +66,7 @@ export const barbarian: ClassUses = {
     effect: { duration: YOUR_TURN, ...remind("Its attack rolls with Strength have Advantage, and so have attack rolls against it.") },
   }],
   "subclassFeature:rage of the wilds|barbarian|xphb|wild heart|xphb|3|xphb": [{
-    key: "wilds", name: "Rage of the Wilds", with: "rage",
+    key: "wilds", name: "Rage of the Wilds", with: "rage", always: true,
     steps: [gives(self, effect)],
     effect: { duration: manual, variants: [
       { key: "bear", name: "Bear", rules: defend({ resist: allBut("force", "necrotic", "psychic", "radiant") }) },
@@ -98,7 +98,7 @@ export const barbarian: ClassUses = {
     { key: "ram", name: "Ram", rules: remind("Your melee hits can knock a Large or smaller creature Prone.") },
   ] })],
   "subclassFeature:vitality of the tree|barbarian|xphb|world tree|xphb|3|xphb": [
-    { key: "vitality-surge", name: "Vitality Surge", with: "rage", steps: [gives(self, { kind: "tempHp", amount: LEVEL })] },
+    { key: "vitality-surge", name: "Vitality Surge", with: "rage", always: true, steps: [gives(self, { kind: "tempHp", amount: LEVEL })] },
     { key: "life-giving", name: "Life-Giving Force", limit: "turn", note: "At the start of your turn while you rage. Somebody else within 10 feet.",
       steps: [gives(one, { kind: "tempHp", amount: { printed: true } }, effect)],
       effect: { duration: manual, endsWithoutTempHp: true, losesTempHp: true, ...remind("End this with the Rage of whoever gave it.") } },
@@ -119,8 +119,10 @@ export const barbarian: ClassUses = {
     },
   ],
 
-  "subclassFeature:frenzy|barbarian|phb|berserker|phb|3|phb": [whileRaging("frenzy", "Frenzy",
-    remind("Bonus Action on each later turn: one melee weapon attack. When the Rage ends, one level of Exhaustion."))],
+  "subclassFeature:frenzy|barbarian|phb|berserker|phb|3|phb": [{
+    key: "frenzy", name: "Frenzy", with: "rage", steps: [gives(self, effect)],
+    effect: { duration: manual, ...remind("Bonus Action on each later turn: one melee weapon attack. When the Rage ends, one level of Exhaustion.") },
+  }],
   "subclassFeature:mindless rage|barbarian|phb|berserker|phb|6|phb": [whileRaging("mindless", "Mindless Rage",
     { ...defend({ conditionImmune: ["charmed", "frightened"] }), ...remind("What charmed or frightened you before the Rage does not count until it ends. Then it is back, if it still lasts.") })],
   "subclassFeature:intimidating presence|barbarian|phb|berserker|phb|10|phb": [{
