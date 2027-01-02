@@ -369,6 +369,12 @@ const UNITS = "(?:dart|ray|beam|bolt|mote|meteor|missile|shard|blast)s?";
 function scaleTargets(steps: ReadStep[], text: string, higher: string) {
   const targets = steps.map(step => step.targets).find(entry => entry.who === "creatures");
   if (targets?.who !== "creatures") return;
+  // The 2014 cantrip prints its further beams in the text itself, which speaks of one before.
+  if (new RegExp(`\\btwo ${UNITS} at 5th level`, "i").test(text)) {
+    targets.count = { base: 1, perLevel: 1 };
+    targets.repeat = true;
+    return;
+  }
   const units = new RegExp(`\\b(an|${NUMBER}) (?:more|additional) ${UNITS}(?: of \\w+|, and [^.]*)? for each|\\btwo ${UNITS} at level 5`, "i").exec(higher);
   if (units) {
     const several = new RegExp(`\\b(${NUMBER}) (?:\\w+ ){0,2}${UNITS}\\b`, "i").exec(text);

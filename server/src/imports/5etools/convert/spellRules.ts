@@ -642,7 +642,7 @@ export const SPELL_RULES: Record<string, SpellRule> = {
     effect: { duration: minutes(60), ...impose("blinded", "incapacitated"), ...defend({ resist: allBut("psychic"), conditionImmune: ["poisoned"] }, speedLimit(0)), ...remind("Appears dead.") },
   },
   "Find Familiar": {
-    effect: { duration: manual, ...remind("Record form and link. The familiar rolls its own Initiative and can't attack. Recasting changes its form instead of adding one. At 0 HP it disappears until recast.") },
+    effect: { duration: manual, ...remind("Record form and link. The familiar rolls its own Initiative. It attacks only where a feature lets it, such as Pact of the Chain. Recasting changes its form instead of adding one. At 0 HP it disappears until recast.") },
     variants: [
       { name: "Disappearance of the Familiar", rules: { ...remind("Track temporary dismissal and equipment left behind.") } },
       { name: "Telepathic Connection", rules: { duration: next("source", "start"), ...remind("Check borrowed senses until next turn and range for touch spells.") } },

@@ -34,6 +34,16 @@ describe("deriveSpellCast", () => {
     expect(step.test).toEqual({ kind: "attack", reach: "ranged" });
   });
 
+  test.each([
+    ["a part of its own", ["A ray strikes a creature. Make a ranged spell attack. On a hit, the target takes {@damage 1d8} Cold damage."], higher("The spell makes two rays at level 5 and three rays at level 11.")],
+    ["its own text", ["A ray strikes a creature. Make a ranged spell attack. On a hit, the target takes {@damage 1d8} cold damage.", "The spell makes more rays later: two rays at 5th level and three rays at 11th level."], {}],
+  ])("a cantrip gains a ray at each step, printed in %s", (_where, entries, more) => {
+    expect(cast(entries, { level: 0, ...more }).steps).toEqual([{
+      targets: { who: "creatures", count: { base: 1, perLevel: 1 }, repeat: true }, test: { kind: "attack", reach: "ranged" },
+      results: [{ on: "landed", kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 1, sides: 8 } } }],
+    }]);
+  });
+
   test("a condition for the duration is an effect on whoever fails", () => {
     expect(cast(
       ["Choose a Humanoid that you can see within range. The target must succeed on a Wisdom saving throw or have the {@condition Stunned|XPHB} condition for the duration."],
