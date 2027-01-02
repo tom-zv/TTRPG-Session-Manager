@@ -295,6 +295,9 @@ function RulesText({ label, paragraphs }: { label: string; paragraphs: string[] 
   );
 }
 
+/** A class's Ability Score Improvement is answered by the feat taken at its level, in Build. Adding its line would give nothing. */
+const isImprovement = ({ apply, label }: PcAcquireLine) => apply?.kind === "feature" && /^ability score improvement$/i.test(label);
+
 /**
  * The sheet's build as the update of `ref` leaves it, and the lines it could also add. `read`: the other options its plan
  * reads. Undefined when the entry no longer links the option.
@@ -313,7 +316,7 @@ function reviewedUpdate(sheet: PcSheet, ref: PcOriginRef, option: PcCatalogOptio
   // Lines the update could also add. They start ticked, so an update read in haste loses nothing the character is due,
   // except the ones the player turned down or typed another value for.
   const extra = pcReviewLines(option, ref, { build: refreshed, entity: sheet.entity, options: read, leftOut: sheet.leftOutClassFeatures })
-    .filter(line => isPcMissingLine(option, line));
+    .filter(line => isPcMissingLine(option, line) && !isImprovement(line));
   return { refreshed, unlisted, extra, unticked: pcUntickedLines(sheet, ref, option, extra) };
 }
 
