@@ -267,6 +267,11 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-deathknight.json')))('
       const own = list.slice(0, offered[name].own.length);
       expect(own.every(entry => entry.parent?.name === name && entry.parent.source === 'WoW')).toBe(true);
       expect(names(own)).toEqual(names(own).sort());
+      expect(names(list.slice(own.length))).toEqual(names(list.slice(own.length)).sort());
+      // The picker of a character asks elsewhere, and gets the same order.
+      const judged = await asToken(createHttpAgent().post(`/api/dnd5e/pc-options/eligible?campaignId=${made.campaign.id}`), made.owner.token)
+        .send({ kind: 'subclass', parentId: id, includeUnmet: true, limit: 100, classes: [{ id: ID, level: 3, catalogId: id }] }).expect(200);
+      expect((judged.body as PcEligibilityPage).rows.map(row => row.id)).toEqual(list.map(row => row.id));
     }
     const expected = Object.fromEntries(Object.entries(LOANS).map(([name, { older = [], ...loan }]) =>
       // The original inventory above still records the 12 + 2 loans held by earlier characters.
