@@ -4,10 +4,21 @@ import type { Spell } from "../../../dnd5e/spell.js";
 import { castAt } from "../../../dnd5e/spellEffect.js";
 import type { LastingRules, UseRules } from "../../../dnd5e/useRules.js";
 import { variantsOf, type WholeRules } from "./resolve.js";
+import type { TargetMark } from "./types.js";
 import type { CastChoice, SelectedOption } from "./castOptions.js";
 
 const gainsCreature = (rules: UseRules) => rules.steps.some(({ targets }) =>
   targets.who === "creatures" && !targets.repeat && !!targets.count?.perLevel);
+
+/** A recurring save belongs to the creature receiving the effect, even when the initial step has no test. */
+function hasSaveTarget({ steps, effect }: UseRules, mark: TargetMark) {
+  return steps.some(({ targets, when, test, results }) => {
+    if (targets.who === "self") return false;
+    if (mark === "careful") return test?.kind === "save" && (!when || when.includes("cast"));
+    return test?.kind === "save" || results.some(result => result.kind === "effect" &&
+      (effect?.saves?.length || effect?.variants?.some(part => part.rules.saves?.length)));
+  });
+}
 
 export function extended(duration: EffectDuration): EffectDuration {
   if (duration.kind !== "rounds" && duration.kind !== "minutes") return duration;
@@ -36,6 +47,8 @@ export function spellOptions(choices: CastChoice[], printed: Spell | null | unde
   const eligible = TRANSMUTABLE.filter(type => types.has(type));
   return choices.flatMap((choice): CastChoice[] => {
     switch (choice.rule.change) {
+      case "careful":
+      case "heightened": return !rules || hasSaveTarget(rules, choice.rule.change) ? [choice] : [];
       case "twin": return rules && gainsCreature(rules) ? [choice] : [];
       case "extend": {
         const duration = rules?.effect?.duration;
@@ -70,9 +83,10 @@ export function changedRules(rules: UseRules, options: SelectedOption[] = [], ch
   const swap = options.find(row => row.rule.change === "transmute")?.pick.swap;
   const extend = has("extend"), second = has("secondTarget");
   const { effect } = rules;
-  const saves = rules.steps.some(step => step.test?.kind === "save") || effect?.saves?.length || effect?.variants?.some(part => part.rules.saves?.length);
-  const marks = !saves ? [] : options.flatMap(({ name, rule: { change } }): NonNullable<WholeRules["marks"]> =>
-    change === "heightened" || change === "careful" ? [{ name, mark: change, limit: change === "heightened" ? 1 : Math.max(1, charisma) }] : []);
+  // A sheet copy without Compendium data has no steps. Keep the paid option's note even there.
+  const marks = options.flatMap(({ name, rule: { change } }): NonNullable<WholeRules["marks"]> =>
+    (change === "heightened" || change === "careful") && (!rules.steps.length || hasSaveTarget(rules, change))
+      ? [{ name, mark: change, limit: change === "heightened" ? 1 : Math.max(1, charisma) }] : []);
   const steps = rules.steps.map(step => {
     const { targets } = step;
     return { ...step, ...(second && targets.who === "creatures" && targets.count && { targets: {
@@ -81,7 +95,7 @@ export function changedRules(rules: UseRules, options: SelectedOption[] = [], ch
       ? { ...result, damageTypes: replace(result.damageTypes, swap) } : result) }) };
   });
   const laterSave = steps.some(step => step.test?.kind === "save" && step.when?.some(when => when !== "cast"));
-  const area = has("heightened") && laterSave;
+  const area = marks.some(row => row.mark === "heightened") && laterSave;
   // Some areas start on the caster alone. Give the chosen creature a row without applying the area to it now.
   const choose = area && !steps.some(step => step.targets.who !== "self" && (!step.when || step.when.includes("cast")));
   if (choose) steps.push({ targets: { who: "creatures", count: null }, test: null, results: [] });

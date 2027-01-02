@@ -8,7 +8,7 @@ import type { PcCastingPayment, PcFeatureId, PcInventoryRow, PcManualPoolId, PcP
 import type { CastOption, FeatureUse } from "../../../dnd5e/featureUse.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import type { ChangeAmount, StatChange } from "../../../dnd5e/statChange.js";
-import type { Amount } from "../../../dnd5e/useRules.js";
+import type { Amount, UseStep } from "../../../dnd5e/useRules.js";
 import { castingFocus } from "../artificer/casting.js";
 import { ARTIFICER_MARK } from "../artificer/rules.js";
 import { actionEntries } from "../pcPlayEntries.js";
@@ -536,4 +536,18 @@ test("Extended needs a printed duration, and Quickened a cast that takes an acti
     { payment: kind === "slot" ? { kind, poolId: "slot:1" } : { kind }, castLevel: 1 }, { printed: { castingTime } });
   expect([quickens("1 action"), quickens()]).toEqual([true, true]);
   expect([quickens("1 bonus action"), quickens("1 reaction, which you take when you are hit"), quickens("10 minutes"), quickens("1 action", "ritual")]).toEqual([false, false, false, false]);
+});
+
+test("target options distinguish initial, later, repeating and caster-only saves", () => {
+  const choice = (change?: CastOption["change"]) => ({ pick: {}, name: "", amount: 1, payers: [], rule: { change } }) as unknown as CastChoice;
+  const careful = choice("careful"), heightened = choice("heightened"), legacy = choice();
+  const offered = (...steps: UseStep[]) => spellOptions([careful, heightened, legacy], { cast: { steps } } as Spell, 1, { quick: true });
+  const save: UseStep = { targets: { who: "creatures", count: null }, test: { kind: "save", ability: "wis" }, results: [] };
+  expect(offered({ ...save, targets: { who: "self" } })).toEqual([legacy]);
+  expect(offered({ ...save, when: ["enters"] })).toEqual([heightened, legacy]);
+  expect(offered({ ...save, when: ["cast", "enters"] })).toEqual([careful, heightened, legacy]);
+  expect(offered({ ...save, test: null })).toEqual([legacy]);
+  const recurring = { cast: { steps: [{ ...save, test: null, results: [{ kind: "effect", on: "always" }] }],
+    effect: { duration: { kind: "manual" }, saves: [{ ability: "wis", anchor: "target", boundary: "end", dc: { kind: "sourceDC" }, onSuccess: "endRecipient", onFailure: "continue" }] } } } as Spell;
+  expect(spellOptions([careful, heightened], recurring, 1, { quick: true })).toEqual([heightened]);
 });
