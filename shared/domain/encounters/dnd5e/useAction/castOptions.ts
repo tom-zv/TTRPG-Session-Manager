@@ -1,4 +1,4 @@
-import type { PcCastOption, PcClassId, Transmutable, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastOption, Transmutable, PcPoolView, PcSheet, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import type { CastOption } from "../../../dnd5e/featureUse.js";
 import { linkedPayer } from "../pcSpellGrants.js";
 import { activeFeatures, heldUses, type HeldUse } from "./heldUses.js";
@@ -13,7 +13,6 @@ export interface CastChoice {
   amount: number;
   payers: PcPoolView[];
   limit?: string;
-  classId?: PcClassId;
 }
 
 /** Class points can pay for a feat's option and vice versa. Adept's own points never qualify for an ordinary use. */
@@ -40,8 +39,7 @@ export function castOptionsOf(sheet: PcSheet, spell: Pick<PcSpellView, "name">, 
     if (typeof rule !== "object" || rule.spells && !rule.spells.some(name => name.toLowerCase() === spell.name.toLowerCase())) return [];
     const payers = payersOf(sheet, held, rule);
     return [{ pick: { featureId: feature.id, use: use.key, option }, name: use.name, note: use.note, rule, payers,
-      amount: use.cost ? priceOf(use.cost, [], level).amount : 0, ...(use.limit && { limit: use.limitName ?? use.name }),
-      ...(feature.classId && { classId: feature.classId }) }];
+      amount: use.cost ? priceOf(use.cost, [], level).amount : 0, ...(use.limit && { limit: use.limitName ?? use.name }) }];
   });
 }
 

@@ -214,7 +214,7 @@ function CastChoicesPanel({ anchor, sourceId, spellId, entryKey, onClose, printe
   const paymentChoice = available.find(row => paymentKey(row.payment) === method) ?? available[0];
   const ticksFor = (choice: PcCastChoice) => spellOptions(castOptionsOf(sheet, spell, choice.castLevel), printed, choice.castLevel, {
     brief: castTermsOf(spell, choice.payment, base)?.brief, quick: canQuicken(spell, choice, base),
-    payment: choice.payment, spell, classId: source?.classId,
+    payment: choice.payment, spell,
   });
   const anyTicks = available.some(choice => ticksFor(choice).length > 0);
   const ticks = paymentChoice ? ticksFor(paymentChoice) : [];
@@ -226,7 +226,7 @@ function CastChoicesPanel({ anchor, sourceId, spellId, entryKey, onClose, printe
   const preview = picks.length && paymentChoice ? previewPcSheetCommand(sheet, {
     kind: "cast", sourceId, spellId, payment: paymentChoice.payment, options: picks, ...chosen, expected: sheet.revisions,
     ...(winter?.preview && { winter: winter.preview }),
-  }, rules) : undefined;
+  }, base) : undefined;
   const refusal = preview && !preview.ok && (preview.issue.kind === "conflict" ? preview.issue.message : "Check the cast options.");
   const call = sheet.druidCalls?.includes(spell.id) ? druidCallKind(spell) : undefined;
   const forms = call ? druidCalls[call].choices : undefined;

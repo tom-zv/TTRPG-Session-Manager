@@ -823,12 +823,14 @@ function withCastOptions(sheet: PcSheet, command: Extract<PcSheetCommand, { kind
   const base = castOptionsOf(sheet, spell, plan.cast.castLevel);
   const held = selectedOptions(base, command.options);
   if (!held.selected) return conflict("eligibility", held.message, "build");
-  const castRules = chosenCasting(spell, command, options.castRules);
-  const classId = sheet.build.spellSources.find(row => row.id === spell.sourceId)?.classId;
+  const beforeTicks = options.castRules && { ...options.castRules };
+  delete beforeTicks?.takes;
+  delete beforeTicks?.brief;
+  const castRules = chosenCasting(spell, command, beforeTicks);
   const offered = spellOptions(base, castRules?.spell, plan.cast.castLevel, {
     brief: castTermsOf(spell, command.payment, castRules)?.brief,
     quick: canQuicken(spell, { payment: command.payment, castLevel: plan.cast.castLevel }, castRules),
-    payment: command.payment, spell, classId,
+    payment: command.payment, spell,
   });
   const ineligible = held.selected.find(row => !offered.some(choice => sameChoice(choice.pick, row.pick)));
   if (ineligible) return conflict("eligibility", `${ineligible.name} cannot be used with this cast.`, "play");

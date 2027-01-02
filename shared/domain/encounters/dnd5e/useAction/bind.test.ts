@@ -539,6 +539,7 @@ test("a cast and its options pay together, including a spell paid from the same 
   if (!bound.ok || !bound.use.command) throw new Error(JSON.stringify(bound));
   expect(bound.use).toMatchObject({ spends: "bonus", limit: "Quickened Spell", command: { kind: "cast", options: split } });
   expect(previewPcSheetCommand(sheet, bound.use.command)).toMatchObject({ ok: true, change: { play: { spent: { points: 5, adept: 2 } } } });
+  expect(previewPcSheetCommand(sheet, bound.use.command, { takes: "bonus action" })).toMatchObject({ ok: true });
   expect(cast(split, true)).toMatchObject({ ok: true, use: { command: null, spends: null } });
   expect(cast(split, true)).not.toHaveProperty("use.limit");
 });
@@ -656,7 +657,6 @@ test("Wizard cast options check school, slot, tests, level and class list in one
       { key: "split-phb", name: "Split Enchantment (2014)", onCast: { school: "enchantment", minLevel: 1, change: "secondTarget" }, steps: [] },
       { key: "empower", name: "Empowered Transmutation", onCast: { school: "transmutation", slot: true, noAttackOrSave: true, change: "level" }, steps: [], cost: { pool: "empowered-transmutation", amount: 1 } },
       { key: "thralls", name: "Undead Thralls", onCast: { spells: ["Animate Dead"], change: "level" }, steps: [] },
-      { key: "own-only", name: "Wizard Only", onCast: { ownClass: true, change: "level" }, steps: [] },
     ] },
   };
   const slot2 = { kind: "slot", poolId: "slot:2" as never } as const, free = { kind: "freeUse", poolId: "free-cast" as never } as const, ritual = { kind: "ritual" } as const;
@@ -674,14 +674,12 @@ test("Wizard cast options check school, slot, tests, level and class list in one
   const animate: Spell = { ...fireball, id: 36, name: "Animate Dead", level: 3, school: "necromancy", saves: [], damageTypes: [],
     cast: { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } } };
 
-  const offer = (spell: Spell, level: number, payment: typeof slot2 | typeof free | typeof ritual | { kind: "atWill" }, classId = sheet.build.classes[0].id) =>
-    spellOptions(castOptionsOf(sheet, spell, level), spell, level, { quick: true, payment, classId }).map(row => row.pick.use);
+  const offer = (spell: Spell, level: number, payment: typeof slot2 | typeof free | typeof ritual | { kind: "atWill" }) =>
+    spellOptions(castOptionsOf(sheet, spell, level), spell, level, { quick: true, payment }).map(row => row.pick.use);
 
-  // Sculpt Spells is offered on Evocation spells from another class's spell list (not narrowed by ownClass), and on cantrips with a save.
+  // Sculpt Spells is offered on Evocation spells from another class's spell list, and on cantrips with a save.
   expect(offer(fireball, 3, slot2)).toEqual(["careful", "sculpt"]);
   expect(offer(cantrip, 0, { kind: "atWill" })).toEqual(["careful", "sculpt"]);
-  // ownClass narrows only when requested.
-  expect(offer(fireball, 3, slot2, wizClass.id)).toEqual(["careful", "sculpt", "own-only"]);
   // Split Enchantment (AU 6) needs a slot; ritual and free casts do not offer it. PHB 10 needs level 1+ and 1 target.
   expect(offer(hold, 2, slot2)).toEqual(["careful", "twin", "split", "split-phb"]);
   expect(offer(hold, 3, slot2)).toEqual(["careful", "twin", "split"]);
@@ -805,4 +803,18 @@ test("Sorcery Incarnate hides the one-Metamagic note only while Innate Sorcery r
     },
   };
   expect(twoMetamagicAllowed(viaRoll)).toBe(true);
+});
+
+test("secondTarget offers named-spell options on a record without steps while PHB Split Enchantment stays strict (P6C-R5)", () => {
+  const choice = (use: string, rule: CastOption) => ({ pick: { use }, name: use, amount: 0, payers: [], rule }) as unknown as CastChoice;
+  const words = choice("words", { spells: ["Power Word Heal", "Power Word Kill"], change: "secondTarget" });
+  const splitPhb = choice("split-phb", { school: "enchantment", minLevel: 1, change: "secondTarget" });
+  const pwk2014: Spell = {
+    id: 90, revision: 1, name: "Power Word Kill", source: "PHB", origin: "imported", level: 9, school: "enchantment",
+    ritual: false, concentration: false, castingTime: "1 action", castingUnit: "action", range: "60 feet",
+    components: { v: true, s: false, m: false }, materialConsumed: false, duration: "Instantaneous",
+    description: "", classes: ["Bard", "Wizard"], damageTypes: [], saves: [], conditions: [], aliases: [], locallyEdited: false,
+    cast: { steps: [] },
+  };
+  expect(spellOptions([words, splitPhb], pwk2014, 9, { quick: true }).map(row => row.pick.use)).toEqual(["words"]);
 });

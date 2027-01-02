@@ -226,7 +226,7 @@ export function useForm(props: FormProps) {
   const castOptions = sheet && spell && payment.kind === "cast" ? {
     choices: spellOptions(castOptionsOf(sheet, spell, paidLevel ?? spell.level), props.records.spell, paidLevel ?? spell.level, {
       brief: bound?.brief, quick: canQuicken(spell, { payment: payment.casting, castLevel: paidLevel ?? spell.level }, { printed: props.records.spell ?? undefined }),
-      payment: payment.casting, spell, classId: sheet.build.spellSources.find(row => row.id === spell.sourceId)?.classId,
+      payment: payment.casting, spell,
     }), picks: stored.options ?? [], spell, payment: payment.casting, marked: payment.marked,
     twoMetamagic: twoMetamagicAllowed(sheet, innateRunning),
   } : undefined;

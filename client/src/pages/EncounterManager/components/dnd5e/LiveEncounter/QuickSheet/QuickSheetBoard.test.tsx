@@ -711,6 +711,70 @@ describe("Hunter's Mark on the board", () => {
     expect(asked()).toEqual([]);
   });
 
+  test("a Twinned cast from the quick sheet goes to the board as useCast with the option (P6C-R2)", async () => {
+    const cls = liveNeris.build.classes[0].id;
+    const points = "sorcery-points" as PcManualPoolId;
+    const holdId = "hold-person" as PcSpellId;
+    const srcId = liveNeris.build.spellSources[0].id;
+    const twinFeat = "twin-feat" as PcFeatureId;
+    const withTwin = reprojectSheet(liveNeris, {
+      build: {
+        ...liveNeris.build,
+        features: [
+          ...liveNeris.build.features,
+          { id: twinFeat, name: "Twinned Spell", category: "class", classId: cls, source: { name: "Twinned Spell", catalogId: 402 }, choices: [], paragraphs: [] },
+        ],
+        pools: [
+          ...liveNeris.build.pools,
+          { id: points, label: "Sorcery Points", resourceKey: "sorcery-points", capacity: 6, source: { name: "Sorcerer" }, recovery: [{ on: "long", kind: "all" }] },
+        ],
+        spellSources: [{
+          ...liveNeris.build.spellSources[0],
+          spells: [
+            ...liveNeris.build.spellSources[0].spells,
+            { id: holdId, name: "Hold Person", level: 2, spellId: 711, availability: "alwaysPrepared",
+              details: { castingTime: "1 action", range: "60 feet", duration: "1 minute", concentration: true, components: "V, S, M", paragraphs: [] } },
+          ],
+        }],
+      },
+    });
+    served = {
+      ...withTwin,
+      featureCatalog: {
+        402: {
+          kind: "optionalFeature", revision: 1, origin: "imported",
+          uses: [{ key: "twin", name: "Twinned Spell", onCast: { group: "metamagic", change: "twin" }, cost: { pool: "sorcery-points", amount: 1 }, steps: [] }],
+        },
+      },
+    };
+    const holdSpell = {
+      id: 711, name: "Hold Person", source: "XPHB", level: 2, school: "enchantment", ritual: false, concentration: true,
+      castingTime: "1 action", castingUnit: "action", components: { v: true, s: true, m: true }, classes: ["Sorcerer"],
+      damageTypes: [], saves: ["wis"], aliases: [], range: "60 feet", materialConsumed: false, duration: "1 minute",
+      description: "Paralyze.", conditions: ["paralyzed"], revision: 1, locallyEdited: false,
+      cast: { steps: [{ targets: { who: "creatures", count: { base: 1, perLevel: 1 }, creatureTypes: ["humanoid"] }, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }], effect: { duration: { kind: "manual" } } },
+    };
+    const user = userEvent.setup();
+    recordCommands();
+    socket().autoAck("encounter:request", () => ({ success: true }));
+    server.use(http.get("/api/dnd5e/spells/711", () => json({ spell: holdSpell })));
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    await user.click(await screen.findByRole("tab", { name: "Spells" }));
+    const dialog = await castDialog(user, "Hold Person");
+    await user.click(await dialog.findByRole("checkbox", { name: /Twinned Spell/i }));
+    await user.click(dialog.getByRole("button", { name: /Level 2 slot/i }));
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0][0]).toMatchObject({
+      baseVersion: 4,
+      requestedEvents: [{ type: "useCast", values: { targetId: 0, command: {
+        kind: "cast", sourceId: srcId, spellId: holdId, payment: { kind: "slot", poolId: "slot:2" },
+        options: [{ featureId: twinFeat, use: "twin", option: { id: 402, revision: 1 } }],
+      } } }],
+    });
+    expect(commands).toEqual([]);
+  });
+
   test("names what ends, and asks again when that or the quarry changed", async () => {
     liveRanger();
     joinState.effects = effectsOf(markedBy(7, 1, "Bane", false));

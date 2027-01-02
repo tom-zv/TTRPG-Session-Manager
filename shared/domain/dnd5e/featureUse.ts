@@ -62,8 +62,6 @@ export interface CastOption {
   spellAttack?: true;
   /** The spell's range is not Self. */
   notSelf?: true;
-  /** Only spells cast from the class that holds this feature. */
-  ownClass?: true;
   group?: "metamagic";
   change?: "twin" | "level" | "extend" | "transmute" | "secondTarget" | "heightened" | "careful" | "sculpt";
   beside?: true;
@@ -200,7 +198,6 @@ const castOption = object({
   rollsDamage: optional(oneOf(true)),
   spellAttack: optional(oneOf(true)),
   notSelf: optional(oneOf(true)),
-  ownClass: optional(oneOf(true)),
   group: optional(oneOf("metamagic")),
   change: optional(oneOf("twin", "level", "extend", "transmute", "secondTarget", "heightened", "careful", "sculpt")),
   beside: optional(oneOf(true)), takes: optional(oneOf("bonus action")),

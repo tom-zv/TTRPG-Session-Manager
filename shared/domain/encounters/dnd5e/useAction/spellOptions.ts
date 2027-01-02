@@ -1,6 +1,6 @@
 import type { PcCastTerms } from "../../../../DTO/pcCatalog/types.js";
 import type { EffectDuration } from "../../../../DTO/effects/types.js";
-import { TRANSMUTABLE, type PcCastingPayment, type PcCastOption, type PcClassId, type PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import { TRANSMUTABLE, type PcCastingPayment, type PcCastOption, type PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import type { CastOption } from "../../../dnd5e/featureUse.js";
 import { HOMEBREW_SPELL_SOURCE, type Spell } from "../../../dnd5e/spell.js";
 import { castAt } from "../../../dnd5e/spellEffect.js";
@@ -78,14 +78,13 @@ export interface SpellOptionContext {
   quick: boolean;
   payment?: PcCastingPayment;
   spell?: Pick<PcSpellView, "name" | "level" | "magic" | "details">;
-  classId?: PcClassId;
 }
 
 /**
  * Only offer what the spell and payment can use. Shared across the encounter form, sheet cast dialog and server.
  * A spell can name a type in a later step alone. An instantaneous spell has no duration to extend, whatever it leaves behind.
  */
-export function spellOptions(choices: CastChoice[], printed: Spell | null | undefined, level: number, { brief, quick, payment, spell, classId }: SpellOptionContext) {
+export function spellOptions(choices: CastChoice[], printed: Spell | null | undefined, level: number, { brief, quick, payment, spell }: SpellOptionContext) {
   if (!choices.length) return choices;
   const rules = printed && castAt(printed, level).rules;
   const types = new Set([...(printed?.damageTypes ?? []), ...rules?.steps.flatMap(step =>
@@ -106,7 +105,6 @@ export function spellOptions(choices: CastChoice[], printed: Spell | null | unde
   return choices.flatMap((choice): CastChoice[] => {
     const { rule } = choice;
     if (rule.spells && (!spellName || !rule.spells.some(name => name.toLowerCase() === spellName.toLowerCase()))) return [];
-    if (rule.ownClass && (!choice.classId || !classId || choice.classId !== classId)) return [];
     if (rule.school && school !== rule.school) return [];
     if (rule.slot && payment?.kind !== "slot") return [];
     if (rule.minLevel !== undefined && baseLevel < rule.minLevel) return [];
@@ -132,7 +130,7 @@ export function spellOptions(choices: CastChoice[], printed: Spell | null | unde
       }
       case "twin": return rules && gainsCreature(rules) ? [choice] : [];
       case "level": return [choice];
-      case "secondTarget": return rules ? oneCreature(rules, printed!.level, level) ? [choice] : [] : rule.spells ? [choice] : [];
+      case "secondTarget": return rules?.steps.length ? oneCreature(rules, printed!.level, level) ? [choice] : [] : rule.spells ? [choice] : [];
       case "extend": {
         const duration = rules?.effect?.duration;
         return brief || /\b\d+ (minutes?|hours?)\b/i.test(printed?.duration ?? "") && (!duration || extended(duration) !== duration) ? [choice] : [];

@@ -42,7 +42,8 @@ const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
 
 /** Whether a cast takes its price and nothing else. One that also changes gear or HP is paid on the sheet, and its mark is made by hand. */
 function paysAlone(sheet: PcSheet, command: PcSheetCommand, rules: PcCastRules) {
-  const plan = previewPcSheetCommand(sheet, command, rules);
+  const check = command.kind === "cast" && command.options ? { ...command, options: undefined } : command;
+  const plan = previewPcSheetCommand(sheet, check, rules);
   return plan.ok && !plan.change.items && plan.change.currentHp === undefined;
 }
 

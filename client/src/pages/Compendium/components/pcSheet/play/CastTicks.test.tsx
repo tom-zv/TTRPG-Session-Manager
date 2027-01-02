@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcBuild, PcClassId, PcFeature, PcManualPoolId, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
@@ -358,6 +358,43 @@ describe("Wizard cast options on the sheet (6c)", () => {
     expect(screen.queryByText(/Metamagic option/i)).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: /Extended Spell/i }));
     expect(screen.getByText(/up to two Metamagic options/i)).toBeVisible();
+    anchor.remove();
+  });
+
+  test("Quickened Spell can be ticked and cast from the sheet popover (P6C-R1)", async () => {
+    const sheet = aberrantMindSheet(6);
+    const sent: PcSheetCommand[] = [];
+    const anchor = document.createElement("button");
+    document.body.appendChild(anchor);
+    const adapter: PcSheetAdapter = {
+      sheet, context: sheet.context, role: "owner",
+      run: async (command: PcSheetCommand) => {
+        sent.push(command);
+        return applyLocally(sheet, command);
+      },
+      saveBuild: async change => saveLocally(sheet, change),
+      refresh: async () => {},
+    };
+    renderWithProviders(
+      <PcSheetAdapterContext.Provider value={adapter}>
+        <PcCommandScope>
+          <CastPopover anchor={anchor} sourceId={SOURCE_ID} spellId={HUNGER_ID} onClose={() => {}} />
+        </PcCommandScope>
+      </PcSheetAdapterContext.Provider>,
+      { user: testUser() },
+    );
+
+    const quick = await screen.findByRole("checkbox", { name: /Quickened Spell/i });
+    fireEvent.click(quick);
+    expect(screen.queryByRole("alert")).toBeNull();
+    const castBtn = screen.getByRole("button", { name: /Sorcery Points/i });
+    expect(castBtn).toBeEnabled();
+    fireEvent.click(castBtn);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      kind: "cast", sourceId: SOURCE_ID, spellId: HUNGER_ID,
+      options: [{ featureId: QUICK_ID, use: "quick", option: { id: 202, revision: 1 } }],
+    });
     anchor.remove();
   });
 });
