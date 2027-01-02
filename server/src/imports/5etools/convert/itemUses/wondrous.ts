@@ -212,5 +212,39 @@ const others: ItemUses = {
     on(["bonusAction", "enters"], save(area, "dex", damage("landed", dice(8, 10), "force")))], effect: lasts(next("source", "start"), "A Bonus Action moves it 5 feet for each point of Intelligence modifier. Whoever drops to 0 is obliterated.") })],
 };
 
+/** What an item adds to a hit or to damage for a price, each time. */
+const extras: ItemUses = {
+  "named:blood amulet|au": [use("Blood Price", { ...charges(1), dc: 15, note: "When you deal damage to a creature. On a failed save it gains 1 Exhaustion level: set that on the board.",
+    steps: [save(target, "con", damage("always", dice(2, 10), "necrotic"))] })],
+  "named:blood fury tattoo|tce": [
+    use("Bloodthirsty Strike", { ...charges(1), note: "After a weapon hit. You regain as many Hit Points as the necrotic damage dealt: enter that as your healing.",
+      steps: [always(target, damage("always", dice(4, 6), "necrotic")), always(self, heal("byHand"))] }),
+    use("Retaliate", { timing: "reaction", ...charges(1), note: "When a creature you see damages you: make a melee attack against it, with Advantage.", steps: [] }),
+  ],
+  // The die is the character's own, and an item's price cannot take it: a use for each size.
+  "named:crown of the wrath bringer|bgg": [6, 8, 10, 12].map(sides => use(`Wrath with a d${sides}`,
+    { note: "After you hit with an attack roll. Spend that Hit Die on your sheet.", steps: [always(target, damage("always", dice(1, sides), "psychic"))] })),
+  "named:fulminating treatise|tce": [
+    use("Fulminate", { timing: "reaction", ...charges(1), note: "When one creature you see takes damage from your Evocation spell.",
+      steps: [always(target, damage("always", dice(2, 6), "force"), { on: "always", kind: "effect", if: "it is Large or smaller" })],
+      effect: { ...lasts(manual, "Clear on standing."), conditions: [{ name: "prone" }] } }),
+    use("Swap a prepared spell", { ...charges(1), steps: [], note: "After 1 minute of study: replace a prepared Wizard spell with an Evocation spell from the book." }),
+  ],
+  "named:gauntlets of rage|coa": [
+    use("Fury", { note: "It starts by itself after a melee weapon attack. Once until a Short or Long Rest.",
+      steps: [held, on(["trigger"], always(self, heal(dice(2, 8))))],
+      effect: { ...lasts(minutes(1), "Can't cast spells or speak. Each time you deal damage, regain Hit Points; you may then also remove a condition from yourself or end this fury."),
+        ...defend({ conditionImmune: ["charmed", "frightened"] }) } }),
+    // No item's price takes a spell slot, and no item's dice grow with one.
+    use("Fury Strike", { note: "While furious, spend a spell slot on your sheet before a melee attack. On a hit it deals 1d6 for each level of the slot: enter the total.",
+      steps: [always(target, damage("always", dice(1, 6), "necrotic"))] }),
+  ],
+  "named:hunter's coat|egw": [use("Hunter's Bite", { ...charges(1), note: "After you hit a creature that doesn't have all its Hit Points.", steps: [always(target, damage("always", dice(1, 10), "necrotic"))] })],
+  // One more die of whatever weapon is used, so there is no amount to name here.
+  "named:obviator's lenses|ai": [use("Focus the lenses", { steps: [],
+    note: `From rank 4: Advantage on one weapon attack roll. If it hits, roll one more weapon damage die and add it to that attack's damage. ${dawn}` })],
+  "named:rogue card|bmt": [use("Rogue's Strike", { note: `After a weapon hit, while you hold the card. ${dawn}`, steps: [always(target, damage("always", dice(6, 6), "force"))] })],
+};
+
 /** Everything that is not a potion, a poison, gear or a weapon. */
-export const wondrous: ItemUses = { ...rings, ...guards, ...rodsAndWands, ...worn, ...artifacts, ...others };
+export const wondrous: ItemUses = { ...rings, ...guards, ...rodsAndWands, ...worn, ...artifacts, ...others, ...extras };

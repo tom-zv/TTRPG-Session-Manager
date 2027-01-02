@@ -6,6 +6,7 @@ import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { carriedUses, itemCastOf } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import type { UseActionRequest, UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
+import { itemUsesOf } from "src/imports/5etools/convert/itemUses/index.js";
 import { lockInventoryForWrite, storeLockedInventory } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import { CAPTAIN, LIN, ORIN, useTable } from "../../fixtures/useTable.js";
 import { asToken } from "../../support/http.js";
@@ -109,6 +110,26 @@ test("a charged item saves against its own DC, pays from one copy of the stack, 
   const used = [];
   for (let turn = 0; turn < 8 && used.at(-1) === undefined; turn += 1) used.push(await spent());
   expect(used.at(-1)).toMatch(/charge/i);
+});
+
+test("a price that grows with what is spent takes all of it or nothing, and Undo and Redo move the damage and the charges together", async () => {
+  const t = await itemTable();
+  await t.editLamp(itemUsesOf("named:baba yaga's pestle|tce")!);
+  // One copy, so that every price comes off the same six charges.
+  await asToken(t.http.put(`/api/dnd5e/entities/${t.lin}/inventory`), t.gm.token).send({ items: [{ name: "Sun Lamp", itemId: t.items.lamp.id, quantity: 1 }] }).expect(200);
+  const strike = async (key: string) => t.useItem(key, { rows: [t.row(CAPTAIN)], totals: [{ step: 0, result: 0, amount: 12 }] }, { defenses: t.plain([0, CAPTAIN]) });
+  const seen = async () => [(await t.member(CAPTAIN)).currentHp, (await t.sheet()).inventory.items[0].copy?.charges?.current];
+  await t.accept(await strike("force-with-3-charges"), t.table);
+  expect(await seen()).toEqual([18, 3]);
+  const two = await t.accept(await strike("force-with-2-charges"), t.table);
+  expect(await seen()).toEqual([6, 1]);
+  // One charge is left, and two are asked for.
+  expect(await t.apply(await strike("force-with-2-charges"), t.table)).toMatchObject({ success: false, error: expect.stringMatching(/charge/i) });
+  expect(await seen()).toEqual([6, 1]);
+  expect(await t.undo(two, true)).toBe(true);
+  expect(await seen()).toEqual([18, 3]);
+  expect(await t.undo(two, true)).toBe(true);
+  expect(await seen()).toEqual([6, 1]);
 });
 
 test("charges are told in the review, for one use and for two of one copy together, and nobody puts them back unseen", async () => {

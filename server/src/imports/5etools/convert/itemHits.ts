@@ -243,7 +243,7 @@ export const itemHits: ReadonlyMap<string, readonly ItemHit[]> = new Map(Object.
 
 /** Items whose text speaks of more damage or a bonus to these rolls and that have no row for it. */
 export const itemHitTexts: Readonly<Record<string, readonly string[]>> = {
-  "Paid for each time": [
+  "Paid for each time: its use says it": [
     "named:baba yaga's pestle|tce", "named:blackstaff|wdh", "named:blood amulet|au", "named:blood fury tattoo|tce", "named:crown of the wrath bringer|bgg",
     "named:devlin's staff of striking|toa", "named:eldritch staff|wbtw", "named:fulminating treatise|tce", "named:gauntlets of rage|coa", "named:hunter's coat|egw",
     "named:obviator's lenses|ai", "named:rogue card|bmt", "named:staff of striking|xdmg", "named:staff of thunder and lightning|xdmg", "named:staff of withering|xdmg",

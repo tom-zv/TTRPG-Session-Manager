@@ -17,6 +17,11 @@ const staffOfThunder: ItemUse[] = [
   use("Thunderclap", { ...action, dc: 17, note: `Everyone within 60 feet. ${dawn}`, ...forced(area, "con", { duration: minutes(1), conditions: [{ name: "deafened" }] }, halved(dice(2, 6), "thunder")) }),
 ];
 
+/** Extra damage on a hit for one to three charges: a use for each count, so that one Undo takes back damage and charges. */
+const charged = (name: string, sides: number, type: string, note: string): ItemUse[] => [1, 2, 3].map(count =>
+  use(count === 1 ? name : `${name} with ${count} charges`, { ...charges(count), note, steps: [always(target, damage("always", dice(count, sides), type))] }));
+const pestle = charged("Force", 8, "force", "After a melee hit with the pestle as a quarterstaff.");
+
 /** Weapons and staffs, by the family for those that many base weapons can be. */
 export const weapons: ItemUses = {
   "named:axe of the dwarvish lords|xdmg": [use("Conjure Earth Elemental", { ...action, note: dawn, ...runs(day, "Acts right after you. Take it off the board when it dies or you dismiss it.") })],
@@ -51,6 +56,17 @@ export const weapons: ItemUses = {
   "named:true-ice shards (rapier)|coa": [use("The Best Defense", { timing: "reaction", note: "As you are attacked.",
     steps: [held], effect: { duration: next("source", "end"), ...change(ac(3)), ...remind("An attack with the rapier has no +3 to its attack and damage rolls.") } })],
   "named:whelm|xdmg": [use("Shock Wave", { ...action, dc: 20, note: `Those you choose on the ground within 60 feet. ${dawn}`, ...forced(area, "con", { duration: minutes(1), conditions: [{ name: "stunned" }], ...repeat("con") }) })],
+
+  "named:baba yaga's mortar and pestle|tce": pestle,
+  "named:baba yaga's pestle|tce": pestle,
+  "named:blackstaff|wdh": [use("Power Strike", { ...charges(1), note: `${meleeHit} If you spend the last charge, roll a d20: on a 1 only the +2 to attack and damage stays, on a 20 it regains 1d8 + 2.`,
+    steps: [always(target, damage("always", dice(1, 6), "force"))] })],
+  "named:devlin's staff of striking|toa": charged("Force", 6, "force", `${meleeHit} If you spend the last charge, roll a d20: on a 1 the staff is nonmagical.`),
+  "named:eldritch staff|wbtw": [
+    ...charged("Lightning", 8, "lightning", `${meleeHit} If you spend the last charge, roll a d20: on a 1 the staff is destroyed.`),
+    use("Eldritch Escape", { timing: "reaction", ...charges(3), note: "When you take damage: teleport up to 60 feet to a space you see. If you spend the last charge, roll a d20: on a 1 the staff is destroyed.",
+      steps: [held], effect: { duration: next("source", "start"), conditions: [{ name: "invisible" }], ...remind("Ends early when you attack, cast a spell or deal damage.") } }),
+  ],
 
   "named:staff of striking|xdmg": [use("Force", { ...charges(1), note: `${meleeHit} Up to 3 charges, each for its own use.`, steps: [always(target, damage("always", dice(1, 6), "force"))] })],
   "named:staff of swarming insects|xdmg": [use("Insect Cloud", { ...action, ...charges(1), ...runs(minutes(10), "30-foot Emanation is Heavily Obscured for others. A strong wind disperses it and ends the effect.") })],

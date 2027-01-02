@@ -70,7 +70,7 @@ describe.skipIf(!existsSync(join(data, "items.json")))("the reviewed uses and sp
   });
 
   // Read from the text on its own, so that a price changed by mistake shows. The first number is what the item holds.
-  test.each<[key: string, holds: number | string | undefined, uses: Record<string, number | "one" | "free">, casts?: Record<string, number>]>([
+  test.each<[key: string, holds: number | string | undefined, uses: Record<string, number | "one" | "free">, casts?: Record<string, number | "perRest">]>([
     ["named:net|xphb", undefined, { "Throw": "free" }],
     ["named:candle|xphb", undefined, { "Light it": "one" }],
     ["named:torch|xphb", undefined, { "Light it": "one" }],
@@ -89,6 +89,19 @@ describe.skipIf(!existsSync(join(data, "items.json")))("the reviewed uses and sp
     ["named:dust of dryness|xdmg", "1d6 + 4", { "Sprinkle on an Elemental": 1 }],
     ["named:keoghtom's ointment|xdmg", "1d4 + 1", { "Apply a dose": 1 }],
     ["named:necklace of fireballs|xdmg", "1d6 + 3", {}, { fireball: 1 }],
+    ["named:baba yaga's mortar and pestle|tce", 12, { "Force": 1, "Force with 2 charges": 2, "Force with 3 charges": 3 }],
+    ["named:baba yaga's pestle|tce", 12, { "Force": 1, "Force with 2 charges": 2, "Force with 3 charges": 3 }],
+    ["named:blackstaff|wdh", 20, { "Power Strike": 1 }, { "dispel magic": 1, "magic missile": 1, "ray of enfeeblement": 1, "levitate": 2, "cone of cold": 5, "fireball": 5, "hold monster": 5, "lightning bolt": 5, "wall of force": 5, "globe of invulnerability": 6 }],
+    ["named:blood amulet|au", 3, { "Blood Price": 1 }],
+    ["named:blood fury tattoo|tce", 10, { "Bloodthirsty Strike": 1, "Retaliate": 1 }],
+    ["named:crown of the wrath bringer|bgg", undefined, { "Wrath with a d6": "free", "Wrath with a d8": "free", "Wrath with a d10": "free", "Wrath with a d12": "free" }, { fear: "perRest" }],
+    ["named:devlin's staff of striking|toa", 10, { "Force": 1, "Force with 2 charges": 2, "Force with 3 charges": 3 }],
+    ["named:eldritch staff|wbtw", 10, { "Lightning": 1, "Lightning with 2 charges": 2, "Lightning with 3 charges": 3, "Eldritch Escape": 3 }],
+    ["named:fulminating treatise|tce", 3, { "Fulminate": 1, "Swap a prepared spell": 1 }],
+    ["named:gauntlets of rage|coa", undefined, { "Fury": "free", "Fury Strike": "free" }],
+    ["named:hunter's coat|egw", 3, { "Hunter's Bite": 1 }],
+    ["named:obviator's lenses|ai", undefined, { "Focus the lenses": "free" }],
+    ["named:rogue card|bmt", undefined, { "Rogue's Strike": "free" }],
   ])("%s costs what its text says", (key, holds, uses, casts = {}) => {
     const { charges, uses: own = [], effects = [] } = recordsOf().find(({ importKey }) => importKey === key)!.details;
     expect([charges, Object.fromEntries(own.map(({ name, cost }) => [name, cost?.one ? "one" : cost?.charges ?? "free"]))]).toEqual([holds, uses]);
