@@ -1032,12 +1032,14 @@ function retainGrantDecisions(spells: SpellViews, projected: SpellViews, build: 
     if (row.unpublished) spell.unpublished = true;
     if (row.rangerGrant) spell.rangerGrant = row.rangerGrant;
   }
-  for (const row of projected) if (row.druidGrant) {
+  for (const row of projected) if (row.druidGrant || row.psionicPoolId) {
     const spell = spells.find(entry => entry.sourceId === row.sourceId && entry.id === row.id);
-    if (spell) {
+    if (!spell) continue;
+    if (row.druidGrant) {
       spell.druidGrant = row.druidGrant;
       if (row.starMapStowed && play.druid?.starMap?.held === false) spell.starMapStowed = true;
     }
+    if (row.psionicPoolId && !spell.binding) spell.psionicPoolId = row.psionicPoolId;
   }
   for (const spell of spells) {
     if (!spell.binding) continue;

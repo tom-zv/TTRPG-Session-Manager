@@ -15,6 +15,7 @@ import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/pla
 import { isPcMissingLine, pcReviewLines, pcUntickedLines } from 'shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js';
 import { refreshPcOrigin, withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
 import { pcSpellMarks } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
+import { calculatePcSheetPreview, previewPcSheetCommand } from 'shared/domain/encounters/dnd5e/pcResources.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { import5eToolsSpells } from 'src/imports/5etools/5eToolsSpellImportService.js';
@@ -3006,5 +3007,176 @@ describe.skipIf(!existsSync(pinnedData))('older Sorcerer subclass spells can be 
       'Arms of Hadar', 'Detect Thoughts', 'Dissonant Whispers', "Evard's Black Tentacles",
       'Hunger of Hadar', 'Sending', 'Suggestion', 'Summon Aberration',
     ]);
+  });
+
+  // Helper mimicking normal-import replaceOptionReferences: move a TCE Summon spell's startsAs to XPHB.
+  const summonAsXphb = (sub: PcCatalogOptionDetail, summonName: string) => ({
+    choices: sub.choices.filter(c => c.kind === 'spell').map(c => c.startsAs?.name === summonName
+      ? { ...c, startsAs: { ...c.startsAs, source: 'XPHB' } } : c),
+  });
+
+  test('SL-R4: Update keeps held 2024 Aberrant Mind spells when 2014 PHB and TCE Summon Aberration printings become visible while new picks still follow the strict rule', async () => {
+    const { openDecisions } = await import(/* @vite-ignore */ `${CLIENT}/build/buildStatus.js`) as { openDecisions: OpenDecisions };
+    const { previewAcquire, acquireItemId } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      previewAcquire: PreviewAcquire; acquireItemId: (item: object) => string;
+    };
+
+    // --- Aberrant Mind 5 (2024 spells only) -> 2014 PHB printings become visible -> Update ---
+    const abSpecs7: SpellSpec[] = [
+      ...ABERRANT_SPELLS,
+      { name: "Evard's Black Tentacles", level: 4, school: 'conjuration', classes: ['Wizard'], source: 'XPHB' },
+      { name: 'Summon Aberration', level: 4, school: 'conjuration', classes: ['Warlock', 'Wizard'], source: 'XPHB' },
+    ];
+    const ab = await setupSorcerer('XPHB', 'Aberrant Mind', abSpecs7, { throughLevel: 7 });
+    const abKey = 'subclass:aberrant mind|sorcerer|xphb|tce';
+    await ab.app.load(ab.records, { [abKey]: summonAsXphb(ab.subclass, 'Summon Aberration') });
+    const abSubNormal = (await ab.app.previewOptions()).find(row => row.id === ab.subclass.id)!;
+    const abSpellChoices = abSubNormal.choices.filter(c => c.kind === 'spell');
+    const abStart = await ab.app.read();
+    const abLv5 = ab.app.levelTo(abStart, ab.klass, 5);
+    abLv5.build.classes[0].subclass = pcBuildOrigin(abSubNormal);
+    const abSheet = await ab.app.saved([...abLv5.acquire, ab.app.asks(
+      { ...abStart, build: previewClassRules(abLv5.build, ab.klass) }, abSubNormal,
+      abSpellChoices.filter(c => (c.level ?? 1) <= 5).map(c => ab.pick(c.key, c.startsAs!.name)),
+    )], { build: abLv5.build });
+
+    // Now the 2014 PHB printings become visible and the subclass record updates.
+    const phbArmsId = await makeSpell(ab.app, { name: 'Arms of Hadar', level: 1, school: 'conjuration', classes: ['Warlock'], source: 'PHB' });
+    for (const spec of [
+      { name: 'Dissonant Whispers', level: 1, school: 'enchantment' as const, classes: ['Bard'] },
+      { name: 'Calm Emotions', level: 2, school: 'enchantment' as const, classes: ['Bard', 'Cleric'] },
+      { name: 'Detect Thoughts', level: 2, school: 'divination' as const, classes: ['Sorcerer', 'Wizard'] },
+      { name: 'Hunger of Hadar', level: 3, school: 'conjuration' as const, classes: ['Warlock'] },
+      { name: 'Sending', level: 3, school: 'abjuration' as const, classes: ['Bard', 'Cleric', 'Wizard'] },
+    ]) await makeSpell(ab.app, { ...spec, source: 'PHB' });
+    await ab.app.load(ab.records, { [abKey]: { ...summonAsXphb(ab.subclass, 'Summon Aberration'), sections: [{ text: 'Updated note.' }] } });
+
+    const abUpdated5 = (await ab.app.command({
+      kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: abSheet.revisions.build },
+    }).expect(200)).body as PcSheet;
+    expect(abUpdated5.refreshIssues).toBeUndefined();
+    const abAfterOpts = await ab.app.previewOptions();
+    const abAfterCat: Catalog = { options: new Map(abAfterOpts.map(e => [e.id, e])), failed: new Set() };
+    const abSubMarks5 = new Set(pcSpellMarks(abUpdated5.build.classes[0].subclass).map(m => m.id));
+    expect(abUpdated5.calculated.spells.filter(s => abSubMarks5.has(s.id)).map(s => [s.name, s.spellId]).sort())
+      .toEqual(['Arms of Hadar', 'Calm Emotions', 'Detect Thoughts', 'Dissonant Whispers', 'Hunger of Hadar', 'Mind Sliver', 'Sending']
+        .map(name => [name, ab.ids.get(name)]));
+    expect(openDecisions(abUpdated5.build, abUpdated5.entity, abAfterCat).decisions.filter(d => (d as { optionId?: number }).optionId === ab.subclass.id)).toEqual([]);
+
+    // Control: while PHB Arms of Hadar is visible, exchanging away and trying a NEW pick of XPHB Arms of Hadar is refused (400), whereas PHB Arms of Hadar is accepted (200).
+    const abItem = { optionId: ab.subclass.id, classId: ID };
+    const swapOut = previewAcquire({ build: abUpdated5.build, previous: abUpdated5.build, entity: abUpdated5.entity }, [abItem], {
+      ticks: {}, choices: { [acquireItemId(abItem)]: { 'spells-1-known-1-1': { picks: ab.pick('spells-1-known-1-1', 'Charm Person').selections, dirty: true } } },
+    }, abAfterCat);
+    const swappedOut = await ab.app.saved(swapOut.requests);
+    const badNewPick = previewAcquire({ build: swappedOut.build, previous: swappedOut.build, entity: swappedOut.entity }, [abItem], {
+      ticks: {}, choices: { [acquireItemId(abItem)]: { 'spells-1-known-1-1': { picks: ab.pick('spells-1-known-1-1', 'Arms of Hadar').selections, dirty: true } } },
+    }, abAfterCat);
+    await ab.app.refused(badNewPick.requests);
+    const goodPhbPick = previewAcquire({ build: swappedOut.build, previous: swappedOut.build, entity: swappedOut.entity }, [abItem], {
+      ticks: {}, choices: { [acquireItemId(abItem)]: { 'spells-1-known-1-1': { picks: [{ key: `new-spell-${phbArmsId}`, label: 'Arms of Hadar', spellId: phbArmsId }], dirty: true } } },
+    }, abAfterCat);
+    await ab.app.saved(goodPhbPick.requests);
+
+    // --- Aberrant Mind 7: held XPHB Summon Aberration survives Update when startsAs switches to TCE ---
+    const abSubNormal2 = (await ab.app.previewOptions()).find(row => row.id === ab.subclass.id)!;
+    const abCur = await ab.app.read();
+    const abLv7 = ab.app.levelTo(abCur, ab.klass, 7);
+    const abAt7 = await ab.app.saved([...abLv7.acquire, ab.app.asks(
+      { ...abCur, build: previewClassRules(abLv7.build, ab.klass) }, abSubNormal2,
+      abSubNormal2.choices.filter(c => c.kind === 'spell').filter(c => (c.level ?? 1) === 7).map(c => ab.pick(c.key, c.startsAs!.name)),
+    )], { build: abLv7.build });
+    await makeSpell(ab.app, { name: "Evard's Black Tentacles", level: 4, school: 'conjuration', classes: ['Wizard'], source: 'PHB' });
+    await makeSpell(ab.app, { name: 'Summon Aberration', level: 4, school: 'conjuration', classes: ['Warlock', 'Wizard'], source: 'TCE' });
+    await ab.app.load(ab.records);
+    const abUpdated7 = (await ab.app.command({
+      kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: abAt7.revisions.build },
+    }).expect(200)).body as PcSheet;
+    expect(abUpdated7.refreshIssues).toBeUndefined();
+    expect(abUpdated7.calculated.spells.find(s => s.name === 'Summon Aberration')?.spellId).toBe(ab.ids.get('Summon Aberration'));
+    expect(abUpdated7.calculated.spells.find(s => s.name === "Evard's Black Tentacles")?.spellId).toBe(ab.ids.get("Evard's Black Tentacles"));
+    const abFinalCat: Catalog = { options: new Map((await ab.app.previewOptions()).map(e => [e.id, e])), failed: new Set() };
+    expect(openDecisions(abUpdated7.build, abUpdated7.entity, abFinalCat).decisions.filter(d => (d as { optionId?: number }).optionId === ab.subclass.id)).toEqual([]);
+  });
+
+  test('SL-R4: Update keeps held 2024 Clockwork Soul spells when 2014 PHB and TCE Summon Construct printings become visible', async () => {
+    const { openDecisions } = await import(/* @vite-ignore */ `${CLIENT}/build/buildStatus.js`) as { openDecisions: OpenDecisions };
+    const cwSpecs7: SpellSpec[] = [
+      ...CLOCKWORK_SPELLS,
+      { name: 'Freedom of Movement', level: 4, school: 'abjuration', classes: ['Bard', 'Cleric', 'Druid', 'Ranger'], source: 'XPHB' },
+      { name: 'Summon Construct', level: 4, school: 'conjuration', classes: ['Wizard'], source: 'XPHB' },
+    ];
+    const cw = await setupSorcerer('XPHB', 'Clockwork Soul', cwSpecs7, { throughLevel: 7 });
+    const cwKey = 'subclass:clockwork soul|sorcerer|xphb|tce';
+    await cw.app.load(cw.records, { [cwKey]: summonAsXphb(cw.subclass, 'Summon Construct') });
+    const cwSubNormal = (await cw.app.previewOptions()).find(row => row.id === cw.subclass.id)!;
+    const cwStart = await cw.app.read();
+    const cwLv7 = cw.app.levelTo(cwStart, cw.klass, 7);
+    cwLv7.build.classes[0].subclass = pcBuildOrigin(cwSubNormal);
+    const cwSheet = await cw.app.saved([...cwLv7.acquire, cw.app.asks(
+      { ...cwStart, build: previewClassRules(cwLv7.build, cw.klass) }, cwSubNormal,
+      cwSubNormal.choices.filter(c => c.kind === 'spell').filter(c => (c.level ?? 1) <= 7).map(c => cw.pick(c.key, c.startsAs!.name)),
+    )], { build: cwLv7.build });
+
+    for (const spec of [
+      { name: 'Alarm', level: 1, school: 'abjuration' as const, classes: ['Wizard'] },
+      { name: 'Protection from Evil and Good', level: 1, school: 'abjuration' as const, classes: ['Warlock', 'Wizard'] },
+      { name: 'Aid', level: 2, school: 'abjuration' as const, classes: ['Cleric'] },
+      { name: 'Lesser Restoration', level: 2, school: 'abjuration' as const, classes: ['Cleric'] },
+      { name: 'Dispel Magic', level: 3, school: 'abjuration' as const, classes: ['Sorcerer', 'Warlock', 'Wizard'] },
+      { name: 'Protection from Energy', level: 3, school: 'abjuration' as const, classes: ['Sorcerer', 'Wizard'] },
+      { name: 'Freedom of Movement', level: 4, school: 'abjuration' as const, classes: ['Bard', 'Cleric', 'Druid', 'Ranger'] },
+    ]) await makeSpell(cw.app, { ...spec, source: 'PHB' });
+    await makeSpell(cw.app, { name: 'Summon Construct', level: 4, school: 'conjuration', classes: ['Wizard'], source: 'TCE' });
+    await cw.app.load(cw.records);
+
+    const cwUpdated = (await cw.app.command({
+      kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: cwSheet.revisions.build },
+    }).expect(200)).body as PcSheet;
+    expect(cwUpdated.refreshIssues).toBeUndefined();
+    const cwMarks = new Set(pcSpellMarks(cwUpdated.build.classes[0].subclass).map(m => m.id));
+    expect(cwUpdated.calculated.spells.filter(s => cwMarks.has(s.id)).map(s => [s.name, s.spellId]).sort())
+      .toEqual(['Aid', 'Alarm', 'Dispel Magic', 'Freedom of Movement', 'Lesser Restoration', 'Protection from Energy', 'Protection from Evil and Good', 'Summon Construct']
+        .map(name => [name, cw.ids.get(name)]));
+    const cwFinalCat: Catalog = { options: new Map((await cw.app.previewOptions()).map(e => [e.id, e])), failed: new Set() };
+    expect(openDecisions(cwUpdated.build, cwUpdated.entity, cwFinalCat).decisions.filter(d => (d as { optionId?: number }).optionId === cw.subclass.id)).toEqual([]);
+  });
+
+  test('SL-R5: hiding a held Psionic Spell from the player keeps Sorcery Points payment working in client preview and server cast without leaking the spell link', async () => {
+    const { app, ids, klass, subclass, pick } = await setupSorcerer('XPHB', 'Aberrant Mind', ABERRANT_SPELLS, { throughLevel: 6 });
+    const start = await app.read();
+    const { build, acquire } = app.levelTo(start, klass, 6);
+    build.classes[0].subclass = pcBuildOrigin(subclass);
+    const sheet = await app.saved([...acquire, app.asks(
+      { ...start, build: previewClassRules(build, klass) }, subclass,
+      subclass.choices.filter(c => c.kind === 'spell').filter(c => (c.level ?? 1) <= 6).map(c => pick(c.key, c.startsAs!.name)),
+    )], { build });
+    const psFeature = sheet.build.features.find(f => f.name === 'Psionic Sorcery')!;
+    const psOption = await app.detail(psFeature.source.catalogId!);
+    await app.saved([app.asks(sheet, psOption, undefined, psFeature.id)]);
+
+    // GM hides Hunger of Hadar from the players in this campaign.
+    const hungerId = ids.get('Hunger of Hadar')!;
+    await asToken(app.http.put(`/api/dnd5e/spells/${hungerId}/visibility?campaignId=${app.campaign.id}`), app.gm.token)
+      .send({ scope: 'campaign', hidden: true }).expect(200);
+
+    // Player reads sheet: choice spellId is redacted (no leak), server keeps psionicPoolId, and client preview accepts casting with 3 Sorcery Points.
+    const playerSheet = await app.read(app.owner.token);
+    const hungerPick = playerSheet.build.classes[0].subclass!.choices!.find(a => a.key === 'spells-1-known-5-1')!.selections[0];
+    expect(hungerPick.spellId).toBeUndefined();
+    const pointsPool = playerSheet.build.pools.find(p => p.resourceKey === 'sorcery-points')!;
+    const hungerRow = playerSheet.calculated.spells.find(s => s.name === 'Hunger of Hadar')!;
+    expect(hungerRow.psionicPoolId).toBe(pointsPool.id);
+
+    const previewed = calculatePcSheetPreview(playerSheet).spells.find(s => s.id === hungerRow.id)!;
+    expect(previewed.psionicPoolId).toBe(pointsPool.id);
+    const castCmd = {
+      kind: 'cast' as const, sourceId: hungerRow.sourceId, spellId: hungerRow.id,
+      payment: { kind: 'resource' as const, poolId: pointsPool.id },
+      expected: { build: playerSheet.revisions.build, play: playerSheet.revisions.play },
+    };
+    expect(previewPcSheetCommand(playerSheet, castCmd)).toMatchObject({ ok: true, change: { play: { spent: { [pointsPool.id]: 3 } } } });
+    const castRes = (await app.command(castCmd, app.owner.token).expect(200)).body as PcSheet;
+    expect(castRes.calculated.pools.find(p => p.id === pointsPool.id)!.current).toBe(3);
   });
 });

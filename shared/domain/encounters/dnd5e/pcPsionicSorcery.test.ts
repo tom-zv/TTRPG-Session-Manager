@@ -3,7 +3,7 @@ import type { PcBuild, PcClassId, PcFeatureId, PcManualPoolId, PcSpellId, PcSpel
 import { entity } from "./pcAcquire/fixtures.testSupport.js";
 import { castCandidates, pcCastPaymentAmount } from "./pcCastCandidates.js";
 import { PSIONIC_SORCERY_MARK, psionicSorceryCast } from "./pcPsionicSorcery.js";
-import { applyPcSheetCommand } from "./pcResources.js";
+import { applyPcSheetCommand, calculatePcSheetPreview, previewPcSheetCommand } from "./pcResources.js";
 import { initialPcBuild, initialPcPlayState, projectPcSheet } from "./pcSheet.js";
 import { pcSpellKey, pcSpellMark } from "./pcSpellGrants.js";
 
@@ -112,5 +112,36 @@ describe("Psionic Sorcery dynamic spell payment", () => {
       payment: { kind: "resource", poolId: POINTS_ID }, expected: { build: 1, play: 1 },
     });
     expect(refused.ok).toBe(false);
+  });
+
+  test("SL-R5: retains server-projected psionicPoolId on a player sheet when a held Psionic Spell is hidden and its choice spellId is redacted", () => {
+    const { sheet, ids } = sorcererSheet(7);
+    // Simulate pcSheetView redaction of a hidden Psionic Spell: the choice loses spellId, while the projected spell keeps psionicPoolId.
+    const redacted = {
+      ...sheet,
+      build: {
+        ...sheet.build,
+        classes: sheet.build.classes.map(entry => ({
+          ...entry,
+          subclass: entry.subclass && {
+            ...entry.subclass,
+            choices: (entry.subclass.choices ?? []).map(choice => ({
+              ...choice,
+              selections: choice.selections.map(({ spellId: _omitted, ...rest }) => rest),
+            })),
+          },
+        })),
+      },
+    };
+    const previewed = calculatePcSheetPreview(redacted).spells.find(entry => entry.id === ids.exchangedId)!;
+    expect(previewed.psionicPoolId).toBe(POINTS_ID);
+    expect(castCandidates(redacted, previewed)).toContainEqual({
+      payment: { kind: "resource", poolId: POINTS_ID }, label: "2 of Sorcery Points",
+    });
+    const planned = previewPcSheetCommand(redacted, {
+      kind: "cast", sourceId: SOURCE_ID, spellId: ids.exchangedId,
+      payment: { kind: "resource", poolId: POINTS_ID }, expected: { build: 1, play: 1 },
+    });
+    expect(planned).toMatchObject({ ok: true, change: { play: { spent: { [POINTS_ID]: 2 } } } });
   });
 });
