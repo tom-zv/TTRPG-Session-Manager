@@ -125,23 +125,32 @@ function listConditions(query: PcCatalogListQuery, preview?: { ids?: number[] })
   return { sql: conditions.length ? `WHERE ${conditions.join(" AND ")}` : "", params };
 }
 
+/** Sorts a class's own subclasses before those another class lends it. Undefined for every other list. */
+function lentLast({ kind, parentId }: PcCatalogListQuery) {
+  if (kind !== "subclass" || parentId === undefined) return undefined;
+  return { sql: `NOT EXISTS (
+      SELECT 1 FROM dnd5e.pc_catalog_relations own
+      WHERE own.option_id = o.id AND own.relation = 'parent' AND own.target_id = ?)`, params: [parentId] };
+}
+
 export async function listOptions(scope: PcCatalogVisibility, query: PcCatalogListQuery): Promise<PcCatalogPage> {
   const visibility = visibleOptions(scope);
   const filters = listConditions(query);
+  const lent = lentLast(query);
   const { limit, offset } = query;
   // A single statement gives the page, total and parent summaries one read view, including empty pages.
   const [rows] = await dnd5ePool.query<PcCatalogListRow[]>(
     `${visibility.sql},
-      matches AS (SELECT o.id, o.name FROM visible_options o ${filters.sql}),
-      page_rows AS (SELECT id FROM matches ORDER BY name, id LIMIT ? OFFSET ?)
+      matches AS (SELECT o.id, o.name, ${lent?.sql ?? "0"} AS lent FROM visible_options o ${filters.sql}),
+      page_rows AS (SELECT id, lent FROM matches ORDER BY lent, name, id LIMIT ? OFFSET ?)
     SELECT totals.total, o.id, o.kind, o.name, o.source, ${pcCatalogOriginSql("o")} AS origin, ${pcDemonHunterSql("o")} AS demon_hunter,
       o.edition, o.level, o.families, ${pcCatalogPlacementSql("o")},
       ${visibleParent} AS parent
     FROM (SELECT COUNT(*) AS total FROM matches) totals
     LEFT JOIN page_rows page ON TRUE
     LEFT JOIN dnd5e.pc_catalog_options o ON o.id = page.id
-    ORDER BY o.name, o.id`,
-    [...visibility.params, ...filters.params, limit, offset, scope.campaignId],
+    ORDER BY page.lent, o.name, o.id`,
+    [...visibility.params, ...lent?.params ?? [], ...filters.params, limit, offset, scope.campaignId],
   );
   return {
     rows: rows.flatMap(({ id, parent, ...row }) => id === null ? [] : [{
@@ -189,7 +198,9 @@ export async function* eligibilityCandidates(
   if (ids?.length === 0) return;
   const visibility = visibleOptions({ campaignId });
   const filters = listConditions(query, { ids });
-  const order = ids ? `FIELD(o.id, ${ids.map(() => "?").join(", ")})` : "o.name, o.id";
+  const lent = lentLast(query);
+  const order = ids ? { sql: `FIELD(o.id, ${ids.map(() => "?").join(", ")})`, params: ids }
+    : { sql: `${lent ? `${lent.sql}, ` : ""}o.name, o.id`, params: lent?.params ?? [] };
   const batch = 100;
   for (let start = 0; ; start += batch) {
     const [rows] = await connection.query<PcEligibilityRow[]>(
@@ -197,8 +208,8 @@ export async function* eligibilityCandidates(
        SELECT o.id, o.kind, o.name, o.source, o.origin, o.demon_hunter, o.edition, o.level, o.families,
          ${visibleParent} AS parent, o.content->'$.prerequisiteRules' AS rules,
          ${visiblePositions} AS positions, o.content->'$.metadata.repeatable' AS repeatable
-       FROM visible_options o ${filters.sql} ORDER BY ${order} LIMIT ? OFFSET ?`,
-      [...visibility.params, ...filters.params, ...ids ?? [], batch, start],
+       FROM visible_options o ${filters.sql} ORDER BY ${order.sql} LIMIT ? OFFSET ?`,
+      [...visibility.params, ...filters.params, ...order.params, batch, start],
     );
     yield* rows;
     if (rows.length < batch) return;

@@ -262,6 +262,11 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-deathknight.json')))('
       const of = (own: boolean) => list.filter(entry => (entry.parent?.name === name && entry.parent.source === 'WoW') === own)
         .map(entry => entry.source === (own ? 'WoW' : 'XPHB') ? entry.name : `${entry.name}|${entry.source}`).sort();
       offered[name] = { from: lender, own: of(true), lent: of(false) };
+      // Its own come first, each part by name.
+      const names = (entries: typeof list) => entries.map(entry => entry.name.toLowerCase());
+      const own = list.slice(0, offered[name].own.length);
+      expect(own.every(entry => entry.parent?.name === name && entry.parent.source === 'WoW')).toBe(true);
+      expect(names(own)).toEqual(names(own).sort());
     }
     const expected = Object.fromEntries(Object.entries(LOANS).map(([name, { older = [], ...loan }]) =>
       // The original inventory above still records the 12 + 2 loans held by earlier characters.
