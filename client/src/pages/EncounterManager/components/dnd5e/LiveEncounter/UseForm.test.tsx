@@ -166,6 +166,16 @@ test("beside an attack the GM reads each target's Armor Class and the one it was
   expect(goblin.getByRole("button", { name: "Hit" })).toHaveAttribute("aria-pressed", "true");
   await gm.user.click(goblin.getByRole("button", { name: /Roll d20/ }));
   expect(goblin.queryByText(/Roll mode changed/)).toBeNull();
+  await gm.user.click(goblin.getByRole("button", { name: "Hit" }));
+  expect(goblin.queryByText(/Roll mode changed/)).toBeNull();
+  await gm.user.selectOptions(goblin.getByRole("combobox"), "higher");
+  expect(goblin.getByText(/Roll mode changed/)).toBeVisible();
+  await gm.user.click(goblin.getByRole("button", { name: "Miss" }));
+  expect(goblin.queryByText(/Roll mode changed/)).toBeNull();
+  await gm.user.selectOptions(goblin.getByRole("combobox"), "");
+  expect(goblin.getByText(/Roll mode changed/)).toBeVisible();
+  await gm.user.selectOptions(goblin.getByRole("combobox"), "higher");
+  expect(goblin.queryByText(/Roll mode changed/)).toBeNull();
 });
 
 test("the GM returns a request with a note, and the marks stay in the private review", async () => {

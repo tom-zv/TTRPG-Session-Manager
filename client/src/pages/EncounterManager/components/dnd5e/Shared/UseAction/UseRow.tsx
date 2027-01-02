@@ -83,7 +83,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
   const bonus = attack ? form.attackOn(row) : undefined;
   const dice: D20 | undefined = form.waits ? undefined : save?.dice ?? (bonus !== undefined ? { bonus, keep: rollChoice({}, row.mode).keep, dice: hits?.attack.dice } : undefined);
   const marks = rules.marks?.filter(({ mark }) => canMark(rules.steps[row.step], mark, row.target === form.actor.instanceId));
-  const changedRoll = row.rolled ? row.rolled.keep !== dice?.keep : attack && outcome && row.mode && form.reviewing;
+  const changedRoll = row.rolled ? row.rolled.keep !== dice?.keep : attack && outcome && row.mode !== row.outcomeMode;
   const hurts = takesExtra(rules.steps[row.step], outcome);
   const asksWeapon = form.asksWeapon(row);
   const ready = hurts ? form.extrasFor(row) : [], lowered = hurts ? (hits?.damage.counts ?? []).filter(lowers) : [];
@@ -122,11 +122,11 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
         {save && test?.kind === "save" && test.ability === "dex" && results.some(result => result.kind === "damage" && result.half) && member && <Evasion viewer={form.board.viewer} member={member} />}</div>
       {test && form.mayMark(row) && <div className={s.marks} data-open={!outcome || undefined} role="group" aria-label={`Result for ${name}`}>
         {MARKS[test.kind].map(mark => <button key={mark.outcome} type="button" data-mark={mark.outcome} aria-pressed={outcome === mark.outcome}
-          onClick={() => change({ outcome: row.outcome === mark.outcome ? undefined : mark.outcome, rolled: undefined })}>{mark.label}</button>)}
+          onClick={() => change({ outcome: row.outcome === mark.outcome ? undefined : mark.outcome, outcomeMode: row.mode, rolled: undefined })}>{mark.label}</button>)}
       </div>}
       {dice && form.mayMark(row) && <Button variant="ghost" size="sm" iconOnly icon={<GiDiceTwentyFacesTwenty />} aria-label={`Roll d20 for ${name}`} title="Roll d20" onClick={() => {
         const die = rollD20(dice);
-        change({ rolled: die, outcome: save ? saveOutcome(die.total, dcAt(scale, row.step)) : die.natural === 20 ? "critical" : die.natural === 1 ? "resisted" : undefined });
+        change({ rolled: die, outcomeMode: undefined, outcome: save ? saveOutcome(die.total, dcAt(scale, row.step)) : die.natural === 20 ? "critical" : die.natural === 1 ? "resisted" : undefined });
       }} />}
       {adjustable && <Button variant="ghost" size="sm" iconOnly icon={<FiSliders />} aria-label={`Adjust ${name}`} title="Adjust" aria-expanded={adjusting}
         onClick={() => setAdjusting(!adjusting)} />}

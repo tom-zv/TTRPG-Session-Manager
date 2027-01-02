@@ -37,6 +37,8 @@ export interface Ruling { text: string; on?: string }
 export interface RowDraft {
   mark?: UseRow["mark"];
   mode?: UseRow["mode"];
+  /** Mode when the attack was answered by hand. A player's answer starts at Normal. */
+  outcomeMode?: UseRow["mode"];
   step: number;
   target: number;
   outcome?: UseOutcome;
@@ -454,7 +456,7 @@ export function openProposal(proposal: ActionProposal, gm: boolean, controllerRe
     payment: intent.payment, spends: intent.spends?.kind ?? null, pins: { record: recordOf(source), castLevel: proposal.castLevel, replaces: intent.replaces ?? null },
     totals: Object.fromEntries(totals.map(({ step, result, amount, damageType }) => [totalKey(step, result), { text: String(amount), damageType }])),
     ...(effect?.kind === "own" && { variant: effect.variant }),
-    rows: rows.map(({ step, target, mark, mode, outcome, attack, item, results, extra, finalDamage }) => ({ step, target: target.instanceId, outcome, ...(mark && { mark }), ...(mode && { mode }), ...(attack && { attack }), ...(item !== undefined && { item }),
+    rows: rows.map(({ step, target, mark, mode, outcome, attack, item, results, extra, finalDamage }) => ({ step, target: target.instanceId, outcome, ...(mark && { mark }), ...(mode && { mode, outcomeMode: mode }), ...(attack && { attack }), ...(item !== undefined && { item }),
       ...(results && { results: Object.fromEntries(results.map(({ result, amount, damageType, applies, replace, ends }) => [result, { ...typed(amount), damageType, applies, replace, ends }])) }),
       ...extrasOf(extra),
       ...(finalDamage !== undefined && { ruling: { text: String(finalDamage) } }) })),
