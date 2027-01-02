@@ -3,7 +3,7 @@ import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRul
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { one, spend, type ClassUses } from "./shared.js";
+import { one, payAgain, spend, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
 
@@ -26,9 +26,9 @@ const combat = (duration: number, note: string, when: string, reminder: string):
   return { ...use, effect: { ...use.effect!, ...change(ac({ ask: "the Bardic die" }, { when })) } };
 };
 
-const majesty = (again: string): FeatureUse[] => [{
+const MAJESTY: FeatureUse[] = [{
   key: "mantle-of-majesty", name: "Mantle of Majesty", timing: "bonus action", concentration: true, cost: { pool: "mantle-of-majesty", amount: 1 },
-  note: `Cast Command with it as well.${again}`,
+  note: "Cast Command with it as well.",
   steps: [gives(self, effect)],
   effect: { duration: minutes(1), ...remind("Can cast Command as a Bonus Action without a slot. A creature the Bard has Charmed fails its save against it.") },
 }];
@@ -219,8 +219,8 @@ export const bard: ClassUses = {
       { context: "active", text: "Idolizes the Bard and hinders whoever opposes them." },
       { context: "damage", text: "Ends if it takes damage, or if the Bard attacks it or it sees the Bard attack its allies." }] },
   }],
-  "subclassFeature:mantle of majesty|bard|xphb|glamour|xphb|6|xphb": majesty(" A slot of level 3 or higher gives the use back: mark it on the sheet."),
-  "subclassFeature:mantle of majesty|bard|phb|glamour|xge|6|xge": majesty(""),
+  "subclassFeature:mantle of majesty|bard|xphb|glamour|xphb|6|xphb": MAJESTY,
+  "subclassFeature:mantle of majesty|bard|phb|glamour|xge|6|xge": MAJESTY,
   "subclassFeature:unbreakable majesty|bard|xphb|glamour|xphb|14|xphb": unbreakable("", "The first hit of each attacker on a turn misses if it fails a Charisma save against the Bard's spell save DC."),
   "subclassFeature:unbreakable majesty|bard|phb|glamour|xge|14|xge": unbreakable("",
     "An attacker's first attack of a turn against the Bard asks a Charisma save against the spell save DC. Failed: it cannot attack the Bard this turn. Passed: Disadvantage on saves against the Bard's spells on the Bard's next turn."),
@@ -274,7 +274,7 @@ export const bard: ClassUses = {
   }],
   "subclassFeature:universal speech|bard|phb|eloquence|tce|6|tce": [{
     key: "speech", name: "Universal Speech", timing: "action", cost: { pool: "universal-speech", amount: 1 },
-    note: "Those you choose within 60 feet, as many as your Charisma modifier and at least one. A spell slot gives the use back: mark it on the sheet.",
+    note: `Those you choose within 60 feet, as many as your Charisma modifier and at least one. ${payAgain("a spell slot")}`,
     steps: [gives(some, effect)], effect: { duration: minutes(60), ...remind("Understands the Bard whatever its language.") },
   }],
   "subclassFeature:infectious inspiration|bard|phb|eloquence|tce|14|tce": [{

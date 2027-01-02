@@ -1,4 +1,4 @@
-import type { PcCatalogDice, PcCatalogMetadata, PcCatalogPoolRule, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogDice, PcCatalogMetadata, PcCatalogPoolRule, PcCatalogResource, PcCatalogUseRestore } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import type { WornNeed } from "shared/domain/dnd5e/statChange.js";
@@ -327,7 +327,6 @@ const REVIEWED_USES: Readonly<Record<string, PcCatalogResource[]>> = {
   // RHW: how often Spirit Guardians can give Half Cover too. Its cast without a slot is a payment of the spell.
   "subclassFeature:empowered channeling|bard|xphb|spirits|rhw|6|rhw": [use("spiritual-manifestation", "Spiritual Manifestation", once, shortOrLong)],
   "subclassFeature:mantle of whispers|bard|phb|whispers|xge|6|xge": [use("mantle-of-whispers", "Mantle of Whispers", once, shortOrLong)],
-  // XPHB: a slot of level 3 or higher also restores it, by hand.
   "subclassFeature:mantle of majesty|bard|xphb|glamour|xphb|6|xphb": [use("mantle-of-majesty", "Mantle of Majesty")],
   "subclassFeature:mantle of majesty|bard|phb|glamour|xge|6|xge": [use("mantle-of-majesty", "Mantle of Majesty")],
   // PHB: "until you finish a rest".
@@ -336,7 +335,7 @@ const REVIEWED_USES: Readonly<Record<string, PcCatalogResource[]>> = {
   "subclassFeature:tides of chaos|sorcerer|xphb|wild magic|xphb|3|xphb": [use("tides-of-chaos", "Tides of Chaos")],
   // TCE p. 63: a soul trinket repeats it, by hand.
   "subclassFeature:ghost walk|rogue|phb|phantom|tce|13|tce": [use("ghost-walk", "Ghost Walk")],
-  // WoW p. 13. The two replenishments require different slots.
+  // WoW p. 13.
   "subclassFeature:runic mastery|death knight|wow|ebon blade|wow|15|wow": [use("runic-mastery", "Runic Mastery")],
   "subclassFeature:aspect of the horsemen|death knight|wow|ebon blade|wow|20|wow": [use("aspect-of-the-horsemen", "Aspect of the Horsemen")],
   // DMG p. 97.
@@ -419,10 +418,74 @@ const FIGHTER_USES: Record<string, PcCatalogMetadata["fighterUse"]> = {
   "subclassFeature:zealous presence|barbarian|xphb|zealot|xphb|10|xphb": "zealous",
 };
 
+const slot = (level: number): PcCatalogUseRestore["price"] => ({ kind: "slot", level });
+/** A single level is printed, and no higher one. */
+const slotOf = (level: number): PcCatalogUseRestore["price"] => ({ kind: "slot", level, exact: true });
+const pact: PcCatalogUseRestore["price"] = { kind: "pact" };
+const sorcery = (amount: number): PcCatalogUseRestore["price"] => ({ kind: "points", resourceKey: "sorcery-points", amount });
+/** The use comes back and is there for later. */
+const restores = (resourceKey: string, price: PcCatalogUseRestore["price"]): PcCatalogUseRestore[] => [{ resourceKey, price }];
+/** The price buys the next use alone. */
+const again = (resourceKey: string, price: PcCatalogUseRestore["price"], takes?: PcCatalogUseRestore["takes"]): PcCatalogUseRestore[] => [{ resourceKey, price, again: true, ...(takes && { takes }) }];
+
+// A spell slot or points for a spent use, as each book words it. What a class's own controls already sell is not here: Wild Resurgence,
+// Moonlight Step, Frozen Haunt, the Drakewarden, the Artificer's companions and cannons, and the Wizard's Illusory Self and Conjurer.
+const USE_RESTORES: Readonly<Record<string, PcCatalogUseRestore[]>> = {
+  "classFeature:font of inspiration|bard|xphb|5|xphb": restores("bardic-inspiration", slot(1)),
+  "subclassFeature:mantle of majesty|bard|xphb|glamour|xphb|6|xphb": restores("mantle-of-majesty", slot(3)),
+  "subclassFeature:universal speech|bard|phb|eloquence|tce|6|tce": again("universal-speech", slot(1)),
+  "subclassFeature:performance of creation|bard|phb|creation|tce|3|tce": again("performance-of-creation", slot(2), "action"),
+  "subclassFeature:animating performance|bard|phb|creation|tce|6|tce": again("animating-performance", slot(3), "action"),
+
+  "subclassFeature:eyes of night|cleric|phb|twilight|tce|1|tce": again("eyes-of-night", slot(1)),
+  "subclassFeature:divine foreknowledge|cleric|xphb|knowledge|frhof|17|frhof": restores("divine-foreknowledge", slot(6)),
+  "subclassFeature:divine reaper|cleric|xphb|grave|rhw|17|rhw": restores("keeper-of-souls", slot(6)),
+
+  // The Aspect also gives the earlier feature's use back, for a slot of its own level.
+  "subclassFeature:aspect of the horsemen|death knight|wow|ebon blade|wow|20|wow": [
+    ...restores("aspect-of-the-horsemen", slotOf(5)), { resourceKey: "runic-mastery", price: slotOf(4), during: true },
+  ],
+  "subclassFeature:avenging angel|paladin|xphb|vengeance|xphb|20|xphb": restores("avenging-angel", slotOf(5)),
+  "subclassFeature:elder champion|paladin|xphb|ancients|xphb|20|xphb": restores("elder-champion", slotOf(5)),
+  "subclassFeature:holy nimbus|paladin|xphb|devotion|xphb|20|xphb": restores("holy-nimbus", slotOf(5)),
+  "subclassFeature:living legend|paladin|xphb|glory|xphb|20|xphb": restores("living-legend", slotOf(5)),
+  "subclassFeature:living legend|paladin|phb|glory|tce|20|tce": again("living-legend", slotOf(5)),
+  "subclassFeature:mortal bulwark|paladin|phb|watchers|tce|20|tce": again("mortal-bulwark", slotOf(5)),
+  "subclassFeature:noble scion|paladin|xphb|noble genies|frhof|20|frhof": restores("noble-scion", slotOf(5)),
+  "subclassFeature:holy deliverance|paladin|xphb|holy|wow|20|wow": restores("holy-deliverance", slotOf(5)),
+
+  "subclassFeature:ancient might|ranger|xphb|hollow warden|rhw|15|rhw": restores("persistent-wrath", slot(4)),
+  "subclassFeature:aspect of the wyrm|monk|phb|ascendant dragon|ftd|11|ftd": again("aspect-of-the-wyrm", { kind: "points", resourceKey: "ki-points", amount: 3 }),
+
+  "subclassFeature:clockwork cavalcade|sorcerer|xphb|clockwork|xphb|18|xphb": restores("clockwork-cavalcade", sorcery(7)),
+  "subclassFeature:clockwork cavalcade|sorcerer|phb|clockwork soul|tce|18|tce": again("clockwork-cavalcade", sorcery(7)),
+  "subclassFeature:trance of order|sorcerer|xphb|clockwork|xphb|14|xphb": restores("trance-of-order", sorcery(5)),
+  "subclassFeature:trance of order|sorcerer|phb|clockwork soul|tce|14|tce": again("trance-of-order", sorcery(5)),
+  "subclassFeature:warping implosion|sorcerer|xphb|aberrant|xphb|18|xphb": restores("warping-implosion", sorcery(5)),
+  "subclassFeature:warping implosion|sorcerer|phb|aberrant mind|tce|18|tce": again("warping-implosion", sorcery(5)),
+  "subclassFeature:dragon wings|sorcerer|xphb|draconic|xphb|14|xphb": restores("dragon-wings", sorcery(3)),
+  "subclassFeature:crown of spellfire|sorcerer|xphb|spellfire|frhof|18|frhof": restores("crown-of-spellfire", sorcery(5)),
+  "subclassFeature:umbral form|sorcerer|xphb|shadow|rhw|18|rhw": restores("umbral-form", sorcery(6)),
+  "subclassFeature:lunar phenomenon|sorcerer|phb|lunar|dsotdq|18|dsotdq":
+    ["full-moon", "new-moon", "crescent-moon"].flatMap(phase => again(`lunar-phenomenon-${phase}`, sorcery(5))),
+
+  "subclassFeature:clairvoyant combatant|warlock|xphb|great old one|xphb|6|xphb": restores("clairvoyant-combatant", pact),
+  "subclassFeature:beguiling defenses|warlock|xphb|archfey|xphb|10|xphb": restores("beguiling-defenses", pact),
+  "subclassFeature:hurl through hell|warlock|xphb|fiend|xphb|14|xphb": restores("hurl-through-hell", pact),
+
+  "subclassFeature:manifest mind|wizard|phb|scribes|tce|6|tce": again("manifest-mind", slot(1)),
+  "subclassFeature:event horizon|wizard|phb|graviturgy|egw|14|egw": again("event-horizon", slot(3), "action"),
+  "feat:strixhaven mascot|scc": again("strixhaven-mascot", slot(2), "action"),
+};
+
+/** The features whose use a slot or points give back, for a test that buys each. */
+export const USE_RESTORE_KEYS = Object.keys(USE_RESTORES);
+
 /** Only the reviewed printing owns a counter. Repeated lineage text and later upgrades grant nothing. */
 export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries: unknown, unsupported: (message: string) => void): void {
   if (Object.hasOwn(FIGHTER_USES, key)) metadata.fighterUse = FIGHTER_USES[key];
   if (Object.hasOwn(REVIEWED_USES, key)) metadata.resources = REVIEWED_USES[key].map(entry => ({ ...entry, recovery: entry.recovery.map(rule => ({ ...rule })) }));
+  if (Object.hasOwn(USE_RESTORES, key)) metadata.useRestores = structuredClone(USE_RESTORES[key]);
   if (Object.hasOwn(POOL_RULES, key)) metadata.poolRules = structuredClone(POOL_RULES[key]);
   switch (key) {
     case "class:wizard|phb":
@@ -448,7 +511,7 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
     case "feat:genie magic|frhof":
       metadata.spellUse = { resourceKey: "wish-magic", castLevelAt: [1, 11, 17] };
       break;
-    // FRHoF p. 25: once per Long Rest. Paying Sorcery Points to restore it is by hand, at the cost the feature links.
+    // FRHoF p. 25: once per Long Rest. `USE_RESTORES` has the points that give it back.
     case "subclassFeature:crown of spellfire|sorcerer|xphb|spellfire|frhof|18|frhof":
       metadata.resources = [counter("crown-of-spellfire", "Crown of Spellfire", once)];
       break;

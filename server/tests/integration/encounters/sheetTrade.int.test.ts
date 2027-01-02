@@ -5,6 +5,7 @@ import { spendChoice, type TurnKind } from "shared/domain/encounters/dnd5e/comba
 import { initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { playVersion } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { pcSlotConversionMark } from "shared/domain/encounters/dnd5e/pcSlotConversion.js";
+import { pcUseRestoreMark } from "shared/domain/encounters/dnd5e/pcUseRestore.js";
 import { readPcSheetRow, storePcPlay } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { encounterRequest } from "../../fixtures/encounters.js";
@@ -43,9 +44,9 @@ async function tradeTable() {
     expect(await post(await request(command, takes), client)).toEqual({ success: true });
     return (await t.entries(t.gm))[0].operationId;
   };
-  const sheetCast = async (spellId: SpellName, level: number, options?: PcCastOption[]) => {
+  const sheetCast = async (spellId: SpellName, slot: number | PcPoolId, options?: PcCastOption[]) => {
     const state = await t.stored();
-    const command = { kind: "cast", sourceId: "cleric", spellId, payment: { kind: "slot", poolId: `slot:${level}` }, ...(options && { options }), expected: await expected() } as unknown as Cast;
+    const command = { kind: "cast", sourceId: "cleric", spellId, payment: { kind: "slot", poolId: typeof slot === "number" ? `slot:${slot}` : slot }, ...(options && { options }), expected: await expected() } as unknown as Cast;
     expect(await post(encounterRequest([{ type: "useCast", values: { targetId: LIN, command, spends: spendChoice(state, await t.member(LIN), "action") } }],
       { encounterId: t.encounterId, baseVersion: state.version }))).toEqual({ success: true });
     return (await t.entries(t.gm))[0].operationId;
@@ -270,4 +271,70 @@ test("the player says what it takes, and what they saw of that has to hold", asy
   expect(await t.post(late)).toMatchObject({ success: false, error: expect.stringMatching(/Nothing was spent/) });
   await t.trade(await t.melt(1), "reaction");
   expect(await t.marks()).toEqual(["bonus", "reaction"]);
+});
+
+const SONG = "song" as PcPoolId;
+/** Lin also has three songs, which a slot gives back, and a fiend's favour that Pact Magic alone does. */
+async function restoreTable() {
+  const t = await tradeTable();
+  await rebuild(t.lin, build => {
+    const classId = build.classes[0].id, pact = "warlock" as typeof classId;
+    build.classes.push({ id: pact, origin: { name: "Warlock", choices: [] }, level: 3, hitDie: 8, spellcasting: "pact" });
+    for (const [id, name, price, amount, owner] of [["song", "Font of Songs", { kind: "slot", level: 1 }, 3, classId], ["favour", "Favour", { kind: "pact" }, 1, pact]] as const) {
+      build.features.push({ id: `${id}-font` as never, name, classId: owner, category: "class", choices: [], paragraphs: [], source: { name, applied: [pcUseRestoreMark({ resourceKey: id, price })] } });
+      build.pools.push({ id: id as never, label: id === "song" ? "Songs" : "Favour", capacity: 0, source: { name }, resourceKey: id, scaling: { kind: "fixed", amount, classId: owner }, recovery: [{ on: "long", kind: "all" }] });
+    }
+  });
+  await t.adjust(play => { play.spent[SONG] = 2; play.spent.favour = 1; });
+  const buy = async (poolId: PcPoolId, payerId: string): Promise<PcTradeCommand> => ({ kind: "exchangePool", poolId, payerId: payerId as PcPoolId, expected: await t.expected() });
+  const counts = async (...ids: string[]) => { const sheet = await t.sheet(); return ids.map(id => { const pool = sheet.calculated.pools.find(row => row.id === id)!; return `${pool.current}/${pool.capacity}`; }); };
+  return { ...t, buy, counts };
+}
+
+test("a slot gives one use of several back, and a cast from the same level before and after it goes back and forth in order", async () => {
+  const t = await restoreTable();
+  const first = await t.sheetCast("mend", 1);
+  const bought = await t.trade(await t.buy(SONG, "slot:1"));
+  expect([await t.counts("song", "slot:1"), await t.marks()]).toEqual([["2/3", "2/4"], ["action: mend"]]);
+  expect((await t.entry(bought))!.summary).toBe("Used Font of Songs · 1 level 1 slot for Songs × 1");
+  const second = await t.sheetCast("mend", 1);
+  expect(await t.undo(bought)).toMatchObject({ ok: false, reason: "dependency", blocker: { operationId: second } });
+  for (const operation of [second, bought, first]) expect(await t.undo(operation)).toBe(true);
+  expect([await t.counts("song", "slot:1"), await t.marks()]).toEqual([["1/3", "4/4"], []]);
+  for (const operation of [first, bought, second]) expect(await t.undo(operation)).toBe(true);
+  expect(await t.counts("song", "slot:1")).toEqual(["2/3", "1/4"]);
+
+  const back = await t.rewind(first);
+  expect(await t.correct(t.table, back.preview)).toEqual({ success: true });
+  expect(await t.counts("song", "slot:1")).toEqual(["1/3", "4/4"]);
+});
+
+test("one use bought after the maximum fell counts as one, and going back finds what was stored", async () => {
+  const t = await restoreTable();
+  await t.adjust(play => { play.spent[SONG] = 5; });
+  const bought = await t.trade(await t.buy(SONG, "slot:1"));
+  expect((await t.entry(bought))!.use).toMatchObject({ gained: [{ label: "Songs", amount: 1 }] });
+  expect(await t.counts("song", "slot:1")).toEqual(["1/3", "3/4"]);
+  expect(await t.undo(bought)).toBe(true);
+  expect((await readPcSheetRow(dnd5ePool, t.lin))!.play!.spent[SONG]).toBe(5);
+});
+
+test("Pact Magic alone pays where it is printed, also beside another class's slots, and is cast from in between", async () => {
+  const t = await restoreTable(), favour = "favour" as PcPoolId;
+  const pact = (await t.sheet()).calculated.pools.find(pool => pool.kind === "pact")!.id;
+  for (const payer of ["slot:1", "slot:3", POINTS]) {
+    expect(await t.post(await t.request(await t.buy(favour, payer), null))).toMatchObject({ success: false });
+  }
+  expect(await t.counts("favour", pact, "slot:1", "slot:3", POINTS)).toEqual(["0/1", "2/2", "4/4", "2/2", "5/5"]);
+  const bought = await t.trade(await t.buy(favour, pact));
+  expect((await t.entry(bought))!.use).toMatchObject({ name: "Favour", costs: [{ label: "Pact Magic slot", amount: 1 }], gained: [{ label: "Favour", amount: 1 }], took: null });
+  const cast = await t.sheetCast("mend", pact);
+  expect(await t.counts("favour", pact)).toEqual(["1/1", "0/2"]);
+  // Every use is there, so nothing more is sold.
+  expect(await t.post(await t.request(await t.buy(favour, pact), null))).toMatchObject({ success: false });
+  expect(await t.undo(bought)).toMatchObject({ ok: false, reason: "dependency", blocker: { operationId: cast } });
+  for (const operation of [cast, bought]) expect(await t.undo(operation)).toBe(true);
+  expect(await t.counts("favour", pact)).toEqual(["0/1", "2/2"]);
+  expect(await t.undo(bought)).toBe(true);
+  expect(await t.counts("favour", pact)).toEqual(["1/1", "1/2"]);
 });

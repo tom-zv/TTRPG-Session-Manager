@@ -589,7 +589,7 @@ const commandFields = {
   primalBeast: { action: primalBeast },
   answerRecovery: { allowanceId: manualPoolId, accept: flag, mysticSlot: optional(slotPoolId) },
   tireless: { poolId: manualPoolId, roll: integer(1, 8), tempHp: optional(choices("keep", "replace")) },
-  exchangePool: { poolId: manualPoolId, payerId: manualPoolId },
+  exchangePool: { poolId: manualPoolId, payerId: poolId },
   convertSlot: { poolId: manualPoolId, slotPoolId, gain: choices("points", "slot") },
   spendPool: { poolId, amount: positive }, restorePool: { poolId, amount: positive }, correctPool: { poolId, amount },
   addCoin: { coin, amount: positive }, spendCoin: { coin, amount: positive },

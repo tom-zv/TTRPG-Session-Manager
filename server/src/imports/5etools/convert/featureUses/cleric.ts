@@ -3,7 +3,7 @@ import type { EffectDuration } from "shared/DTO/effects/types.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules, UseTargets } from "shared/domain/dnd5e/useRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { channel, LEVEL, one, spend, type ClassUses } from "./shared.js";
+import { channel, LEVEL, one, payAgain, spend, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
 
@@ -287,7 +287,7 @@ export const cleric: ClassUses = {
   }],
   "subclassFeature:divine reaper|cleric|xphb|grave|rhw|17|rhw": [{
     key: "keeper", name: "Keeper of Souls", cost: { pool: "keeper-of-souls", amount: 1 },
-    note: "When an enemy dies within 60 feet: you or somebody you see within 60 feet. Not while Incapacitated. A slot of level 6 or higher gives it back.",
+    note: "When an enemy dies within 60 feet: you or somebody you see within 60 feet. Not while Incapacitated.",
     steps: [gives(one, { kind: "heal", amount: { plus: [{ of: "classLevel", times: 2 }] } })],
   }],
 
@@ -296,7 +296,7 @@ export const cleric: ClassUses = {
   "subclassFeature:channel divinity: knowledge of the ages|cleric|xphb|knowledge|phb|3|phb": knowledge(),
   "subclassFeature:channel divinity: read thoughts|cleric|phb|knowledge|phb|6|phb": thoughts(),
   "subclassFeature:divine foreknowledge|cleric|xphb|knowledge|frhof|17|frhof": [onSelf("foreknowledge", "Divine Foreknowledge",
-    own("divine-foreknowledge", "bonus action"), minutes(60), "Advantage on D20 Tests.", { note: "A slot of level 6 or higher gives the use back: mark it on the sheet." })],
+    own("divine-foreknowledge", "bonus action"), minutes(60), "Advantage on D20 Tests.")],
 
   // ─── Order, Peace, Twilight ───
   "subclassFeature:channel divinity: order's demand|cleric|phb|order|tce|2|tce": demand(),
@@ -313,7 +313,7 @@ export const cleric: ClassUses = {
   "subclassFeature:channel divinity: balm of peace|cleric|xphb|peace|tce|3|tce": balm(),
   "subclassFeature:eyes of night|cleric|phb|twilight|tce|1|tce": [{
     key: "night", name: "Eyes of Night", ...own("eyes-of-night", "action"),
-    note: "Willing creatures you see within 10 feet, as many as your Wisdom modifier and at least one. A spell slot gives the use back: mark it on the sheet.",
+    note: `Willing creatures you see within 10 feet, as many as your Wisdom modifier and at least one. ${payAgain("a spell slot")}`,
     steps: [gives(some, effect)], effect: { duration: minutes(60), ...remind("Darkvision 300 feet, shared from the Cleric.") },
   }],
   "subclassFeature:channel divinity: twilight sanctuary|cleric|phb|twilight|tce|2|tce": [sanctuary("sanctuary")],

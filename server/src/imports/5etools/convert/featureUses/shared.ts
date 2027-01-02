@@ -23,6 +23,9 @@ export const bond = (key: string, name: string, user: string, more: Partial<NonN
 /** The price and the timing of an ordinary Channel Divinity. */
 export const channel = { timing: "action", cost: { pool: "channel-divinity", amount: 1 } } as const;
 
+/** Where the price buys the next use itself, its counter stays empty and the form is told that it is paid. */
+export const payAgain = (price: string) => `Once it is used, ${price} can pay for it again: at its counter on the sheet, then choose Already marked.`;
+
 /** The table resolves the roll or movement. Only the payment and turn mark go in the history. */
 export const spend = (key: string, name: string, pool: string, timing: FeatureUse["timing"], note: string, amount = 1): FeatureUse =>
   ({ key, name, cost: { pool, amount }, ...(timing && { timing }), note, steps: [] });

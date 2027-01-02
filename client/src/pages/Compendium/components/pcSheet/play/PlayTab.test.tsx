@@ -1092,6 +1092,62 @@ test("a spent Totem can be restored for one Rage, and the free correction stays 
   expect(pay).toBeDisabled();
 });
 
+test("a slot gives a use back: the lowest that fits first, another by choice, and nothing to press without a spent use or a slot", async () => {
+  const user = userEvent.setup();
+  const bard = "bard" as PcClassId, pact = "pact" as PcClassId, songs = "songs" as PcManualPoolId;
+  const source = { name: "Font of Songs", applied: ["effect.useRestore=songs:slot2+"] };
+  const at = (spent: Record<string, number>, applied = source.applied) => reprojectSheet(emptyCaster, {
+    build: { ...emptyCaster.build, startingClassId: bard,
+      classes: [{ id: bard, origin: { name: "Bard" }, level: 5, hitDie: 8, spellcasting: "full" }, { id: pact, origin: { name: "Warlock" }, level: 1, hitDie: 8, spellcasting: "pact" }],
+      features: [{ id: "font" as PcFeatureId, name: source.name, source: { ...source, applied }, category: "class", classId: bard, choices: [], paragraphs: [] }],
+      pools: [{ id: songs, label: "Songs", source, resourceKey: "songs", capacity: 0, recovery: [], scaling: { kind: "fixed", amount: 3, classId: bard } }],
+    },
+    context: { ...emptyCaster.context, capabilities: { ...emptyCaster.context.capabilities, commands: ["exchangePool", "spendPool", "restorePool"] } },
+    play: { ...emptyCaster.play, spent },
+  });
+  const button = (name: RegExp) => screen.getByRole("button", { name });
+  const select = () => screen.queryByRole("combobox", { name: "Songs pay with" });
+  for (const spent of [{}, { [songs]: 1, "slot:2": 3, "slot:3": 2 }] as Record<string, number>[]) {
+    const view = renderSheet(<PlayTab layout="compact" />, { sheet: at(spent) });
+    expect(button(/^Restore for a level 2 slot$/)).toBeDisabled();
+    expect(select()).toBeNull();
+    view.unmount();
+  }
+  const only = renderSheet(<PlayTab layout="compact" />, { sheet: at({ [songs]: 1 }, ["effect.useRestore=songs:pact:again"]) });
+  expect(button(/^Use for a Pact Magic slot$/)).toBeEnabled();
+  expect(select()).toBeNull();
+  expect(screen.queryByText(/^Only during/)).toBeNull();
+  only.unmount();
+  const running = renderSheet(<PlayTab layout="compact" />, { sheet: at({ [songs]: 1 }, ["effect.useRestore=songs:slot2:during"]) });
+  expect(screen.getByText("Only during Font of Songs")).toBeVisible();
+  running.unmount();
+
+  const sheet = at({ [songs]: 3, "slot:2": 2 });
+  const { recorder } = renderSheet(<PlayTab layout="compact" />, { sheet });
+  expect(within(select()!).getAllByRole("option").map(option => option.textContent)).toEqual(["Level 2, 1 left", "Level 3, 2 left"]);
+  await user.click(button(/^Restore for a level 2 slot$/));
+  await waitFor(() => expect(screen.getByRole("status", { name: "Songs remaining" })).toHaveTextContent("1 / 3"));
+  // Level 2 is spent now, so the next one that fits is offered.
+  await user.click(button(/^Restore for a level 3 slot$/));
+  await waitFor(() => expect(screen.getByRole("status", { name: "Songs remaining" })).toHaveTextContent("2 / 3"));
+  expect(recorder.runs).toMatchObject([{ kind: "exchangePool", poolId: songs, payerId: "slot:2" }, { kind: "exchangePool", poolId: songs, payerId: "slot:3" }]);
+});
+
+test("the slot the player picks pays, not the lowest", async () => {
+  const user = userEvent.setup();
+  const bard = "bard" as PcClassId, songs = "songs" as PcManualPoolId, source = { name: "Font of Songs", applied: ["effect.useRestore=songs:slot1+"] };
+  const { recorder } = renderSheet(<PlayTab layout="compact" />, { sheet: reprojectSheet(emptyCaster, {
+    build: { ...emptyCaster.build, startingClassId: bard, classes: [{ id: bard, origin: { name: "Bard" }, level: 5, hitDie: 8, spellcasting: "full" }],
+      features: [{ id: "font" as PcFeatureId, name: source.name, source, category: "class", classId: bard, choices: [], paragraphs: [] }],
+      pools: [{ id: songs, label: "Songs", source, resourceKey: "songs", capacity: 0, recovery: [], scaling: { kind: "fixed", amount: 3, classId: bard } }] },
+    context: { ...emptyCaster.context, capabilities: { ...emptyCaster.context.capabilities, commands: ["exchangePool"] } },
+    play: { ...emptyCaster.play, spent: { [songs]: 1 } },
+  }) });
+  await user.selectOptions(screen.getByRole("combobox", { name: "Songs pay with" }), "slot:3");
+  await user.click(screen.getByRole("button", { name: "Restore for a level 3 slot" }));
+  expect(recorder.runs).toMatchObject([{ kind: "exchangePool", payerId: "slot:3" }]);
+});
+
 // catalog-resource-costs 04 (design §4.1, §4.5): Ambush, a held maneuver the player timed as a reaction, pays one die from
 // Combat Superiority's pool by its ID. One counter per pool, and a refused press is never sent again.
 describe("A maneuver paying Superiority Dice", () => {

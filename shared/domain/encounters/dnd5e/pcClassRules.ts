@@ -215,6 +215,10 @@ export function poolClasses(scaling: PcPoolDefinition["scaling"]): PcPoolSharer[
   return [{ classId: scaling.classId, table: scaling.table }, ...scaling.sharers ?? []];
 }
 
+/** Whether the pool grows with this class, alone or shared with others. */
+export const poolIsOf = (scaling: NonNullable<PcPoolDefinition["scaling"]>, classId: PcClass["id"] | undefined): boolean =>
+  scaling.classId === classId || poolClasses(scaling).some(row => row.classId === classId);
+
 /** The largest maximum any of the pool's classes gives at its level. */
 export const poolClassUses = (from: readonly PcPoolSharer[], classes: PcBuild["classes"]): number =>
   Math.max(0, ...from.map(({ classId, table }) => atLevel(table, classes.find(entry => entry.id === classId)?.level ?? 0) ?? 0));

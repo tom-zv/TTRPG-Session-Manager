@@ -12,6 +12,7 @@ import { PC_SPELL_USE_MARK, pcSpellUseMark } from "../pcFeatSpellSlot.js";
 import { pcBranchedMark, pcMarkSelected } from "../pcBranchMarks.js";
 import { PC_ATTACK_COUNT_MARKS, pcAttacksMark, pcPactAttacksMark } from "../pcAttackCount.js";
 import { PC_SLOT_CONVERSION_MARK, pcSlotConversionMark } from "../pcSlotConversion.js";
+import { PC_USE_RESTORE_MARK, pcUseRestoreMark } from "../pcUseRestore.js";
 import { PC_MONK_MARK } from "../pcMonk/grants.js";
 import { PC_FEATURE_DICE_MARK, pcFeatureDiceMark } from "../pcFeatureDice.js";
 import { PC_FEATURE_VALUE_MARK, pcFeatureValueMark } from "../pcFeatureValueMarks.js";
@@ -299,18 +300,19 @@ export function pcWithCarriedRanks(
  * species' `effect.size=<size>@<level>,…` a bonus to speed `effect.speedBonus=<n>:<modes>`, a weapon rule by ID `effect.weapon=<id>`,
  * an unarmed strike or natural attack by ID `effect.unarmed=<id>`
  * and each fixed speed but the walk `effect.fixedSpeed=<mode>:<n>`, with the armor that bars it. A feature's dice by class level are `effect.dice=` (`pcFeatureDice.ts`), its other values `effect.value=` (`pcFeatureValueMarks.ts`). Its attacks
- * per action are `effect.attacks=` and `effect.pactAttacks=` (`pcAttackCount.ts`), points for spell slots `effect.slotConversion=` (`pcSlotConversion.ts`). A refresh that
+ * per action are `effect.attacks=` and `effect.pactAttacks=` (`pcAttackCount.ts`), points for spell slots `effect.slotConversion=` (`pcSlotConversion.ts`), what gives a use back
+ * `effect.useRestore=` (`pcUseRestore.ts`). A refresh that
  * drops one drops its mark. What only one alternative of a group gives waits for its answer (`pcWithBranchEffects`).
  */
 export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
-  const { attunementLimit, jackOfAllTrades, walkingSpeeds, speeds, speedBranches, speedRestrictions, speedBonus, spellUse, weaponRules, unarmedRules, unarmedBranches, hitPointBonus, armorFormulas, changes, mediumArmorDexterity, sizeByLevel, featureDice, featureValues, attacksByLevel, pactWeaponAttacks, slotConversion } = option.metadata;
+  const { attunementLimit, jackOfAllTrades, walkingSpeeds, speeds, speedBranches, speedRestrictions, speedBonus, spellUse, weaponRules, unarmedRules, unarmedBranches, hitPointBonus, armorFormulas, changes, mediumArmorDexterity, sizeByLevel, featureDice, featureValues, attacksByLevel, pactWeaponAttacks, slotConversion, useRestores } = option.metadata;
   const walking = new Set((walkingSpeeds ?? []).map(pcWalkingMark));
   const branched = new Set(branchMarks(option).map(entry => entry.mark));
   // A record that states no proficiency at all says nothing about shields either.
   const trains = [...option.metadata.startingProficiencies ?? [], ...option.metadata.multiclassProficiencies ?? []];
   const noShield = option.kind === "class" && trains.length > 0 && !trains
     .some(entry => entry.kind === "armor" && /shield|\ball\b/i.test(`${entry.value} ${entry.label}`));
-  const automatic = [ARTIFICER_MARK, FIGHTER_USE_MARK, PALADIN_MARK, ...(["jack", "toolExpertise", "hp", "armor", "change", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK, PC_DRUID_MARK, ...classMarkPrefixes, RANGER_MARK, WIZARD_MARK, WARCRAFT_MARK, SPELL_RECALL_MARK];
+  const automatic = [ARTIFICER_MARK, FIGHTER_USE_MARK, PALADIN_MARK, ...(["jack", "toolExpertise", "hp", "armor", "change", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_USE_RESTORE_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK, PC_DRUID_MARK, ...classMarkPrefixes, RANGER_MARK, WIZARD_MARK, WARCRAFT_MARK, SPELL_RECALL_MARK];
   const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !mark.startsWith(PC_MONK_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
     && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)))
     .concat((origin.applied ?? []).filter(mark => branched.has(mark)));
@@ -340,6 +342,7 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
     ...(featureValues ?? []).map(pcFeatureValueMark),
     ...attacksByLevel?.length ? [pcAttacksMark(attacksByLevel)] : [], ...pactWeaponAttacks ? [pcPactAttacksMark(pactWeaponAttacks)] : [],
     ...slotConversion ? [pcSlotConversionMark(slotConversion)] : [],
+    ...(useRestores ?? []).map(pcUseRestoreMark),
     ...wizardMarks(option),
     ...classMarks(option),
     ...rangerMarks(option),

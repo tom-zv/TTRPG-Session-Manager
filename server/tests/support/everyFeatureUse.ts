@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { RowDataPacket } from "mysql2/promise";
 import { describe, expect, test, vi } from "vitest";
 import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
-import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId, PcPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { UseResult } from "shared/domain/dnd5e/useRules.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -17,6 +17,8 @@ import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origin
 import { bindUse, extrasOf, heldUses, offeredUses, payerOf, type HeldUse, type UsesOption } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { landedOn, ownSteps, variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { FEATURE_USE_KEYS, featureUseGrants } from "src/imports/5etools/convert/featureUses/index.js";
+import { resourceGrants, USE_RESTORE_KEYS } from "src/imports/5etools/convert/resourceGrants.js";
+import { exchangeAmount, exchangePayers, pcExchange } from "shared/domain/encounters/dnd5e/pcUseRestore.js";
 import { dnd5ePool } from "src/db.js";
 import encounterRateLimiter from "src/socket/namespaces/encounters/encounterRateLimiter.js";
 import { addEntity } from "../fixtures/encounters.js";
@@ -24,7 +26,7 @@ import { reviewed } from "../fixtures/lifecycle.js";
 import { asToken } from "./http.js";
 import { classWorld, type Answers } from "./pcClassPreview.js";
 import { picks, pinnedClasses, pinnedData } from "./pinnedPcCatalog.js";
-import { filled, laterSteps, send, undo, type Affected, type Filled } from "./tryUse.js";
+import { filled, historyOf, laterSteps, send, undo, type Affected, type Filled } from "./tryUse.js";
 import { wizardEncounter } from "./wizardEncounter.js";
 
 // Every use the import gives: a character of that class and level, as the import makes it, is offered it, sends it and takes it back.
@@ -84,7 +86,9 @@ function groups<T>(rows: readonly T[], keyOf: (row: T) => string) {
 /** A lineage without its own uses: it has those of its species, and pays them as that would. */
 const HEIR = "lineage:dragonborn (red)|dragonborn|xphb|xphb";
 /** One case for each class and each subclass, so that a busy machine reaches no time limit. */
-const holders = [...groups([...FEATURE_USE_KEYS, HEIR].map(wanted), ({ klass, book, subclass, origin }) => origin ?? [klass, book, subclass].filter(Boolean).join(" "))];
+// A Fighter with every feat has no slot to pay with, so a feat's price is the unit tests' alone.
+const bought = new Set(USE_RESTORE_KEYS.filter(key => !key.startsWith("feat:")));
+const holders = [...groups([...new Set([...FEATURE_USE_KEYS, ...bought]), HEIR].map(wanted), ({ klass, book, subclass, origin }) => origin ?? [klass, book, subclass].filter(Boolean).join(" "))];
 
 type Record = { name: string; source: string; shortName: string; classSource: string };
 /** The file of a class, with the names of it and its subclass as they are printed. */
@@ -260,11 +264,60 @@ async function useAndUndo(t: Table, main: HeldUse, extras: HeldUse[] = []) {
   }
 }
 
+const grantsUses = (key: string) => {
+  const metadata: PcCatalogMetadata = {};
+  featureUseGrants(key, metadata);
+  return !!metadata.uses?.length;
+};
+
+/** Spends each counter that this record's slot or points give a use of back, buys one with every kind of payer, and takes that back. */
+async function buyBack(t: Table, key: string) {
+  const metadata: PcCatalogMetadata = {};
+  resourceGrants(key, metadata, [], message => { throw new Error(message); });
+  for (const { resourceKey, price, again } of metadata.useRestores!) {
+    const revisions = async () => { const { build, play } = (await t.read()).revisions; return { build, play }; };
+    const left = async (id: string) => (await t.read()).calculated.pools.find(pool => pool.id === id)?.current;
+    const first = await t.read();
+    const counter = first.build.pools.find(pool => pool.resourceKey === resourceKey && pcExchange(first.build, pool.id));
+    if (!counter) throw new Error(`not offered: ${resourceKey}`);
+    const exchange = pcExchange(first.build, counter.id)!;
+    const all = await left(counter.id);
+    const buy = (payerId: PcPoolId) => revisions().then(expected => t.board.send([{ type: "useTrade", values: { targetId: HERO, command: { kind: "exchangePool", poolId: counter.id, payerId, expected }, spends: null } }], undefined, true) as Promise<{ success: boolean }>);
+    const payers = exchangePayers(exchange, first.calculated.pools).filter(pool => pool.capacity), able = new Set<string>(payers.map(({ id }) => id));
+    if (!payers.length) throw new Error(`nothing can pay for ${resourceKey}`);
+    const full = await t.seen();
+    expect((await buy(payers[0].id)).success, "nothing is spent yet").toBe(false);
+    await t.command({ kind: "spendPool", poolId: counter.id, amount: 1, expected: await revisions() }).expect(200);
+    const before = await t.seen();
+    for (const pool of first.calculated.pools.filter(({ id, kind }) => !able.has(id) && (kind === "slot" || kind === "pact"))) {
+      expect((await buy(pool.id)).success, `${pool.id} paid`).toBe(false);
+    }
+    for (const payer of payers) {
+      const had = (await left(payer.id))!, amount = price.kind === "points" ? price.amount : 1;
+      expect(await buy(payer.id), payer.id).toEqual({ success: true });
+      expect([await left(payer.id), await left(counter.id)]).toEqual([had - amount, all! - (again ? 1 : 0)]);
+      expect(exchangeAmount(exchange)).toBe(amount);
+      await undo(t, (await historyOf(t))[0].operationId, before);
+    }
+    // An empty payer buys nothing.
+    const [{ id, current }] = payers;
+    await t.command({ kind: "spendPool", poolId: id, amount: current, expected: await revisions() }).expect(200);
+    const empty = await t.seen();
+    expect((await buy(id)).success, "an empty one paid").toBe(false);
+    expect(await t.seen()).toEqual(empty);
+    await t.command({ kind: "restorePool", poolId: id, amount: current, expected: await revisions() }).expect(200);
+    await t.command({ kind: "restorePool", poolId: counter.id, amount: 1, expected: await revisions() }).expect(200);
+    expect(await t.seen()).toEqual(full);
+  }
+}
+
 /** Brings the character to each level at which the books give one of these, and tries it there. */
 async function tryAll(app: Awaited<ReturnType<typeof importedClass>>, uses: readonly Wanted[], answers: Answers, failed: { [use: string]: string }) {
   for (const group of groups([...uses].sort((a, b) => a.level - b.level), ({ level }) => String(level)).values()) {
     const sheet = await app.levelUp(group[0].level, answers), t = await fight(app);
     for (const { key } of group) {
+      if (bought.has(key)) await buyBack(t, key).catch((error: Error) => { failed[`${key} / bought back`] = error.message; });
+      if (!grantsUses(key) && bought.has(key)) continue;
       const own = await usesOf(sheet, key).catch((error: Error) => { failed[key] = error.message; return []; });
       for (const held of own) {
         try {

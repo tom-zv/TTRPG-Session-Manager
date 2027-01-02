@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FiMinus, FiPlus } from "react-icons/fi";
-import type { PcInventoryRowId, PcPoolId, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
-import { pcFighterExchange, pcRelentless, type FighterExchange } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
+import type { PcInventoryRowId, PcPoolId, PcPoolView, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import { pcRelentless } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
+import { exchangeAmount, exchangePayers, pcExchange, type PcExchange } from "shared/domain/encounters/dnd5e/pcUseRestore.js";
 import { Button } from "src/components/Button/Button.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
@@ -254,28 +255,51 @@ export function PoolActions({ poolId }: { poolId: PcPoolId }) {
       {roll !== undefined && <output aria-label="Relentless roll">{roll}</output>}
     </span>
   );
-  const exchange = pcFighterExchange(sheet.build, poolId);
+  const exchange = pcExchange(sheet.build, poolId);
   return exchange && <ExchangeUse poolId={poolId} exchange={exchange} />;
 }
 
-function ExchangeUse({ poolId, exchange }: { poolId: PcPoolId; exchange: FighterExchange }) {
+const slotName = ({ kind, slotLevel }: PcPoolView) => kind === "pact" ? "Pact Magic slot" : `level ${slotLevel} slot`;
+
+function ExchangeUse({ poolId, exchange }: { poolId: PcPoolId; exchange: PcExchange }) {
   const { sheet, trade: desk } = usePcSheetAdapter();
   const command = useCommand();
+  const [picked, pick] = useState<PcPoolId>();
+  const amount = exchangeAmount(exchange);
   const pool = sheet.calculated.pools.find(row => row.id === poolId);
-  const payer = sheet.calculated.pools.find(row => row.id === exchange.payerId);
+  const payers = exchangePayers(exchange, sheet.calculated.pools);
+  const able = payers.filter(row => row.current >= amount);
+  // What was sent without an answer stays chosen, also once the sheet has it paid: the same press asks for that answer.
+  const unanswered = desk?.unanswered(poolId)?.command;
+  const sent = unanswered?.kind === "exchangePool" ? payers.find(row => row.id === unanswered.payerId) : undefined;
+  const payer = sent ?? able.find(row => row.id === picked) ?? able[0] ?? payers[0];
   const { build, play } = sheet.revisions;
-  const request = { kind: "exchangePool", poolId, payerId: exchange.payerId, expected: { build, play } } as const;
+  const request = payer && { kind: "exchangePool", poolId, payerId: payer.id, expected: { build, play } } as const;
   const trade = useTrade(command, request);
   // Nothing closes here. Once the use is back, paying for it is another trade.
   const isBack = pool?.spent === 0, forget = desk?.forget;
   useEffect(() => { if (isBack) forget?.(poolId); }, [isBack, forget, poolId]);
-  if (!pool || !payer) return null;
+  if (!pool || !request) return null;
+  const { price } = exchange;
+  const choices = sent && !able.includes(sent) ? [sent, ...able] : able;
   return (
     <div>
-      <Button size="sm" variant="ghost" className={castStyles.convert} disabled={command.locked || payer.current < exchange.amount || !pool.spent}
+      <Button size="sm" variant="ghost" className={castStyles.convert} disabled={command.locked || !pool.spent || !sent && payer.current < amount}
         onClick={() => void trade.submit(request)}>
-        {exchange.repeat ? "Use for" : "Restore for"} {exchange.amount} {exchange.cost}
+        {exchange.repeat ? "Use for" : "Restore for"} {"payerId" in price ? `${price.amount} ${price.label}` : `a ${slotName(payer)}`}
       </Button>
+      {pool.spent > 0 && choices.length > 1 && (
+        <label className={castStyles.takes}>Pay with
+          <select aria-label={`${pool.label} pay with`} value={payer.id} disabled={command.pending}
+            onChange={event => {
+              desk?.forget(poolId);
+              pick(choices.find(row => row.id === event.target.value)?.id);
+            }}>
+            {choices.map(row => <option key={row.id} value={row.id}>{`${row.kind === "pact" ? "Pact Magic" : `Level ${row.slotLevel}`}, ${row.current} left`}</option>)}
+          </select>
+        </label>
+      )}
+      {exchange.during && <span className={castStyles.takes}>Only during {exchange.during}</span>}
       {trade.control}
       <CommandNote command={command} />
     </div>

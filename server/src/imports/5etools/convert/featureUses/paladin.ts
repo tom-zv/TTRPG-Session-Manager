@@ -2,7 +2,7 @@ import { rollBonus, allBut, change, defend, grappleEndings, impose, manual, minu
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { Amount, UseAbility, UseResult, UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { channel, HALF_LEVEL, one, type ClassUses } from "./shared.js";
+import { channel, HALF_LEVEL, one, payAgain, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
 
@@ -33,13 +33,14 @@ const prone: Effect = { duration: manual, ...impose("prone"), ...remind("Clear w
 const mendsTen: UseStep = { ...always({ who: "self" }, { on: "always", kind: "heal", amount: { flat: { base: 10 } } }), when: ["casterTurnStart"] };
 
 /** The last feature of most oaths: a form with its own counter. The older ones take an action. */
-const transform = (timing: "action" | "bonus action", note?: string) =>
+const transform = (timing: "action" | "bonus action") =>
   (key: string, name: string, count: number, text: string, more: { steps?: UseStep[]; effect?: Partial<Effect>; note?: string } = {}): FeatureUse => ({
-    key, name, ...own(key, timing), ...((more.note ?? note) && { note: more.note ?? note }), steps: [onSelf, ...more.steps ?? []],
+    key, name, ...own(key, timing), ...(more.note && { note: more.note }), steps: [onSelf, ...more.steps ?? []],
     effect: { duration: minutes(count), ...remind(text), ...more.effect,
       ...((key === "avenging-angel" || key === "noble-scion") && change(grantSpeed("fly", 60, timing === "bonus action" ? true : undefined))) },
   });
-const form = transform("bonus action", "A level 5 spell slot gives a spent use back: mark both on the sheet.");
+const form = transform("bonus action");
+const AGAIN = { note: payAgain("a level 5 spell slot") };
 const olderForm = transform("action");
 
 /** An enemy that starts its turn near the angel. The 2014 one counts coming in, too. */
@@ -100,7 +101,7 @@ export const paladin: ClassUses = {
   "subclassFeature:peerless athlete|paladin|xphb|glory|xphb|3|xphb": [athlete(60)],
   "subclassFeature:peerless athlete|paladin|phb|glory|tce|3|tce": [athlete(10, " You carry, push, drag and lift twice as much.")],
   "subclassFeature:living legend|paladin|xphb|glory|xphb|20|xphb": [form("living-legend", "Living Legend", 10, LEGEND)],
-  "subclassFeature:living legend|paladin|phb|glory|tce|20|tce": [form("living-legend", "Living Legend", 1, LEGEND)],
+  "subclassFeature:living legend|paladin|phb|glory|tce|20|tce": [form("living-legend", "Living Legend", 1, LEGEND, AGAIN)],
 
   "subclassFeature:nature's wrath|paladin|xphb|ancients|xphb|3|xphb": [{ key: "vines", name: "Nature's Wrath", ...channel, note: "Those you choose and see within 15 feet.",
     steps: [save(area, "str", falls)], effect: { duration: minutes(1), ...impose("restrained"), ...repeat("str") } }],
@@ -166,6 +167,7 @@ export const paladin: ClassUses = {
     steps: [always(one, { on: "always", kind: "damage", damageTypes: ["force"], amount: printed })] }],
   "subclassFeature:mortal bulwark|paladin|phb|watchers|tce|20|tce": [form("mortal-bulwark", "Mortal Bulwark", 1,
     "Truesight for 120 feet. Advantage on attack rolls against aberrations, celestials, elementals, fey and fiends. A hit that deals damage can also ask for the save.", {
+      ...AGAIN,
       steps: [{ ...save(one, "cha", { on: "landed", kind: "effect", variant: "banished" }, { on: "resisted", kind: "effect", variant: "safe" }), when: ["trigger"] }],
       effect: { variants: [
         { key: "banished", name: "Banished", rules: { duration: manual, ...remind("Sent to its native plane, unless it is there already.") } },

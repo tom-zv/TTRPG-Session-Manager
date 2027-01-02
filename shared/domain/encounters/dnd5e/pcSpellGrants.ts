@@ -7,7 +7,7 @@ import type {
   PcSheet, PcSpell, PcSpellBinding, PcSpellId, PcSpellSource, PcSpellView,
 } from "shared/DTO/pcSheets/types.js";
 import { isToolCantrip } from "./artificer/rules.js";
-import { classCasting, poolClasses, spellcastingSlots, type PcClassCasting } from "./pcClassRules.js";
+import { classCasting, poolIsOf, spellcastingSlots, type PcClassCasting } from "./pcClassRules.js";
 
 /** Level choices count known spells or filled preparation places. A spell kept after a swap
  * still has its own row on the class source, but uses no preparation while it is unprepared. */
@@ -187,7 +187,7 @@ export function linkedPayer(
 ): PcPoolView | undefined {
   const ofSpecies = catalogId !== undefined && catalogId === build.species?.catalogId;
   const linked = build.pools.filter(pool => (poolIds?.includes(pool.id) || (ofSpecies && pool.source.catalogId === catalogId)) && paysFor(pool.resourceKey, cost));
-  const own = linked.filter(pool => pool.scaling && (pool.scaling.classId === classId || poolClasses(pool.scaling).some(row => row.classId === classId)));
+  const own = linked.filter(pool => pool.scaling && poolIsOf(pool.scaling, classId));
   const [payer, second] = own.length ? own : linked;
   return payer && !second && (own.length || !payer.scaling) ? calculated.pools.find(view => view.id === payer.id) : undefined;
 }

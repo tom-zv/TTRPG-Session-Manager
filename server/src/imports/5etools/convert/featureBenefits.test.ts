@@ -653,6 +653,39 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     expect([...rows.values()].filter(row => row.content.sections.some(section => section.title === "Rage Damage by level"))).toHaveLength(2);
   });
 
+  test("every printed slot or points for a spent use is sold at its price, or by the class's own controls", () => {
+    // A sentence that ties a payment to a use, then the price in it: a Pact Magic slot, one level, a level or higher, any slot, or points.
+    const sentence = /(?:unless|until|restore|regain|again|no uses)[^.]*?\b(?:expend|spend)|\b(?:expend|spend)[^.]*?(?:\bto restore|\bto regain one expended use|\bto use this feature again)|by expending/i;
+    const price = /(?:expend(?:ing)?|spend) (?:an? |one )?(?:(?<pact>Pact Magic )spell slot|level (?<from>\d)\+ spell slot|level (?<only>\d) spell slot|(?<older>\d)(?:st|nd|rd|th)[- ]level spell slot|spell slot of (?<old>\d)(?:st|nd|rd|th) level or higher|(?<any>spell slot)|(?<amount>\d+) (?<points>sorcery|ki) points)/i;
+    const printed = new Map([...rows].flatMap(([key, { content }]) => {
+      const text = content.sections.map(section => section.text).join(" ").replace(/\s+/g, " ");
+      const found = text.split(/(?<=[.!?]) /).filter(line => sentence.test(line)).flatMap(line => {
+        const { pact, from, only, older, old, any, amount, points } = price.exec(line)?.groups ?? {};
+        const again = !/restore|regain/i.test(line);
+        return pact ? [["pact", again]] : from ?? old ? [[`${from ?? old}+`, again]] : only ?? older ? [[only ?? older, again]] : any ? [["1+", again]] : points ? [[`${amount} ${points.toLowerCase()}-points`, again]] : [];
+      });
+      return found.length ? [[key, found.map(String).sort()] as const] : [];
+    }));
+    const sold = [...rows].flatMap(([key, { content: { metadata: { useRestores } } }]) => useRestores ? [[key, [...new Set(useRestores.map(({ price: cost, again }) => String([
+      cost.kind === "pact" ? "pact" : cost.kind === "points" ? `${cost.amount} ${cost.resourceKey}` : `${cost.level}${cost.exact ? "" : "+"}`, !!again])))].sort()] as const] : []);
+    expect(sold.map(([key]) => [key, printed.get(key)])).toEqual(sold);
+    expect(sold).toHaveLength(35);
+    // A payment for the next use takes that use's time: from the use itself, or from the row where the feature has none.
+    const untimed = [...rows].flatMap(([key, { content: { metadata: { useRestores, uses } } }]) => (useRestores ?? [])
+      .filter(({ again, takes, resourceKey }) => again && !takes && !uses?.some(({ cost, timing }) => timing && cost?.pool === resourceKey)).map(() => key));
+    expect(untimed).toEqual([]);
+    const own = [...printed.keys()].filter(key => !sold.some(([name]) => name === key)).map(key => key.slice(key.indexOf(":") + 1).split("|").filter((_, index, all) => index < 2 || index === all.length - 1).join("|"));
+    // Creates something, heals, or is a casting price: no spent use comes back. Or the class has its own control for it.
+    expect(own.sort()).toEqual([
+      "arcane ward|wizard|xphb", "breath of the dragon|monk|ftd", "combat wild shape|druid|phb", "dispelling recovery|cleric|au", "distant transposition|wizard|au",
+      "drake companion|ranger|ftd", "drake's breath|ranger|ftd", "eldritch cannon|artificer|efa", "eldritch cannon|artificer|tce", "empowered spells|spellcaster sidekick|tce",
+      "experimental elixir|artificer|tce", "eyes of the dark|sorcerer|xge", "favored enemy|ranger|xphb", "frozen haunt|ranger|frhof", "illusory self|wizard|xphb",
+      "master transmuter|wizard|au", "moonlight step|druid|xphb", "mystic focus|monk|au", "psionic sorcery|sorcerer|tce", "psionic sorcery|sorcerer|xphb",
+      "reanimated companion|artificer|rhw", "signature spells|wizard|phb", "sorcery incarnate|sorcerer|xphb", "splintered summons|wizard|au", "steps of the fey|warlock|xphb",
+      "wild resurgence|druid|xphb",
+    ]);
+  });
+
   // PHB p99 and XPHB p140, Creating Spell Slots; AU p12, Mystic Focus. The table is read from the record, not repeated here.
   test("spell slots convert to and from points at the printed prices, for these four features alone", () => {
     const converting = [...rows.values()].filter(row => row.content.metadata.slotConversion);

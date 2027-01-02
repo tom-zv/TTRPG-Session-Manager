@@ -43,7 +43,8 @@ import { pcPlantGrowth } from "./pcPlantGrowth.js";
 import { restPaladin } from "./pcPaladin/state.js";
 import { paladinPreparation, type PaladinCatalog } from "./pcPaladin/choices.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
-import { pcFighterExchange, pcRegainDie, pcTelekinesisDie } from "./pcFighterResources.js";
+import { exchangeAmount, exchangePayers, pcExchange } from "./pcUseRestore.js";
+import { pcRegainDie, pcTelekinesisDie } from "./pcFighterResources.js";
 import { PC_SPELL_POOL } from "./pcSpellGrants.js";
 import { refreshPcOrigin } from "./pcAcquire/refresh.js";
 import { pcArmorCastingIssue } from "./pcArmorTraining.js";
@@ -949,10 +950,12 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       return planPrimalBeast(sheet, command.action, poolId => planPool(sheet, { kind: "spendPool", poolId, amount: 1, expected: sheet.revisions }), options);
     case "exchangePool": {
       const { poolId, payerId } = command;
-      const exchange = pcFighterExchange(sheet.build, poolId);
-      if (!exchange || exchange.payerId !== payerId) return conflict("eligibility", "This resource cannot pay for that use.", "build");
+      const exchange = pcExchange(sheet.build, poolId);
+      if (!exchange || !exchangePayers(exchange, sheet.calculated.pools).some(pool => pool.id === payerId)) {
+        return conflict("eligibility", "This resource cannot pay for that use.", "build");
+      }
       // TCE pays for the next use itself. XPHB can bank a free use for later.
-      return tradeUse(sheet, payerId, poolId, exchange.amount, exchange.repeat);
+      return tradeUse(sheet, payerId, poolId, exchangeAmount(exchange), exchange.repeat);
     }
     case "convertSlot":
       return planConversion(sheet, command);

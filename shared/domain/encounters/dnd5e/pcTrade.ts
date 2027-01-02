@@ -1,7 +1,7 @@
 import type { PcBuild, PcFeature, PcPoolId, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { timingSpends, type TurnKind } from "./combat/turnSpends.js";
-import { pcFighterExchange } from "./pcFighterResources.js";
 import { pcSlotConversion } from "./pcSlotConversion.js";
+import { pcExchange } from "./pcUseRestore.js";
 
 /** The commands that give one counter for another. In a fight each is a record of its own. */
 export type PcTradeCommand = Extract<PcSheetCommand, { kind: "convertSlot" | "exchangePool" }>;
@@ -26,10 +26,10 @@ export function pcTrade(sheet: HeldSheet, command: PcTradeCommand): { name: stri
     const conversion = pcSlotConversion(build, command.poolId);
     return conversion && { name: conversion.featureName, takes: conversion.takes?.[command.gain] ?? null };
   }
-  const exchange = pcFighterExchange(build, command.poolId);
+  const exchange = pcExchange(build, command.poolId);
   const label = build.pools.find(pool => pool.id === command.poolId)?.label;
   if (!exchange || label === undefined) return undefined;
   // Giving a use back takes nothing. Where the price buys the next use itself, that use takes what its feature does.
-  const feature = exchange.repeat && build.features.find(row => row.poolIds?.includes(command.poolId));
-  return { name: label, takes: feature ? useTakes(sheet, feature, command.poolId) : null };
+  const feature = exchange.repeat && build.features.find(row => exchange.featureId ? row.id === exchange.featureId : row.poolIds?.includes(command.poolId));
+  return { name: exchange.name ?? label, takes: exchange.takes ?? (feature ? useTakes(sheet, feature, command.poolId) : null) };
 }

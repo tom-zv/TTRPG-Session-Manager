@@ -3,7 +3,7 @@ import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules } from "shared/domain/dnd5e/useRules.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { bond, one, spend, type ClassUses } from "./shared.js";
+import { bond, one, payAgain, spend, type ClassUses } from "./shared.js";
 
 /** Both ways to start it share one name: the board counts effects of one name once, so the DC never rises twice. */
 const innate = (key: string, name: string, cost: FeatureUse["cost"], text: string, note?: string): FeatureUse => ({
@@ -36,21 +36,21 @@ const BASTION: FeatureUse[] = [{
   effect: { duration: manual, ...remind("As it takes damage it can roll any of the ward's d8s and lower the damage by the total. Ends without dice or after the Sorcerer's Long Rest.") },
 }];
 
-const TRANCE: FeatureUse[] = [{
-  key: "trance", name: "Trance of Order", timing: "bonus action", cost: { pool: "trance-of-order", amount: 1 }, note: "5 Sorcery Points give the use back.",
+const trance = (price: string): FeatureUse[] => [{
+  key: "trance", name: "Trance of Order", timing: "bonus action", cost: { pool: "trance-of-order", amount: 1 }, note: price,
   steps: [gives(self, effect)],
   effect: { duration: minutes(1), ...remind("Attack rolls against the Sorcerer never have Advantage. A 9 or lower on the d20 of a D20 Test can count as a 10.") },
 }];
 
-const IMPLOSION: FeatureUse[] = [{
+const implosion = (price: string): FeatureUse[] => [{
   key: "implosion", name: "Warping Implosion", timing: "action", cost: { pool: "warping-implosion", amount: 1 },
-  note: "You teleport up to 120 feet. Those within 30 feet of the space you left save. On a failure they are pulled toward it. 5 Sorcery Points give the use back.",
+  note: `You teleport up to 120 feet. Those within 30 feet of the space you left save. On a failure they are pulled toward it. ${price}`,
   steps: [saves("str", some, { kind: "damage", damageTypes: ["force"], amount: { dice: { base: 3, sides: 10 } }, half: true })],
 }];
 
-const CAVALCADE: FeatureUse[] = [{
+const cavalcade = (price: string): FeatureUse[] => [{
   key: "cavalcade", name: "Clockwork Cavalcade", timing: "action", cost: { pool: "clockwork-cavalcade", amount: 1 },
-  note: "A 30-foot Cube from you. Divide the Hit Points among those in it, and end each spell of level 6 or lower that you choose. 7 Sorcery Points give the use back.",
+  note: `A 30-foot Cube from you. Divide the Hit Points among those in it, and end each spell of level 6 or lower that you choose. ${price}`,
   steps: [gives(some, { kind: "heal", amount: { flat: { base: 100 } }, shared: true }), gives(some, { kind: "end" })],
 }];
 
@@ -194,8 +194,8 @@ export const sorcerer: ClassUses = {
   "subclassFeature:revelation in flesh|sorcerer|phb|aberrant mind|tce|14|tce": REVELATION,
   "subclassFeature:bastion of law|sorcerer|xphb|clockwork|xphb|6|xphb": BASTION,
   "subclassFeature:bastion of law|sorcerer|phb|clockwork soul|tce|6|tce": BASTION,
-  "subclassFeature:trance of order|sorcerer|xphb|clockwork|xphb|14|xphb": TRANCE,
-  "subclassFeature:trance of order|sorcerer|phb|clockwork soul|tce|14|tce": TRANCE,
+  "subclassFeature:trance of order|sorcerer|xphb|clockwork|xphb|14|xphb": trance("5 Sorcery Points give the use back."),
+  "subclassFeature:trance of order|sorcerer|phb|clockwork soul|tce|14|tce": trance(payAgain("5 Sorcery Points")),
   "subclassFeature:dragon wings|sorcerer|xphb|draconic|xphb|14|xphb": [{
     key: "wings", name: "Dragon Wings", timing: "bonus action", cost: { pool: "dragon-wings", amount: 1 }, note: "3 Sorcery Points give the use back.",
     steps: [gives(self, effect)], effect: { duration: minutes(60), ...change(grantSpeed("fly", 60)), ...remind("Until dismissed.") },
@@ -245,8 +245,8 @@ export const sorcerer: ClassUses = {
   "subclassFeature:pyromancer's fury|sorcerer|phb|pyromancer (psk)|psk|14|psk": [fury("fury", "Pyromancer's Fury", "fire",
     "As a creature hits you with a melee attack. The damage ignores Resistance to Fire.")],
 
-  "subclassFeature:warping implosion|sorcerer|xphb|aberrant|xphb|18|xphb": IMPLOSION,
-  "subclassFeature:warping implosion|sorcerer|phb|aberrant mind|tce|18|tce": IMPLOSION,
+  "subclassFeature:warping implosion|sorcerer|xphb|aberrant|xphb|18|xphb": implosion("5 Sorcery Points give the use back."),
+  "subclassFeature:warping implosion|sorcerer|phb|aberrant mind|tce|18|tce": implosion(payAgain("5 Sorcery Points")),
   "subclassFeature:unearthly recovery|sorcerer|phb|divine soul|xge|18|xge": unearthly,
   "subclassFeature:umbral form|sorcerer|phb|shadow|xge|18|xge": [{
     key: "umbral", name: "Umbral Form", timing: "bonus action", cost: { pool: "sorcery-points", amount: 6 },
@@ -279,21 +279,21 @@ export const sorcerer: ClassUses = {
     effect: { duration: minutes(1), ...change(grantSpeed("fly", 60, true)), ...remind("A save for half damage: none on a success, half on a failure. Once per turn when hit, roll up to your Charisma modifier of Hit Point Dice and take that much less.") },
   }],
 
-  "subclassFeature:clockwork cavalcade|sorcerer|xphb|clockwork|xphb|18|xphb": CAVALCADE,
-  "subclassFeature:clockwork cavalcade|sorcerer|phb|clockwork soul|tce|18|tce": CAVALCADE,
+  "subclassFeature:clockwork cavalcade|sorcerer|xphb|clockwork|xphb|18|xphb": cavalcade("7 Sorcery Points give the use back."),
+  "subclassFeature:clockwork cavalcade|sorcerer|phb|clockwork soul|tce|18|tce": cavalcade(payAgain("7 Sorcery Points")),
 
   "subclassFeature:lunar phenomenon|sorcerer|phb|lunar|dsotdq|18|dsotdq": [
-    lunar("full-moon", "Full Moon", { note: "Those you choose within 30 feet, and one creature among them heals. 5 Sorcery Points give the use back.",
+    lunar("full-moon", "Full Moon", { note: `Those you choose within 30 feet, and one creature among them heals. ${payAgain("5 Sorcery Points")}`,
       steps: [saves("con", some, effect), gives(one, { kind: "heal", amount: { dice: { base: 3, sides: 8 } } })],
       effect: { duration: next("target", "end"), ...impose("blinded") } }),
-    lunar("new-moon", "New Moon", { note: "Those you choose within 30 feet. 5 Sorcery Points give the use back.",
+    lunar("new-moon", "New Moon", { note: `Those you choose within 30 feet. ${payAgain("5 Sorcery Points")}`,
       steps: [saves("dex", some, { kind: "damage", damageTypes: ["necrotic"], amount: { dice: { base: 3, sides: 10 } } }, { kind: "effect", variant: "slowed" }),
         gives(self, { kind: "effect", variant: "hidden" })],
       effect: { duration: next("source", "end"), variants: [
         { key: "slowed", name: "Speed 0", rules: { duration: next("target", "end"), ...change(speedLimit(0)) } },
         { key: "hidden", name: "Invisible", rules: { duration: next("source", "end"), ...impose("invisible"), ...remind("Ends at once after an attack roll or a spell cast.") } },
       ] } }),
-    lunar("crescent-moon", "Crescent Moon", { note: "You and a willing creature within 5 feet, which you can bring as you teleport up to 60 feet. 5 Sorcery Points give the use back.",
+    lunar("crescent-moon", "Crescent Moon", { note: `You and a willing creature within 5 feet, which you can bring as you teleport up to 60 feet. ${payAgain("5 Sorcery Points")}`,
       steps: [gives({ who: "creatures", count: { base: 2 } }, effect)],
       effect: { duration: next("source", "start"), ...defend({ resist: allBut() }) } }),
   ],

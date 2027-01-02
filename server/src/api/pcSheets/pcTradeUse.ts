@@ -3,7 +3,7 @@ import type { PcPlayState, PcSlotPoolId } from "shared/DTO/pcSheets/types.js";
 import type { ReactionCost } from "shared/DTO/pcSheets/reactions.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
-import { pcPoolSpent, pcPoolStored } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcPoolSpent, pcPoolUsed } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcTrade } from "shared/domain/encounters/dnd5e/pcTrade.js";
 import { costOf, type PaidReaction, reactionPayment } from "./pcReactionUse.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
@@ -26,7 +26,8 @@ export async function payForTrade(
 
   const { pools, costs } = reactionPayment(result);
   const gained: ReactionCost[] = input.calculated.pools.flatMap(pool => {
-    const back = pcPoolStored(input.play.spent, pool) - pcPoolStored(row.play?.spent ?? {}, pool);
+    // As the sheet counts them. What was spent beyond a maximum that fell since is put right on the way, and is nothing gained.
+    const back = pcPoolUsed(input.play.spent, pool) - pcPoolUsed(row.play?.spent ?? {}, pool);
     return back > 0 ? [costOf(pool, back)] : [];
   });
   let created: PaidReaction["created"];

@@ -2,7 +2,7 @@ import { speedLimit, ac, allBut, change, defend, impose, manual, minutes, next, 
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { Amount, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { HALF_LEVEL, LEVEL, one, spend, type ClassUses } from "./shared.js";
+import { HALF_LEVEL, LEVEL, one, payAgain, spend, type ClassUses } from "./shared.js";
 
 const onSelf: UseStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };
 const gains = (kind: "heal" | "tempHp", amount: Amount | "byHand") => ({ on: "always", kind, amount }) as const;
@@ -115,7 +115,7 @@ export const wizard: ClassUses = {
   }],
   // What it costs is the summoning. The spells cast through it have a counter of their own.
   "subclassFeature:manifest mind|wizard|phb|scribes|tce|6|tce": [{
-    key: "mind", name: "Manifest Mind", timing: "bonus action", cost: { pool: "manifest-mind", amount: 1 }, note: "While you carry the book. It appears in a free space within 60 feet.", steps: [onSelf],
+    key: "mind", name: "Manifest Mind", timing: "bonus action", cost: { pool: "manifest-mind", amount: 1 }, note: `While you carry the book. It appears in a free space within 60 feet. ${payAgain("a spell slot")}`, steps: [onSelf],
     effect: { duration: manual, endsWhen: ["sourceDead"], ...remind("The mind sheds Dim Light for 10 feet and has Darkvision to 60 feet. You know what it sees and hears, and on your turn Wizard spells can come from its space. A Bonus Action moves it up to 30 feet or dismisses it. Ends beyond 300 feet from you, by Dispel Magic on it or when the book is destroyed.") },
   }],
   "subclassFeature:momentary stasis|wizard|phb|chronurgy|egw|6|egw": [{

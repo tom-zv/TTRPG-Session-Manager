@@ -454,6 +454,60 @@ describe("Trades on the board", () => {
     expect((await nth(2)).requestId).not.toBe(trades()[0].requestId);
   });
 
+  /** Neris with two of three songs spent, which any slot gives back, and the sheet once the last level 1 slot paid for one. */
+  const songs = "songs" as PcManualPoolId;
+  const liveSongs = (paid: boolean) => {
+    const classId = NERIS_IDS.wizard, source = { name: "Font of Songs", applied: ["effect.useRestore=songs:slot1+"] };
+    const context = liveContext();
+    context.capabilities.commands = [...COMMANDS, "exchangePool"];
+    const first = nerisVoss.calculated.pools.find(pool => pool.id === "slot:1")!.capacity, pact = nerisVoss.calculated.pools.find(pool => pool.kind === "pact")!;
+    return reprojectSheet(nerisVoss, { context,
+      build: { ...nerisVoss.build,
+        features: [...nerisVoss.build.features, { id: "songs" as PcFeatureId, name: source.name, source, classId, category: "class", choices: [], paragraphs: [] }],
+        pools: [...nerisVoss.build.pools, { id: songs, source, label: "Songs", capacity: 0, resourceKey: "songs", scaling: { kind: "fixed", amount: 3, classId }, recovery: [] }] },
+      play: { ...nerisVoss.play, spent: { [songs]: paid ? 1 : 2, "slot:1": paid ? first : first - 1, [pact.id]: pact.capacity } },
+      revisions: { ...nerisVoss.revisions, play: nerisVoss.revisions.play + (paid ? 1 : 0) } });
+  };
+  const pressFor = (level: number) => screen.getAllByRole("button", { name: `Restore for a level ${level} slot` })[0];
+  /** The last level 1 slot paid and the answer was lost, over the sheet read again after it. */
+  const loseSong = async () => {
+    served = liveSongs(false);
+    const user = userEvent.setup(), reply: { now: unknown } = { now: undefined };
+    socket().autoAck("encounter:request", () => reply.now);
+    await openPlayerBoard();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    await waitFor(() => expect(pressFor(1)).toBeEnabled());
+    await user.click(pressFor(1));
+    expect(await screen.findByText(/No answer came for the trade/)).toBeVisible();
+    served = liveSongs(true);
+    joinState = { ...joinState, version: 5 };
+    deliver(operation(5, [{ type: "privateWork", values: {} }]));
+    const before = sheetReads.length;
+    await user.click((await screen.findAllByRole("button", { name: /Refresh|Try again|Retry/i }))[0]);
+    await waitFor(() => expect(sheetReads.length).toBeGreaterThan(before));
+    // That level is empty by now, and still the one that was sent.
+    await waitFor(() => expect(pressFor(1)).toBeEnabled());
+    reply.now = { success: true };
+    const [first] = trades();
+    expect(first).toMatchObject({ type: "useTrade", takes: null, command: { kind: "exchangePool", poolId: songs, payerId: "slot:1" } });
+    return { user, first };
+  };
+
+  test("a last level 1 slot whose answer was lost stays what pays", async () => {
+    const { user, first } = await loseSong();
+    await user.click(pressFor(1));
+    expect(await nth(2)).toEqual(first);
+  });
+
+  test("another slot picked after a lost answer is another trade", async () => {
+    const { user, first } = await loseSong();
+    await user.selectOptions(screen.getAllByRole("combobox", { name: "Songs pay with" })[0], "slot:2");
+    await user.click(pressFor(2));
+    const sent = await nth(2);
+    expect(sent.requestId).not.toBe(first.requestId);
+    expect(sent.command).toMatchObject({ payerId: "slot:2", expected: { play: served.revisions.play } });
+  });
+
   test("somebody else's private trade and its Undo leave an open review, here and after a rejoin, and a public change ends it", async () => {
     const turn = { operationId: "turn", version: 4, summary: "Turn advanced", source: "player", actorUserId: player.id, round: 1, createdAt: "", isEffective: true,
       affected: [], results: [], reversal: null };

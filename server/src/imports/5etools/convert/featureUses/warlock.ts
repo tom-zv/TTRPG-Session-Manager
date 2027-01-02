@@ -61,7 +61,7 @@ const DREAD_HIT = "Once per turn, when it hits with an attack roll, it can force
 
 export const warlock: ClassUses = {
   "subclassFeature:beguiling defenses|warlock|xphb|archfey|xphb|10|xphb": [
-    spend("beguiling-defenses", "Beguiling Defenses", "beguiling-defenses", "reaction", "Halve damage from a hit you see. The attacker can be made to save on Wisdom or take that much Psychic damage. A Pact Magic slot restores the use."),
+    spend("beguiling-defenses", "Beguiling Defenses", "beguiling-defenses", "reaction", "Halve damage from a hit you see. The attacker can be made to save on Wisdom or take that much Psychic damage."),
   ],
   "subclassFeature:entropic ward|warlock|phb|great old one|phb|6|phb": [
     spend("entropic-ward", "Entropic Ward", "entropic-ward", "reaction", "Give an attack against you Disadvantage. On a miss gain Advantage on your next attack against that attacker through your next turn."),
@@ -84,13 +84,13 @@ export const warlock: ClassUses = {
     "As you or an ally within 60 feet is about to make a Death Save: it regains half its Hit Point maximum and can stand up. Then those you choose within 30 feet of it.", one),
   "subclassFeature:dark one's blessing|warlock|xphb|fiend|xphb|3|xphb": blessing("As you bring an enemy to 0 Hit Points, or anybody does within 10 feet of you."),
   "subclassFeature:hurl through hell|warlock|xphb|fiend|xphb|14|xphb": [{
-    key: "hurl", name: "Hurl Through Hell", limit: "turn", cost: { pool: "hurl-through-hell", amount: 1 }, note: "The creature you hit with an attack roll. A Pact Magic slot gives the use back.",
+    key: "hurl", name: "Hurl Through Hell", limit: "turn", cost: { pool: "hurl-through-hell", amount: 1 }, note: "The creature you hit with an attack roll.",
     steps: [saves("cha", one, { kind: "damage", if: "it is no Fiend", damageTypes: ["psychic"], amount: { dice: { base: 8, sides: 10 } } }, effect)],
     effect: { duration: next("source", "end"), ...impose("incapacitated"), ...remind("Gone from the fight. Comes back to its space, or the nearest free one.") },
   }],
   "subclassFeature:awakened mind|warlock|xphb|great old one|xphb|3|xphb": [bond("awakened-mind", "Awakened Mind", "Warlock")],
   "subclassFeature:clairvoyant combatant|warlock|xphb|great old one|xphb|6|xphb": [{
-    key: "clairvoyant", name: "Clairvoyant Combatant", cost: { pool: "clairvoyant-combatant", amount: 1 }, note: "As you bond with it by Awakened Mind. A Pact Magic slot gives the use back.",
+    key: "clairvoyant", name: "Clairvoyant Combatant", cost: { pool: "clairvoyant-combatant", amount: 1 }, note: "As you bond with it by Awakened Mind.",
     steps: [saves("wis", one, effect)],
     effect: { duration: manual, ...remind("Disadvantage on attack rolls against the Warlock, whose own against it have Advantage. Ends with the bond.") },
   }],

@@ -190,6 +190,12 @@ const metadata = object<PcCatalogMetadata>({
     resourceKey: ruleId, slot: oneOf("create", "recover"), costs: list(object({ points: integer(1, 99), level: optional(level) }), 1, 9),
     takes: optional(object({ slot: optional(oneOf(...TURN_KINDS)), points: optional(oneOf(...TURN_KINDS)) })),
   })),
+  useRestores: optional(list(object({
+    resourceKey: ruleId, again: optional(oneOf(true)), takes: optional(oneOf(...TURN_KINDS)), during: optional(oneOf(true)),
+    price: (value, path) => isRecord(value) && value.kind === "slot" ? object({ kind: oneOf("slot"), level: integer(1, 9), exact: optional(oneOf(true)) })(value, path)
+      : isRecord(value) && value.kind === "points" ? object({ kind: oneOf("points"), resourceKey: ruleId, amount: integer(1, 99) })(value, path)
+      : object({ kind: oneOf("pact") })(value, path),
+  }), 1)),
   featSpellSlot: optional(object({ resourceKey: ruleId, family: ruleId })),
   spellUse: optional(object({ resourceKey: ruleId, castLevelAt: list(integer(1, 20), 1) })),
   savingThrows: optional(list(ability)),

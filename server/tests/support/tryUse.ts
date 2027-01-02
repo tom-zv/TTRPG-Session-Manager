@@ -67,7 +67,7 @@ export function filled({ actor, others: all }: UseFight, board: DnD5eEncounterSt
   return { intent: answers, rest: { ...(resolved.steps.some(({ test }) => test?.kind === "save") && { saveDc: dc }), ...(defenses.length && { defenses }) } };
 }
 
-const historyOf = async (t: UseFight) => ((await asToken(t.http.get(`/api/dnd5e/encounters/${t.board.encounterId}/history`), t.gm.token)
+export const historyOf = async (t: UseFight) => ((await asToken(t.http.get(`/api/dnd5e/encounters/${t.board.encounterId}/history`), t.gm.token)
   .query({ mine: 0, undone: "show" }).expect(200)).body as EncounterHistory).entries;
 
 /** Sends it as the GM and gives its place in the history, or throws what the table is told. */

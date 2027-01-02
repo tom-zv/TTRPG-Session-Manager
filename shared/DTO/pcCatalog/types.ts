@@ -438,6 +438,20 @@ export interface PcCatalogSlotConversion {
   takes?: { slot?: TurnKind; points?: TurnKind };
 }
 
+/** What gives one use of a spent counter back, or pays for one more use of it. */
+export interface PcCatalogUseRestore {
+  /** The counter, a resource of this feature or of the class it follows. */
+  resourceKey: string;
+  /** One spell slot of this level or higher (`exact`: of this level alone), one Pact Magic slot and no other, or points of the same class. */
+  price: { kind: "slot"; level: number; exact?: true } | { kind: "pact" } | { kind: "points"; resourceKey: string; amount: number };
+  /** Printed as a payment to use it again: the counter stays spent, and the time of that use is taken with it. */
+  again?: true;
+  /** With `again`: what that use takes of the turn, where no use of the feature says it. */
+  takes?: TurnKind;
+  /** Only while this feature is running. The table judges that, the sheet says it. */
+  during?: true;
+}
+
 /** Scores that are all needed together. */
 export type PcAbilityMinimums = Partial<Record<PcAbility, number>>;
 
@@ -565,6 +579,7 @@ export interface PcCatalogMetadata {
   /** Link only to an existing resource in this owner. No automatic spending. */
   consumes?: Array<{ resourceKey: string; amount: number }>;
   slotConversion?: PcCatalogSlotConversion;
+  useRestores?: PcCatalogUseRestore[];
   spellGroups?: PcCatalogSpellGroup[];
   spellLists?: PcCatalogSpellList[];
   spellSuggestions?: PcCatalogSuggestion[];

@@ -46,6 +46,6 @@ export const deathKnight: ClassUses = {
     note: `In place of one attack of the Attack action: a 30-foot Cone.${ignores("Frost", "Cold")}`,
     steps: [{ targets: area, test: { kind: "save", ability: "dex" }, results: [{ on: "landed", kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 8, sides: 6 } }, half: true }] }] }],
   "subclassFeature:aspect of the horsemen|death knight|wow|ebon blade|wow|20|wow": [{ key: "horsemen", name: "Aspect of the Horsemen", timing: "bonus action",
-    cost: { pool: "aspect-of-the-horsemen", amount: 1 }, note: "A level 5 spell slot gives a spent use back: mark both on the sheet.", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
-    effect: { duration: minutes(10), ...remind("Runic Power and Runic Mastery can have any rune's effect. A level 4 spell slot gives a use of Runic Mastery back.") } }],
+    cost: { pool: "aspect-of-the-horsemen", amount: 1 }, steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
+    effect: { duration: minutes(10), ...remind("Runic Power and Runic Mastery can have any rune's effect. Until this ends, a level 4 spell slot gives a use of Runic Mastery back.") } }],
 };

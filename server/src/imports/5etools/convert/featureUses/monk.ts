@@ -2,7 +2,7 @@ import { ac, allBut, change, defend, enchanted, impose, manual, minutes, next, r
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { UseResult, UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { one, type ClassUses } from "./shared.js";
+import { one, payAgain, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
 
@@ -103,7 +103,7 @@ const discipline = (key: string, name: string, ability: "str" | "dex", note: str
   steps: [save(one, ability, { on: "landed", kind: "damage", damageTypes: ["bludgeoning"], amount: { dice: { base: 3, sides: 10 } }, half: true }, falls)], effect: prone,
 });
 const wyrm = { timing: "bonus action", cost: { pool: "aspect-of-the-wyrm", amount: 1 } } as const;
-const AGAIN = "Once it is used, 3 ki make it again: mark them on the sheet and choose Already marked.";
+const AGAIN = payAgain("3 ki");
 const fury = (key: string, main: string): FeatureUse => ({ key, name: "Explosive Fury", with: main, note: "Those you choose in the aura.",
   steps: [save(area, "dex", { on: "landed", kind: "damage", damageTypes: BREATHS, amount: { dice: { base: 3, sides: 10 } } })] });
 

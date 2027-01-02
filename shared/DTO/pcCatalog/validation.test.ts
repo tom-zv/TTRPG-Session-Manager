@@ -352,6 +352,15 @@ describe("catalog feature dice and awards", () => {
       { costs: [{ points: 100 }] }, { costs: [{ points: 2, level: 21 }] }, { costs: [{ level: 2 }] }, { extra: 1 }]) expect(valid(change)).toBe(false);
   });
 
+  test("what gives a use back is one slot, a Pact Magic slot or bounded points", () => {
+    const valid = (price: object, more: object = {}) => validatePcCatalogOption({ ...option({ useRestores: [{ resourceKey: "song", price, ...more }] }), kind: "classFeature" }).ok;
+    for (const price of [{ kind: "slot", level: 3 }, { kind: "slot", level: 5, exact: true }, { kind: "pact" }, { kind: "points", resourceKey: "sorcery-points", amount: 5 }]) {
+      expect([valid(price), valid(price, { again: true }), valid({ ...price, extra: 1 }), valid(price, { again: false })]).toEqual([true, true, false, false]);
+    }
+    expect([valid({ kind: "pact" }, { again: true, takes: "action" }), valid({ kind: "pact" }, { again: true, takes: "minute" }), valid({ kind: "pact" }, { during: true }), valid({ kind: "pact" }, { during: false })]).toEqual([true, false, true, false]);
+    for (const price of [{ kind: "slot" }, { kind: "slot", level: 10 }, { kind: "pact", level: 3 }, { kind: "points", amount: 5 }, { kind: "points", resourceKey: "a", amount: 0 }, { kind: "gold" }, {}]) expect(valid(price)).toBe(false);
+  });
+
   test("only classes, subclasses and feats offer distinct weapon kinds without training", () => {
     for (const kind of ["class", "subclass", "feat"]) expect(accepts(kind, mastery)).toBe(true);
     for (const kind of ["species", "lineage", "background", "classFeature", "subclassFeature", "optionalFeature"]) {
