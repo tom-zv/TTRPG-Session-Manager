@@ -98,8 +98,8 @@ function paymentsOf({ board, actor, pick, sheet, records }: FormProps, held: Hel
   const payer = sheet && held && payerOf(sheet, held);
   const beside = sheet && held && besideSlot(sheet, held);
   const options = sheet && held?.use.slot ? payersOf(sheet, held).map(({ id, label, slotLevel, kind, current, capacity }): FormPayment => ({
-    payment: { kind: "pool", poolId: id }, castLevel: slotLevel ?? 0, current, capacity, available: current > 0 && (!beside || beside.current > 0),
-    label: [kind === "slot" || kind === "pact" ? `Level ${slotLevel} slot` : label, beside && beside.label].filter(Boolean).join(" and "),
+    payment: { kind: "pool", poolId: id }, castLevel: slotLevel ?? 0, current, capacity, available: current > 0 && (!beside || beside.enough),
+    label: [kind === "slot" ? `Level ${slotLevel} slot` : label, beside && `${beside.amount > 1 ? `${beside.amount} of ` : ""}${beside.pool.label}`].filter(Boolean).join(" and "),
   })) : [];
   return { options, first: payer ? { kind: "pool", poolId: payer.id } : { kind: "none" } };
 }

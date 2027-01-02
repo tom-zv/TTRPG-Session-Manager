@@ -26,8 +26,10 @@ function Payment({ form }: { form: Form }) {
   const option = options.at(index < 0 ? options.length : index);
   const pool = payment.kind === "pool" ? form.sheet?.calculated.pools.find(row => row.id === payment.poolId) : undefined;
   const marked = "marked" in payment && !!payment.marked;
+  // The sheet names a slot of Pact Magic by its kind and level. It comes back sooner than another of that level.
+  const ordinary = (id: string) => form.sheet?.calculated.pools.find(row => row.id === id)?.kind !== "pact";
   const label = ({ label: name, castLevel, payment: by, current }: Form["options"][number]) =>
-    [by.kind === "cast" && by.casting.kind === "slot" ? `Level ${castLevel} slot` : name, current !== undefined && `${current} left`].filter(Boolean).join(" · ");
+    [by.kind === "cast" && by.casting.kind === "slot" && ordinary(by.casting.poolId) ? `Level ${castLevel} slot` : name, current !== undefined && `${current} left`].filter(Boolean).join(" · ");
   const { command } = scale;
   const several = command?.kind === "spendPool" && command.amount > 1 ? `${command.amount} of ` : "";
   const told = option ? label(option) : payment.kind === "item" ? form.itemPrice?.text : pool ? `${several}${pool.label} · ${pool.current} left` : reviewing && scale.castLevel ? `Level ${scale.castLevel}` : sheet ? "No way to pay on the sheet" : "No way to pay on the stat block";

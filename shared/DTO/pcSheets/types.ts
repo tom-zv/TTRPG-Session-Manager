@@ -1137,8 +1137,8 @@ export type PcSheetCommand =
     | { kind: "damage"; amount: number }
     | { kind: "paladin"; action: PaladinAction }
     | { kind: "setPrepared"; sourceId: PcSpellSourceId; spellId: PcSpellId; prepared: boolean }
-    /** `also`: one of this counter goes with it. Only a use in a fight says so, never a request. */
-    | { kind: "spendPool" | "restorePool" | "correctPool"; poolId: PcPoolId; amount: number; also?: PcPoolId }
+    /** `also`: so much of another counter goes with it. Only a use in a fight says so, never a request. */
+    | { kind: "spendPool" | "restorePool" | "correctPool"; poolId: PcPoolId; amount: number; also?: { poolId: PcPoolId; amount: number } }
     | { kind: "druid"; action: PcDruidAction }
     | { kind: "primalBeast"; action: PrimalBeastAction }
     | { kind: "exchangePool"; poolId: PcPoolId; payerId: PcPoolId }

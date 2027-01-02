@@ -1,12 +1,14 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
-import { inThisTurn, spendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
+import { inThisTurn, spendChoice, spendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { heldUses, payersOf } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { bindUse, heldUses, payerOf, payersOf } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import type { UseIntent } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { castFight, castWorld } from "../../support/castTable.js";
 import { holdSpells, rebuild } from "../../support/markedHunt.js";
+import { LIN, useTable } from "../../fixtures/useTable.js";
+import { olderTable } from "../../support/olderTable.js";
 import { pinnedData } from "../../support/pinnedPcCatalog.js";
 import { useEvent } from "../../support/useIntent.js";
 
@@ -95,4 +97,62 @@ describe.skipIf(!existsSync(pinnedData))("a use that a spell slot pays for", () 
     expect((await pact()).current).toBe(0);
     expect((await t.standing()).filter(({ summary }) => summary.includes("Eldritch Smite"))).toHaveLength(2);
   });
+
+  describe("with a counter that pays first", () => {
+    /** The Drakewarden's Breath on both creatures, with so many free uses and slots of each level gone. */
+    async function breather(level: number, spent: Record<string, number>) {
+      const t = await olderTable("drake", { level }), breathId = (await t.app.read()).ranger!.drake!.breath!;
+      for (const [poolId, amount] of Object.entries(spent)) await t.sheet({ kind: "spendPool", poolId: poolId === "free" ? breathId : poolId, amount });
+      const left = async () => {
+        const { pools } = (await t.app.read()).calculated, now = (id: string) => pools.find(pool => pool.id === id)?.current;
+        return { free: now(breathId), three: now("slot:3"), four: now("slot:4") };
+      };
+      const hp = async () => (await t.stored()).entityStates.find(row => row.instanceId === t.ogre)!.currentHp;
+      const event = async (poolId?: PcPoolId) => {
+        const sheet = await t.app.read(), state = await t.stored(), held = heldUses(sheet).find(({ use }) => use.key === "drake-breath")!, { feature, use, option } = held;
+        const member = (id: number) => { const { instanceId, templateId } = state.entityStates.find(row => row.instanceId === id)!; return { instanceId, templateId }; };
+        const source = { kind: "feature", featureId: feature.id, use: use.key, option } as const, payment = { kind: "pool", poolId: poolId ?? payerOf(sheet, held)!.id } as const;
+        const bound = bindUse(sheet, { runId: "", actor: member(0), source, payment: { kind: "pool", poolId: payerOf(sheet, held)!.id }, rows: [], totals: [], added: [], effect: null }, { options: [{ ...option, uses: sheet.featureCatalog?.[option.id]?.uses }] });
+        if (!bound.ok) throw new Error(bound.message);
+        return useEvent(t.encounterId, member(0), { source, payment, rows: [{ step: 0, target: member(t.ogre), outcome: "landed" }], totals: [{ step: 0, result: 0, amount: 4, damageType: "acid" }],
+          spends: spendChoice(state, state.entityStates[0], "action") },
+        { saveDc: bound.use.dc, defenses: [{ step: 0, facts: { targetId: t.ogre, status: "known", defenses: [] } }] });
+      };
+      return { ...t, breathId, left, hp, event };
+    }
+
+    test("a repeated Breath takes the last level 3 slot and nothing of level 4, in one record that one Undo takes back", async () => {
+      const t = await breather(13, { free: 1, "slot:3": 2 }), before = (await t.history(true)).length;
+      expect([await t.left(), await t.hp()]).toEqual([{ free: 0, three: 1, four: 1 }, 10]);
+      expect(await t.send([await t.event()], undefined, true)).toEqual(SUCCESS);
+      expect([await t.left(), await t.hp()]).toEqual([{ free: 0, three: 0, four: 1 }, 6]);
+      expect(await t.history(true)).toHaveLength(before + 1);
+      await t.reverse(await t.last(), true);
+      expect([await t.left(), await t.hp()]).toEqual([{ free: 0, three: 1, four: 1 }, 10]);
+    });
+
+    test("the server takes no slot while the free use is there, also for two requests at once", async () => {
+      const t = await breather(11, {});
+      await t.refused(async () => t.send([await t.event("slot:3" as PcPoolId)], undefined, true), /Drake's Breath/);
+      const two = [await t.event(), await t.event()];
+      const answers = await Promise.all(two.map(one => t.send([one], undefined, true))) as { success: boolean }[];
+      expect(answers.filter(({ success }) => success)).toHaveLength(1);
+      expect([await t.left(), await t.hp()]).toEqual([{ free: 0, three: 3, four: undefined }, 6]);
+    });
+  });
+});
+
+test("a counter beside the slot is taken and checked for its whole amount", async () => {
+  const t = await useTable(), bySlot = () => t.use("twofold", { payment: { kind: "pool", poolId: "slot:1" as PcPoolId } });
+  const left = async () => [await t.left("breath"), await t.left("slot:1")];
+  expect(await left()).toEqual([4, 4]);
+  const operation = await t.accept(bySlot());
+  expect(await left()).toEqual([2, 3]);
+  expect(await t.undo(operation)).toBe(true);
+  expect(await left()).toEqual([4, 4]);
+  await t.accept(t.use("mend", { totals: [{ step: 0, result: 0, amount: 1 }], rows: [t.row(LIN)] }));
+  await t.accept(bySlot());
+  expect(await left()).toEqual([1, 3]);
+  expect(await t.apply(bySlot())).toMatchObject({ success: false, error: expect.stringMatching(/takes 2 of Breath/) as string });
+  expect(await left()).toEqual([1, 3]);
 });

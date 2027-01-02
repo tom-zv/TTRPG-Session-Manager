@@ -24,7 +24,7 @@ export interface FeatureUse extends UseRules {
   timing?: Exclude<PcTiming, "other">;
   /** Absent: it costs nothing. An extra never does: the use it goes with pays. */
   cost?: UseCost;
-  /** A spell slot that it takes: beside `cost`, or with `either` in place of it, as its holder chooses. Never for an extra or a cast. */
+  /** A spell slot that it takes: beside `cost`, or with `either` in place of it once the counter cannot pay, never before. Never for an extra or a cast. */
   slot?: PcSlotPrice & { either?: true };
   /** Once per turn, whoever's turn it is. */
   limit?: "turn";

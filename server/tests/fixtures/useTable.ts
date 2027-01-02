@@ -109,6 +109,7 @@ const USES = {
     { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { plus: [{ of: "classLevel", times: 2 }] } }, { on: "always", kind: "effect" }] },
     { when: ["casterTurnStart"], targets: { who: "self" }, test: null, results: [{ on: "always", kind: "tempHp", amount: { flat: { base: 1 }, plus: [{ of: "classLevel", times: 0.5 }] } }] },
   ], effect: { duration: { kind: "manual" } } },
+  twofold: { name: "Twofold", cost: { pool: "breath", amount: 2 }, slot: { kind: "slot", level: 1 }, steps: [] },
 } satisfies Record<string, Omit<FeatureUse, "key">>;
 export type UseName = keyof typeof USES;
 const usesOf = (names = Object.keys(USES) as UseName[]): FeatureUse[] => names.map(key => ({ key, ...USES[key] }));

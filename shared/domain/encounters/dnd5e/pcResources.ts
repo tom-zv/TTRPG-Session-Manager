@@ -912,7 +912,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
         return conflict("eligibility", "Choose a Polymorph form on Play. The armor recharges at dawn.", "inventory");
       }
       if (command.kind === "spendPool" && command.also) {
-        const beside = planPool(sheet, { kind: "spendPool", poolId: command.also, amount: 1, expected: command.expected });
+        const beside = planPool(sheet, { kind: "spendPool", ...command.also, expected: command.expected });
         return "ok" in beside ? beside : planPool({ ...sheet, play: beside.change.play ?? sheet.play }, command);
       }
       if (command.kind === "spendPool" && command.amount === 1) {

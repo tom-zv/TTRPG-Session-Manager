@@ -264,15 +264,15 @@ describe("a use that takes a spell slot", () => {
   const PACT = { kind: "pact" } as const, FROM_TWO = { kind: "slot", level: 2 } as const;
   const SMITE: UseStep[] = [{ targets: { who: "creatures", count: { base: 1 } }, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["force"], amount: { dice: { base: 2, sides: 8, perLevel: 1, most: 4 } } }] }];
   /** Slots of level 1 to 3, one of each, and two of Pact Magic at level 2. `spent`: what is gone of each. */
-  const table = (use: Partial<FeatureUse>, payment: UseIntent["payment"], spent: Record<string, number> = {}) => {
+  const table = (use: Partial<FeatureUse>, payment: UseIntent["payment"], spent: Record<string, number> = {}, breaths = 1) => {
     const sheet = pcCastingFixture("shadow"), { build } = sheet, [{ id: classId }] = build.classes;
     sheet.context.capabilities.commands.push("spendPool");
     build.classes.push({ ...build.classes[0], id: "lock" as PcClassId, origin: { name: "Warlock", choices: [] }, level: 3, spellcasting: "pact" });
-    build.pools.push({ id: "breath" as PcManualPoolId, label: "Breath", resourceKey: "breath", capacity: 1, source: { name: "Breath" }, recovery: [] });
+    build.pools.push({ id: "breath" as PcManualPoolId, label: "Breath", resourceKey: "breath", capacity: breaths, source: { name: "Breath" }, recovery: [] });
     build.features.push({ id: "smite" as PcFeatureId, name: "Smite", category: "class", classId, source: { name: "Smite", catalogId: 7 }, choices: [], paragraphs: [], poolIds: ["breath" as PcManualPoolId] });
     const calculated = calculatePcSheetPreview(sheet);
     const pool = (id: string, kind: "slot" | "pact" | "manual", capacity: number, slotLevel?: number) => ({ id, kind, label: id, capacity, spent: spent[id] ?? 0, current: capacity - (spent[id] ?? 0), ...(slotLevel && { slotLevel }), recovery: [] }) as never;
-    const next = { ...sheet, calculated: { ...calculated, pools: [pool("slot:3", "slot", 1, 3), pool("slot:1", "slot", 1, 1), pool("slot:2", "slot", 1, 2), pool("pact:lock", "pact", 2, 2), pool("breath", "manual", 1)] } };
+    const next = { ...sheet, calculated: { ...calculated, pools: [pool("slot:3", "slot", 1, 3), pool("slot:1", "slot", 1, 1), pool("slot:2", "slot", 1, 2), pool("pact:lock", "pact", 2, 2), pool("breath", "manual", breaths)] } };
     const uses: FeatureUse[] = [{ key: "smite", name: "Smite", steps: SMITE, ...use }], option = { id: 7, revision: 1 };
     const held = { feature: build.features.at(-1)!, use: uses[0], option };
     return { payers: payersOf(next, held).map(({ id }) => id), first: payerOf(next, held)?.id,
@@ -303,13 +303,17 @@ describe("a use that takes a spell slot", () => {
     expect(marked).toMatchObject({ ok: true, use: { command: null, castLevel: 2 } });
   });
 
-  test("a counter goes with the slot or stands in for it", () => {
+  test("a counter goes with the slot for its whole amount, or pays before it", () => {
     const cost = { pool: "breath", amount: 1 }, both = { cost, slot: PACT }, either = { cost, slot: { ...FROM_TWO, either: true } } as const;
-    expect(table(both, by("pact:lock"))).toMatchObject({ payers: ["pact:lock"], bound: { ok: true, use: { command: { poolId: "pact:lock", also: "breath" } } } });
+    expect(table(both, by("pact:lock"))).toMatchObject({ payers: ["pact:lock"], bound: { ok: true, use: { command: { poolId: "pact:lock", also: { poolId: "breath", amount: 1 } } } } });
     expect(table(both, by("breath")).bound.ok).toBe(false);
     expect(table(both, by("pact:lock"), { breath: 1 }).bound).toMatchObject({ ok: false, message: expect.stringMatching(/no use of breath left/) as string });
-    expect(table(either, by("breath"))).toMatchObject({ payers: ["breath", "slot:2", "pact:lock", "slot:3"], first: "breath", bound: { ok: true, use: { castLevel: 0, command: { poolId: "breath", amount: 1 } } } });
-    expect(table(either, by("slot:2"), { breath: 1 })).toMatchObject({ first: "slot:2", bound: { ok: true, use: { castLevel: 2, command: { poolId: "slot:2", amount: 1 } } } });
+    const twice = { cost: { ...cost, amount: 2 }, slot: PACT };
+    expect(table(twice, by("pact:lock"), {}, 2).bound).toMatchObject({ ok: true, use: { command: { poolId: "pact:lock", amount: 1, also: { poolId: "breath", amount: 2 } } } });
+    expect(table(twice, by("pact:lock")).bound).toMatchObject({ ok: false, message: expect.stringMatching(/takes 2 of breath/) as string });
+    expect(table(either, by("breath"))).toMatchObject({ payers: ["breath"], first: "breath", bound: { ok: true, use: { castLevel: 0, command: { poolId: "breath", amount: 1 } } } });
+    for (const marked of [undefined, true] as const) expect(table(either, by("slot:2", marked)).bound.ok).toBe(false);
+    expect(table(either, by("slot:2"), { breath: 1 })).toMatchObject({ payers: ["breath", "slot:2", "pact:lock", "slot:3"], first: "slot:2", bound: { ok: true, use: { castLevel: 2, command: { poolId: "slot:2", amount: 1 } } } });
   });
 });
 

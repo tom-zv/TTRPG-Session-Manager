@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { http } from "msw";
 import { expect, test, vi } from "vitest";
-import type { PcFeature, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeature, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PC_DRUID_MARK } from "shared/domain/encounters/dnd5e/pcDruid/rules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { BoardChange } from "shared/domain/encounters/dnd5e/combat/changesNow.js";
@@ -72,6 +72,16 @@ test("a use that takes a spell slot starts at the lowest, and its dice follow th
   await waitFor(() => expect(table.commands.length + used().length).toBe(1));
   const [sent] = table.commands as Extract<(typeof table.commands)[number], { kind: "send" }>[];
   expect(sent?.intent ?? used()[0].intent).toMatchObject({ source: { kind: "feature", use: "smite" }, payment: { kind: "pool", poolId: "slot:3" }, totals: [{ amount: 18 }] });
+});
+
+test.each(["Smite", "Fireball"])("slots of one level are told apart by their kind: %s", async name => {
+  const base = trained([{ key: "smite", name: "Smite", slot: { kind: "slot", level: 3 }, steps: [] }]), { build } = base;
+  const multi = reprojectSheet(base, { play: { ...base.play, spent: { "slot:3": 1 } }, build: { ...build, classes: [...build.classes,
+    { ...build.classes[0], id: "lock" as PcClassId, origin: { name: "Warlock", choices: [] }, level: 5, spellcasting: "pact" }] } });
+  table.sheet = { ...multi, featureCatalog: base.featureCatalog };
+  const { user } = open("phone");
+  const payers = (await useSpell(user, name)).getByRole("combobox", { name: "Pay with" });
+  expect(within(payers).getAllByRole("option").map(row => row.textContent)).toEqual(expect.arrayContaining(["Level 3 slot · 2 left", "Pact Magic (level 3) · 2 left"]));
 });
 
 test("a rolled die for Armor Class is one field, which may stay empty", async () => {

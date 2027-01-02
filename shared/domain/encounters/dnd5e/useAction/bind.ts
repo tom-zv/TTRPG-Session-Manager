@@ -262,21 +262,28 @@ export function counterOf(sheet: PcSheet, { feature, use: { cost, replaces } }: 
   return others.every(({ id }) => id === payer.id) ? payer : undefined;
 }
 
-/** What can be named to pay for a use, spent ones too. Where a counter and a slot are both taken that is the slot. */
+/** Whether this has enough left for the fixed price of a use: one of a slot, or as many of its counter as it says. */
+const paysNow = ({ cost }: FeatureUse, pool: PcPoolView) => pool.unlimited || pool.current >= (pool.slotLevel ? 1 : cost?.amount ?? 1);
+
+/** What can be named to pay for a use, spent ones too. Where a counter and a slot are both taken that is the slot.
+ * Where either pays, no slot can be named while the counter still pays. */
 export function payersOf(sheet: PcSheet, held: Pick<HeldUse, "feature" | "use">): PcPoolView[] {
   const { cost, slot } = held.use, counter = counterOf(sheet, held), own = counter ? [counter] : [];
-  if (!slot || cost && !counter) return own;
+  if (!slot || cost && !counter || slot.either && counter && paysNow(held.use, counter)) return own;
   return [...slot.either ? own : [], ...slotPayers(slot, sheet.calculated.pools).filter(({ capacity, current }) => capacity || current)];
 }
 
 /** What stands first: the lowest one that has something left. */
 export function payerOf(sheet: PcSheet, held: Pick<HeldUse, "feature" | "use">): PcPoolView | undefined {
   const payers = payersOf(sheet, held);
-  return payers.find(pool => pool.unlimited || pool.current > 0) ?? payers.at(0);
+  return payers.find(pool => paysNow(held.use, pool)) ?? payers.at(0);
 }
 
-/** The counter that goes with the slot, where a use takes both. */
-export const besideSlot = (sheet: PcSheet, held: Pick<HeldUse, "feature" | "use">) => held.use.slot && !held.use.slot.either ? counterOf(sheet, held) : undefined;
+/** The counter that goes with the slot, where a use takes both, how much of it and whether that is there. */
+export function besideSlot(sheet: PcSheet, held: Pick<HeldUse, "feature" | "use">) {
+  const { slot, cost } = held.use, pool = slot && !slot.either ? counterOf(sheet, held) : undefined;
+  return pool && { pool, amount: cost?.amount ?? 1, enough: paysNow(held.use, pool) };
+}
 
 /** A use as the sheet and the Compendium have it now, with the numbers of its card, or why it cannot be made. */
 function readUse(sheet: PcSheet, { featureId, use: key, option: read }: Omit<UseExtra, "variant">, options: readonly UsesOption[], payment?: UsePayment) {
@@ -371,10 +378,11 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
     pays = pool.id;
     const { amount } = main.slotLevel || !use.cost ? { amount: 1 } : priceOf(use.cost, resolved.ok ? resolved.steps.filter(({ step }) => step < ownSteps(rules)) : []);
     if (amount) {
-      const spend = { kind: "spendPool", poolId: pool.id, amount, ...(beside && { also: beside.id }), expected: expected(sheet) } as const;
-      if (!marked && beside && !beside.unlimited && !beside.current) return refuse(`${sheet.entity.name} has no use of ${beside.label} left.`);
-      if (!marked && !pool.unlimited && pool.current < amount) {
-        return refuse(pool.current ? `${use.name} takes ${amount} of ${pool.label}, and ${sheet.entity.name} has ${pool.current}.` : `${sheet.entity.name} has no ${main.slotLevel ? `level ${main.slotLevel} slot` : `use of ${pool.label}`} left.`);
+      const spend = { kind: "spendPool", poolId: pool.id, amount, ...(beside && { also: { poolId: beside.pool.id, amount: beside.amount } }), expected: expected(sheet) } as const;
+      const short = marked ? undefined : beside && !beside.enough ? beside : !pool.unlimited && pool.current < amount ? { pool, amount } : undefined;
+      if (short) {
+        const { label, current, slotLevel } = short.pool;
+        return refuse(current ? `${use.name} takes ${short.amount} of ${label}, and ${sheet.entity.name} has ${current}.` : `${sheet.entity.name} has no ${slotLevel ? `level ${slotLevel} slot` : `use of ${label}`} left.`);
       }
       const result = chosen ? undefined : askSheet(sheet, spend, marked);
       if (result && !result.ok) return refuse(result.issue.kind === "conflict" ? result.issue.message : "The sheet refuses this use.");
