@@ -33,7 +33,8 @@ vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/build/origin
 type Catalog = { options: ReadonlyMap<number, PcCatalogOptionDetail>; failed: ReadonlySet<number> };
 type PreviewAcquire = (base: Pick<PcSheet, 'build' | 'entity'> & { previous: PcBuild }, items: object[], answers: object, catalog: Catalog) => { requests: PcAcquireRequest[] };
 type OpenDecisions = (build: PcBuild, entity: PcSheet['entity'], catalog: Catalog) => {
-  answered: { stop: string; featureId?: PcFeatureId; classId?: PcClassId; values: string[] }[];
+  decisions: unknown[];
+  answered: { stop: string; optionId?: number; featureId?: PcFeatureId; classId?: PcClassId; values: string[] }[];
 };
 /** What the stop of a later level offers under "You can also replace", drawn by the client's own component. */
 async function laterLevel(answered: object[], sheet: PcSheet, level: number): Promise<string> {
@@ -2564,5 +2565,266 @@ describe.skipIf(!existsSync(pinnedData))('a 2024 feat\'s spells are offered for 
     const asked = options.flatMap(option => option.choices.filter(choice => choice.kind === 'spell'));
     expect(asked.length).toBeGreaterThan(0);
     expect(asked.flatMap(choice => choice.allowances ?? [])).toEqual([]);
+  });
+});
+
+describe.skipIf(!existsSync(pinnedData))('older Sorcerer subclass spells can be exchanged and paid with Psionic Sorcery', () => {
+  type SpellSpec = { name: string; level: number; school: Spell['school']; classes: string[]; source?: string };
+  const makeSpell = async (app: Awaited<ReturnType<typeof pinnedWorld>>, { name, level, school, classes, source = 'XPHB' }: SpellSpec) => ((await asToken(app.http.post('/api/dnd5e/spells'), app.gm.token).send({
+    name, source, level, school, ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
+    range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, cast: { steps: [] }, duration: 'Instantaneous', description: `${name} rules.`,
+    classes, damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
+  } satisfies SpellCreateRequest).expect(201)).body as { spell: Spell }).spell.id;
+
+  const ABERRANT_SPELLS: SpellSpec[] = [
+    { name: 'Mind Sliver', level: 0, school: 'enchantment', classes: ['Sorcerer', 'Warlock', 'Wizard'], source: 'TCE' },
+    { name: 'Arms of Hadar', level: 1, school: 'conjuration', classes: ['Warlock'] },
+    { name: 'Dissonant Whispers', level: 1, school: 'enchantment', classes: ['Bard'] },
+    { name: 'Calm Emotions', level: 2, school: 'enchantment', classes: ['Bard', 'Cleric'] },
+    { name: 'Detect Thoughts', level: 2, school: 'divination', classes: ['Sorcerer', 'Wizard'] },
+    { name: 'Hunger of Hadar', level: 3, school: 'conjuration', classes: ['Warlock'] },
+    { name: 'Sending', level: 3, school: 'abjuration', classes: ['Bard', 'Cleric', 'Wizard'] },
+    // Exchange targets + invalid spell
+    { name: 'Charm Person', level: 1, school: 'enchantment', classes: ['Sorcerer', 'Warlock', 'Wizard'] },
+    { name: 'Suggestion', level: 2, school: 'enchantment', classes: ['Sorcerer', 'Warlock', 'Wizard'] },
+    { name: 'Clairvoyance', level: 3, school: 'divination', classes: ['Sorcerer', 'Wizard'] },
+    { name: 'Fireball', level: 3, school: 'evocation', classes: ['Sorcerer', 'Wizard'] },
+    { name: 'Shield', level: 1, school: 'abjuration', classes: ['Sorcerer', 'Wizard'] },
+  ];
+
+  const CLOCKWORK_SPELLS: SpellSpec[] = [
+    { name: 'Alarm', level: 1, school: 'abjuration', classes: ['Wizard'] },
+    { name: 'Protection from Evil and Good', level: 1, school: 'abjuration', classes: ['Warlock', 'Wizard'] },
+    { name: 'Aid', level: 2, school: 'abjuration', classes: ['Cleric'] },
+    { name: 'Lesser Restoration', level: 2, school: 'abjuration', classes: ['Cleric'] },
+    { name: 'Dispel Magic', level: 3, school: 'abjuration', classes: ['Sorcerer', 'Warlock', 'Wizard'] },
+    { name: 'Protection from Energy', level: 3, school: 'abjuration', classes: ['Sorcerer', 'Wizard'] },
+    // Exchange targets + invalid spell
+    { name: 'Armor of Agathys', level: 1, school: 'abjuration', classes: ['Warlock'] },
+    { name: 'Counterspell', level: 3, school: 'abjuration', classes: ['Sorcerer', 'Warlock', 'Wizard'] },
+    { name: 'Fireball', level: 3, school: 'evocation', classes: ['Sorcerer', 'Wizard'] },
+  ];
+
+  async function setupSorcerer(
+    edition: 'PHB' | 'XPHB',
+    subclassShort: 'Aberrant Mind' | 'Clockwork Soul',
+    specs: SpellSpec[],
+    extra?: { evoker?: boolean; earlier?: Parameters<typeof pinnedWorld>[1]; throughLevel?: number },
+  ) {
+    const classDefs: [string, string, ...string[]][] = extra?.evoker
+      ? [['sorcerer', 'PHB', `${subclassShort}|TCE`], ['sorcerer', 'XPHB', `${subclassShort}|TCE`], ['evoker', 'WoW']]
+      : edition === 'XPHB'
+        ? [['sorcerer', 'PHB', `${subclassShort}|TCE`], ['sorcerer', 'XPHB', `${subclassShort}|TCE`]]
+        : [['sorcerer', 'PHB', `${subclassShort}|TCE`]];
+    const records = { classFile: pinnedClasses(...classDefs), throughLevel: extra?.throughLevel ?? 5 };
+    const app = await pinnedWorld(records, extra?.earlier);
+    const ids = new Map<string, number>();
+    for (const spec of specs) ids.set(spec.name, await makeSpell(app, spec));
+    const options = await app.previewOptions();
+    const klass = options.find(row => row.kind === 'class' && (extra?.evoker ? row.name === 'Evoker' : row.name === 'Sorcerer' && row.source === edition))!;
+    const subclass = options.find(row => row.kind === 'subclass' && row.name === subclassShort && row.parent?.id === (extra?.evoker ? options.find(c => c.kind === 'class' && c.name === 'Sorcerer' && c.source === 'XPHB')!.id : klass.id))!;
+    const pick = (key: string, name: string) => picks(key, [`new-spell-${ids.get(name)}`, name, { spellId: ids.get(name)! }]);
+    return { app, records, ids, options, klass, subclass, pick };
+  }
+
+  test.each<[ 'PHB' | 'XPHB', 'Aberrant Mind' | 'Clockwork Soul', SpellSpec[], string, string, string, string ]>([
+    ['PHB', 'Aberrant Mind', ABERRANT_SPELLS, 'Sending', 'Clairvoyance', 'Fireball', 'spells-1-known-5-2'],
+    ['XPHB', 'Clockwork Soul', CLOCKWORK_SPELLS, 'Protection from Energy', 'Counterspell', 'Fireball', 'spells-1-known-5-2'],
+  ])('%s %s: starting answers save, exchange at Sorcerer 5 survives reload with grant link, Undo and retake work', async (edition, subName, specs, printed5, replacement5, invalid5, key5) => {
+    const { app, ids, options, klass, subclass, pick } = await setupSorcerer(edition, subName, specs);
+    const catalog: Catalog = { options: new Map(options.map(entry => [entry.id, entry])), failed: new Set() };
+    const spellChoices = subclass.choices.filter(choice => choice.kind === 'spell');
+    const answersFor = (level: number, swap?: Record<string, string>) => spellChoices
+      .filter(choice => (choice.level ?? 1) <= level)
+      .map(choice => pick(choice.key, swap?.[choice.key] ?? choice.startsAs!.name));
+
+    const start = await app.read();
+    const { build, acquire } = app.levelTo(start, klass, 5);
+    build.classes[0].subclass = pcBuildOrigin(subclass);
+    const withRules = previewClassRules(build, klass);
+
+    // A wrong-school spell is refused, while printed starting spells outside the exchange filter (Arms of Hadar, Aid) are accepted.
+    await app.refused([...acquire, app.asks({ ...start, build: withRules }, subclass, answersFor(5, { [key5]: invalid5 }))], { build });
+
+    // Confirming with starting answers unchanged grants the exact printed spells.
+    let sheet = await app.saved([...acquire, app.asks({ ...start, build: withRules }, subclass, answersFor(5))], { build });
+    const granted = (of: PcSheet) => {
+      const marks = new Set(pcSpellMarks(of.build.classes[0].subclass).map(mark => mark.id));
+      return of.calculated.spells.filter(spell => marks.has(spell.id)).map(spell => spell.name).sort();
+    };
+    expect(granted(sheet)).toContain(printed5);
+    // All subclass grants stay outside the Sorcerer's own spell count.
+    expect(sheet.calculated.spellPreparation[0].count).toBe(0);
+
+    // Exchange one spell at Sorcerer 5 through the client's acquireDraft preview, save and reload.
+    const { previewAcquire, acquireItemId } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      previewAcquire: PreviewAcquire; acquireItemId: (item: object) => string;
+    };
+    const { openDecisions } = await import(/* @vite-ignore */ `${CLIENT}/build/buildStatus.js`) as { openDecisions: OpenDecisions };
+    const item = { optionId: subclass.id, classId: ID };
+    const { requests } = previewAcquire({ build: sheet.build, previous: sheet.build, entity: sheet.entity }, [item], {
+      ticks: {}, choices: { [acquireItemId(item)]: { [key5]: { picks: pick(key5, replacement5).selections, dirty: true } } },
+    }, catalog);
+    await app.saved(requests);
+    const reloaded = await app.read();
+    expect(granted(reloaded)).toContain(replacement5);
+    expect(granted(reloaded)).not.toContain(printed5);
+    expect(reloaded.build.classes[0].subclass!.choices!.find(a => a.key === key5)?.selections[0].spellId).toBe(ids.get(replacement5));
+
+    // Later Sorcerer level leads back to the finished stops.
+    const answered = openDecisions(reloaded.build, reloaded.entity, catalog).answered.filter(row => row.optionId === subclass.id);
+    const stopFor5 = answered.find(row => row.values.includes(replacement5))!;
+    expect(stopFor5.stop).toBe('level:5');
+    const markup = await laterLevel(answered, reloaded, 6);
+    expect(markup).toContain(`aria-label="Change ${replacement5} at level 5"`);
+
+    // Undo Level 5 removes level 5's choices and spells; retaking Level 5 restores the starting choices cleanly.
+    const undone = await app.undo(5, options);
+    expect(granted(undone)).not.toContain(replacement5);
+    expect(undone.build.classes[0].subclass!.choices!.some(a => a.key === key5)).toBe(false);
+    const re5 = app.levelTo(undone, klass, 5);
+    const retaken = await app.saved([...re5.acquire, app.asks({ ...undone, build: re5.build }, subclass, answersFor(5))], { build: re5.build });
+    expect(granted(retaken)).toContain(printed5);
+    expect(granted(retaken)).not.toContain(replacement5);
+  });
+
+  test('WoW Evoker borrowing Aberrant Mind exchanges a spell, keeps an already-known copy separate, and pays Sorcery Points at level 6', async () => {
+    const { app, ids, options, klass, subclass, pick } = await setupSorcerer('XPHB', 'Aberrant Mind', ABERRANT_SPELLS, { evoker: true, throughLevel: 6 });
+    const catalog: Catalog = { options: new Map(options.map(entry => [entry.id, entry])), failed: new Set() };
+    const spellChoices = subclass.choices.filter(choice => choice.kind === 'spell');
+    const answersFor = (level: number, swap?: Record<string, string>) => spellChoices
+      .filter(choice => (choice.level ?? 1) <= level)
+      .map(choice => pick(choice.key, swap?.[choice.key] ?? choice.startsAs!.name));
+
+    const start = await app.read();
+    const { build, acquire } = app.levelTo(start, klass, 6);
+    build.classes[0].subclass = pcBuildOrigin(subclass);
+    // Character already holds Dissonant Whispers on another grant; taking Aberrant Mind and exchanging works as for every other spell question.
+    build.spellSources = [{ id: 'manual-feat', origin: { name: 'Manual Feat' }, spells: [{ id: 'feat-whispers', name: 'Dissonant Whispers', level: 1, spellId: ids.get('Dissonant Whispers'), availability: 'alwaysPrepared' }] } as unknown as PcBuild['spellSources'][number]];
+    const withRules = previewClassRules(build, klass);
+    // Exchange Calm Emotions (level 2) for Suggestion (level 2), and Arms of Hadar (level 1) for Charm Person (level 1).
+    let sheet = await app.saved([...acquire, app.asks({ ...start, build: withRules }, subclass, answersFor(6, {
+      'spells-1-known-1-1': 'Charm Person', 'spells-1-known-3-1': 'Suggestion',
+    }))], { build });
+    expect(sheet.build.spellSources.find(s => s.id === 'manual-feat')?.spells.map(s => s.name)).toEqual(['Dissonant Whispers']);
+    expect(sheet.build.spellSources.find(s => s.classId === ID)?.spells.map(s => s.name)).toContain('Dissonant Whispers');
+
+    const { openDecisions } = await import(/* @vite-ignore */ `${CLIENT}/build/buildStatus.js`) as { openDecisions: OpenDecisions };
+    const answered = openDecisions(sheet.build, sheet.entity, catalog).answered.filter(row => row.optionId === subclass.id);
+    const markup = await laterLevel(answered, sheet, 6);
+    expect(markup).toContain('aria-label="Change Suggestion at level 3"');
+
+    // Cast the exchanged Suggestion (level 2) with 2 Sorcery Points via Psionic Sorcery.
+    const pointsPool = sheet.build.pools.find(pool => pool.resourceKey === 'sorcery-points')!;
+    const points = sheet.calculated.pools.find(pool => pool.id === pointsPool.id)!;
+    const source = sheet.build.spellSources.find(s => s.classId === ID)!;
+    const suggestion = sheet.calculated.spells.find(s => s.sourceId === source.id && s.name === 'Suggestion')!;
+    expect(suggestion.psionicPoolId).toBe(points.id);
+    const cast = (await app.command({
+      kind: 'cast', sourceId: source.id, spellId: suggestion.id,
+      payment: { kind: 'resource', poolId: points.id }, expected: { build: sheet.revisions.build, play: sheet.revisions.play },
+    }).expect(200)).body as PcSheet;
+    expect(cast.calculated.pools.find(pool => pool.id === points.id)!.current).toBe(points.capacity - 2);
+
+    // The spell that left (Calm Emotions), even if added by hand, cannot be paid with Sorcery Points; nor can Mind Sliver.
+    const withCalm: PcBuild = {
+      ...cast.build,
+      spellSources: cast.build.spellSources.map(s => s.id === source.id ? {
+        ...s, spells: [...s.spells, { id: 'manual-calm', name: 'Calm Emotions', level: 2, spellId: ids.get('Calm Emotions'), availability: 'learned' } as PcSpell],
+      } : s),
+    };
+    sheet = await app.saved([], { build: withCalm });
+    const calm = sheet.calculated.spells.find(s => s.id === 'manual-calm')!;
+    const sliver = sheet.calculated.spells.find(s => s.name === 'Mind Sliver')!;
+    for (const denied of [calm, sliver]) {
+      await app.command({
+        kind: 'cast', sourceId: source.id, spellId: denied.id,
+        payment: { kind: 'resource', poolId: points.id }, expected: { build: sheet.revisions.build, play: sheet.revisions.play },
+      }).expect(409);
+    }
+  });
+
+  test('an Aberrant Mind 6 created before the import keeps all fixed spells until Update, then adopts them into answered choices with nothing open', async () => {
+    const grant = { groupId: 'spells-1', levelBasis: 'classLevel' as const };
+    const oldSubKey = 'subclass:aberrant mind|sorcerer|phb|tce';
+    const oldPsKey = 'subclassFeature:psionic sorcery|sorcerer|phb|aberrant mind|tce|6|tce';
+    const earlier = {
+      [oldSubKey]: {
+        choices: [],
+        metadata: {
+          spellGroups: [{ id: 'spells-1', label: 'Spell package 1' }],
+          spellSuggestions: [
+            { name: 'mind sliver', source: 'TCE', level: 1, mode: 'known' as const, spellGrant: grant },
+            { name: 'arms of Hadar', source: 'PHB', level: 1, mode: 'known' as const, spellGrant: grant },
+            { name: 'dissonant whispers', source: 'PHB', level: 1, mode: 'known' as const, spellGrant: grant },
+            { name: 'calm emotions', source: 'PHB', level: 3, mode: 'known' as const, spellGrant: grant },
+            { name: 'detect thoughts', source: 'PHB', level: 3, mode: 'known' as const, spellGrant: grant },
+            { name: 'hunger of Hadar', source: 'PHB', level: 5, mode: 'known' as const, spellGrant: grant },
+            { name: 'sending', source: 'PHB', level: 5, mode: 'known' as const, spellGrant: grant },
+          ],
+        },
+      },
+      [oldPsKey]: {
+        metadata: {
+          spellGroups: [{ id: 'spells-1', label: 'Spell package 1' }],
+          spellSuggestions: [
+            { name: 'arms of Hadar', source: 'PHB', level: 6, mode: 'innate' as const, spellGrant: { ...grant, terms: { kind: 'resource' as const, resourceKey: 'sorcery-points' as const, amount: 1 }, withSlot: false } },
+            { name: 'calm emotions', source: 'PHB', level: 6, mode: 'innate' as const, spellGrant: { ...grant, terms: { kind: 'resource' as const, resourceKey: 'sorcery-points' as const, amount: 2 }, withSlot: false } },
+          ],
+        },
+      },
+    };
+    const phbSpells = ABERRANT_SPELLS.map(spec => spec.source ? spec : { ...spec, source: 'PHB' });
+    const { app, records, klass, subclass } = await setupSorcerer('PHB', 'Aberrant Mind', phbSpells, { earlier, throughLevel: 6 });
+
+    // Create the old-shape character at Sorcerer 6 (fixed grants, empty subclass choices, old Psionic Sorcery duplicates).
+    const start = await app.read();
+    const { build, acquire } = app.levelTo(start, klass, 6);
+    build.classes[0].subclass = pcBuildOrigin(subclass);
+    let sheet = await app.saved([...acquire, app.asks({ ...start, build: previewClassRules(build, klass) }, subclass)], { build });
+    const oldPsFeature = sheet.build.features.find(f => f.name === 'Psionic Sorcery')!;
+    const oldPsOption = await app.detail(oldPsFeature.source.catalogId!);
+    sheet = await app.saved([app.asks(sheet, oldPsOption, undefined, oldPsFeature.id)]);
+
+    const subIdsBefore = new Set(pcSpellMarks(sheet.build.classes[0].subclass).map(mark => mark.id));
+    const subSpellsBefore = sheet.build.spellSources[0].spells.filter(s => subIdsBefore.has(s.id)).map(s => [s.id, s.name]);
+    expect(subSpellsBefore).toHaveLength(7);
+    expect(sheet.build.classes[0].subclass!.choices).toEqual([]);
+
+    // Re-import the new catalog (choices + dynamic Psionic Sorcery).
+    await app.load(records);
+    const between = await app.read();
+    expect(between.catalogStates?.[`subclass:${ID}`]).toBe('changed');
+    expect(between.catalogStates?.[`feature:${oldPsFeature.id}`]).toBe('changed');
+    // Between import and Update: spells are untouched and nothing opens prematurely.
+    const freshOptions = await app.previewOptions();
+    const freshCatalog: Catalog = { options: new Map(freshOptions.map(entry => [entry.id, entry])), failed: new Set() };
+    const { openDecisions } = await import(/* @vite-ignore */ `${CLIENT}/build/buildStatus.js`) as { openDecisions: OpenDecisions };
+    const isSpellDecision = (d: unknown) => typeof d === 'object' && d !== null
+      && 'kind' in d && d.kind === 'line' && 'line' in d
+      && typeof d.line === 'object' && d.line !== null && 'kind' in d.line && d.line.kind === 'spell';
+    const statusBetween = openDecisions(between.build, between.entity, freshCatalog);
+    expect(statusBetween.decisions.filter(isSpellDecision)).toEqual([]);
+    expect(between.build.spellSources[0].spells.filter(s => subIdsBefore.has(s.id)).map(s => [s.id, s.name])).toEqual(subSpellsBefore);
+
+    // Press Update on the subclass: adopts all 6 levelled spells in place, keeps Mind Sliver fixed, zero open spell decisions.
+    const updated = (await app.command({
+      kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: between.revisions.build },
+    }).expect(200)).body as PcSheet;
+    expect(updated.refreshIssues ?? []).toEqual([]);
+    expect(updated.build.classes[0].subclass!.choices).toHaveLength(6);
+    expect(updated.build.spellSources[0].spells.filter(s => subIdsBefore.has(s.id)).map(s => [s.id, s.name])).toEqual(subSpellsBefore);
+    const statusAfter = openDecisions(updated.build, updated.entity, freshCatalog);
+    expect(statusAfter.decisions.filter(isSpellDecision)).toEqual([]);
+    expect(statusAfter.answered.filter(row => row.optionId === subclass.id)).toHaveLength(6);
+
+    // Press Update on Psionic Sorcery: removes old duplicate innate rows and installs the dynamic mark.
+    const psUpdated = (await app.command({
+      kind: 'refreshOrigin', originRef: `feature:${oldPsFeature.id}`, expected: { build: updated.revisions.build },
+    }).expect(200)).body as PcSheet;
+    const pointsPool = psUpdated.build.pools.find(pool => pool.resourceKey === 'sorcery-points')!;
+    expect(psUpdated.build.spellSources[0].spells.filter(s => s.binding?.kind === 'resource')).toEqual([]);
+    expect(psUpdated.calculated.spells.find(s => s.name === 'Calm Emotions')?.psionicPoolId).toBe(pointsPool.id);
+    expect(psUpdated.calculated.spells.find(s => s.name === 'Mind Sliver')?.psionicPoolId).toBeUndefined();
   });
 });

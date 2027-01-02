@@ -1,6 +1,6 @@
 import type { PcCatalogBranch, PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogSpellcasting, PcCatalogSuggestion, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcOriginRef, PcSpell, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
-import { isPcBookChoice, type PcGrantSpell, pcSlotRank, pcSpellKey, pcSpellMarks, pcSpellPool, pcWithSpellPool } from "../pcSpellGrants.js";
+import { isPcBookChoice, PC_SPELL_MARK, type PcGrantSpell, pcSlotRank, pcSpellKey, pcSpellMarks, pcSpellPool, pcWithSpellPool } from "../pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery } from "../pcClassRules.js";
 import { isPcMasteryChoice } from "../pcMastery.js";
 import { PC_LIMITS } from "../pcSheet.js";
@@ -99,6 +99,43 @@ export const PC_PICKED_CHOICES = new Set<PcCatalogChoice["kind"]>(["skill", "pro
 
 /** A spell picked from a list, whose copy the answer gave: an exchange releases it and links the new one to the same grant. */
 export const isPcExchangeableSpell = (choice: PcCatalogChoice) => choice.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-");
+
+/**
+ * Old fixed spells an owner holds (`spell.` marks without a choice) that a newer catalog revision turned into
+ * single-pick `startsAs` spell choices (TCE Aberrant Mind and Clockwork Soul). Between import and Update they keep
+ * those choices from reopening; on Update they are adopted in place with their existing local IDs and edits.
+ */
+export function pcAdoptedSpellChoices(
+  build: PcBuild, ref: PcOriginRef | undefined, option: PcCatalogOptionDetail,
+): { choice: Extract<PcCatalogChoice, { kind: "spell" }>; mark: ReturnType<typeof pcSpellMarks>[number]; spell: PcSpell }[] {
+  if (!ref) return [];
+  const origin = pcOriginAt(build, ref);
+  if (!origin) return [];
+  const fixedMarks = pcSpellMarks(origin).filter(mark =>
+    !mark.choice && !mark.branch && mark.mark.startsWith(PC_SPELL_MARK) && mark.line !== "book");
+  if (fixedMarks.length === 0) return [];
+  const listed = new Set((option.metadata.spellSuggestions ?? []).map(entry => entry.name.trim().toLowerCase()));
+  const spellsById = new Map(build.spellSources.flatMap(source => source.spells.map(spell => [spell.id, spell] as const)));
+  const answered = new Set((ownerFeature(build, ref)?.choices ?? origin.choices ?? [])
+    .filter(answer => answer.selections.length > 0).map(answer => answer.key));
+  const used = new Set<PcSpellId>();
+  const adopted: { choice: Extract<PcCatalogChoice, { kind: "spell" }>; mark: ReturnType<typeof pcSpellMarks>[number]; spell: PcSpell }[] = [];
+  for (const choice of option.choices) {
+    if (choice.kind !== "spell" || choice.count !== 1 || !choice.startsAs || answered.has(choice.key)) continue;
+    const targetName = choice.startsAs.name.trim().toLowerCase();
+    const match = fixedMarks.find(mark => {
+      if (used.has(mark.id)) return false;
+      const spell = spellsById.get(mark.id);
+      if (!spell || listed.has(spell.name.trim().toLowerCase())) return false;
+      return same(spell.name, targetName)
+        && (!choice.filter.levels?.length || choice.filter.levels.includes(spell.level));
+    });
+    if (!match) continue;
+    used.add(match.id);
+    adopted.push({ choice, mark: match, spell: spellsById.get(match.id)! });
+  }
+  return adopted;
+}
 
 /**
  * The picks of a stored answer the character still holds. A lost option leaves the answer itself

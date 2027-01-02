@@ -5,8 +5,9 @@ import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcOriginRef, PcManualP
 import { pcCatalogOrigin, pcOwningClassId } from "./origins.js";
 import { pcWithOptionMarks } from "./marks.js";
 import { pcWithFeatureMarks } from "./pools.js";
+import { pcAcquireChoices } from "./choices.js";
 import { resolveAcquirePlan } from "./plan.js";
-import { detachRemovedClasses, refreshPcOrigin, pcWithoutLostArmorFormula } from "./refresh.js";
+import { detachRemovedClasses, pcUnlistedSpells, refreshPcOrigin, pcWithoutLostArmorFormula } from "./refresh.js";
 import { applyAcquireLines } from "./apply.js";
 import { calculatePcSheet, initialPcPlayState, validatePcBuild } from "../pcSheet.js";
 import { PC_ARMOR_FORMULAS, pcDerivedSize, pcHitPointBonus, pcVitalEffects } from "../pcVitals.js";
@@ -407,6 +408,90 @@ describe("catalog vitals are marks on their accepted owner (catalog-vitals 02)",
       expect(refreshed.armor.selectedId).toBeUndefined();
       expect(validatePcBuild(refreshed)).toEqual([]);
       expect(refreshPcOrigin(before, "feature:feature-ud" as PcOriginRef, { ...barbarianDefense, revision: 2 })!.armor.selectedId).toBe(PC_ARMOR_FORMULAS.barbarian.id);
+    });
+  });
+
+  describe("older fixed subclass spells moved to starting-spell choices", () => {
+    const spellGroup = { id: "spells-1", label: "Spell package 1" };
+    const grant = { groupId: "spells-1", levelBasis: "classLevel" as const };
+    const oldSub = option(920, "subclass", "Aberrant Mind", {
+      revision: 1, parent: sorcerer, level: 3,
+      metadata: {
+        spellGroups: [spellGroup],
+        spellSuggestions: [
+          { name: "mind sliver", source: "XPHB", level: 1, mode: "known", spellGrant: grant },
+          { name: "arms of Hadar", source: "PHB", level: 1, mode: "known", spellGrant: grant },
+          { name: "dissonant whispers", source: "PHB", level: 1, mode: "known", spellGrant: grant },
+        ],
+      },
+    });
+    const updatedSub = option(920, "subclass", "Aberrant Mind", {
+      revision: 2, parent: sorcerer, level: 3,
+      metadata: {
+        spellGroups: [spellGroup],
+        spellSuggestions: [{ name: "mind sliver", source: "XPHB", level: 1, mode: "known", spellGrant: grant }],
+      },
+      choices: [
+        { key: "spells-1-known-1-1", label: "Psionic Spells · Level 1 spell", kind: "spell", count: 1, level: 3, mode: "known",
+          startsAs: { name: "Arms of Hadar", source: "PHB" }, spellGrant: grant,
+          filter: { levels: [1], classes: ["Sorcerer", "Warlock", "Wizard"], schools: ["divination", "enchantment"] } },
+        { key: "spells-1-known-1-2", label: "Psionic Spells · Level 1 spell", kind: "spell", count: 1, level: 3, mode: "known",
+          startsAs: { name: "Dissonant Whispers", source: "PHB" }, spellGrant: grant,
+          filter: { levels: [1], classes: ["Sorcerer", "Warlock", "Wizard"], schools: ["divination", "enchantment"] } },
+        { key: "spells-1-known-5-1", label: "Psionic Spells · Level 3 spell", kind: "spell", count: 1, level: 5, mode: "known",
+          startsAs: { name: "Hunger of Hadar", source: "PHB" }, spellGrant: grant,
+          filter: { levels: [3], classes: ["Sorcerer", "Warlock", "Wizard"], schools: ["divination", "enchantment"] } },
+      ],
+    });
+    const sorcWithSpells = option(921, "class", "Sorcerer", {
+      metadata: { hitDie: { count: 1, faces: 6 }, spellcasting: { ability: "cha", progression: "full", preparation: "prepared", countByLevel: [2, 3, 4, 5, 6] } },
+    });
+
+    test("Update adopts existing fixed spells into their choices in place without doubling or losing them, keeping Mind Sliver fixed", () => {
+      const start: PcBuild = withClass(classOf({
+        id: SORC, level: 3,
+        origin: { name: "Sorcerer", catalogId: sorcWithSpells.id, choices: [] },
+        rules: { spellcasting: sorcWithSpells.metadata.spellcasting },
+        subclass: { name: oldSub.name, catalogId: oldSub.id, catalogRevision: 1, choices: [] },
+      }));
+      const plan = resolveAcquirePlan(oldSub, { build: start, classId: SORC, characterLevel: 3 });
+      const spellData = new Map(plan.lines.filter(line => line.apply?.kind === "spell").map((line, i) => [
+        line.key,
+        { name: line.label === "mind sliver" ? "Mind Sliver" : line.label === "arms of Hadar" ? "Arms of Hadar" : "Dissonant Whispers",
+          level: line.label === "mind sliver" ? 0 : 1, spellId: 500 + i, source: "XPHB" },
+      ]));
+      const acquired = applyAcquireLines(oldSub, { build: start, entity, classId: SORC, characterLevel: 3 }, plan.lines, {
+        options: new Map(), spells: spellData, newId: (() => { let n = 0; return p => `${p}-${++n}`; })(),
+      }).build;
+      // Preserve a player note on one fixed spell across Update.
+      const before: PcBuild = {
+        ...acquired,
+        spellSources: acquired.spellSources.map(source => ({
+          ...source, spells: source.spells.map(spell => spell.name === "Arms of Hadar" ? { ...spell, note: "Shadowy tendrils" } : spell),
+        })),
+      };
+      const beforeIds = before.spellSources[0].spells.map(spell => [spell.id, spell.name]);
+
+      // Between import and Update (catalogRevision 1 vs 2), choices for already-held fixed spells stay closed and none are unlisted.
+      expect(pcAcquireChoices(updatedSub, { build: before, classId: SORC, characterLevel: 3 }).map(c => c.key)).toEqual([]);
+      expect(pcUnlistedSpells(before, `subclass:${SORC}`, updatedSub)).toEqual([]);
+
+      const refreshed = refreshPcOrigin(before, `subclass:${SORC}`, updatedSub)!;
+      expect(refreshed.spellSources[0].spells.map(spell => [spell.id, spell.name])).toEqual(beforeIds);
+      expect(refreshed.spellSources[0].spells.find(spell => spell.name === "Arms of Hadar")?.note).toBe("Shadowy tendrils");
+      expect(refreshed.classes[0].subclass?.choices).toEqual([
+        { key: "spells-1-known-1-1", selections: [{ key: "pick-1", label: "Arms of Hadar", spellId: 501 }] },
+        { key: "spells-1-known-1-2", selections: [{ key: "pick-1", label: "Dissonant Whispers", spellId: 502 }] },
+      ]);
+      // After Update, the two level-3 choices are active and already answered with nothing open or missing.
+      expect(pcAcquireChoices(updatedSub, { build: refreshed, classId: SORC, characterLevel: 3 }).map(c => c.key)).toEqual([
+        "spells-1-known-1-1", "spells-1-known-1-2",
+      ]);
+      const afterPlan = resolveAcquirePlan(updatedSub, {
+        build: refreshed, classId: SORC, characterLevel: 3, selections: refreshed.classes[0].subclass?.choices, answered: true,
+      });
+      expect(afterPlan.lines.filter(line => !line.alreadyPresent)).toEqual([]);
+      expect(validatePcBuild(refreshed)).toEqual([]);
     });
   });
 });

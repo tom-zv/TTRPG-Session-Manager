@@ -21,7 +21,7 @@ import {
 import { pcHidesSlotFeat, pcWithFeatSpellSlot } from "../pcFeatSpellSlot.js";
 import { resolveAcquirePlan } from "./plan.js";
 import {
-  bindSpell, castingAbility, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcEditedScionCantrip, pcGivenBranch, pcGivenCopy,
+  bindSpell, castingAbility, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcAdoptedSpellChoices, pcEditedScionCantrip, pcGivenBranch, pcGivenCopy,
   pcHeldFeatSources, pcReleaseScionPick, pcRetireScionCantrip, pcSlotFeats, SCION_LINE, selectedCastingChoice, spellLine, withRules,
 } from "./casting.js";
 import { pcSelectedBranches } from "./branches.js";
@@ -77,7 +77,10 @@ export function refreshPcOrigin(
 export function pcUnlistedSpells(
   build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, heldFeats?: ReadonlyMap<number, PcCatalogOptionDetail>,
 ): PcSpell[] {
-  const listed = new Set([option, ...heldFeats?.values() ?? []].flatMap(({ metadata }) => metadata.spellSuggestions ?? []).map(({ name }) => name.trim().toLowerCase()));
+  const listed = new Set([option, ...heldFeats?.values() ?? []].flatMap(({ metadata, choices }) => [
+    ...(metadata.spellSuggestions ?? []).map(({ name }) => name.trim().toLowerCase()),
+    ...choices.flatMap(choice => choice.kind === "spell" && choice.startsAs ? [choice.startsAs.name.trim().toLowerCase()] : []),
+  ]));
   const granted = new Set(pcSpellMarks(pcOriginAt(build, ref))
     .filter(mark => !mark.choice && !["level", "fixed", "book"].includes(mark.line)).map(mark => mark.id));
   return build.spellSources.flatMap(source => source.spells.filter(spell => granted.has(spell.id) && !listed.has(spell.name.trim().toLowerCase())));
@@ -141,17 +144,34 @@ function refreshedPcOrigin(
   const { featSpellSlot } = option.metadata;
   const slotRead = featSpellSlot !== undefined && heldFeats !== undefined && !pcHidesSlotFeat(pcOriginAt(snapshot, ref)!)
     && pcHeldFeatSources(option, snapshot).every(id => heldFeats.has(id));
-  const updated = !slotRead ? snapshot : updateOwnerOrigin(snapshot, ref, origin => pcWithFeatSpellSlot(origin, featSpellSlot.resourceKey,
+  let updated = !slotRead ? snapshot : updateOwnerOrigin(snapshot, ref, origin => pcWithFeatSpellSlot(origin, featSpellSlot.resourceKey,
     pcSlotFeats(option, { build: snapshot, options: heldFeats, characterLevel: 1 }).map(feat => feat.id)));
   const owner = pcTrainingOwners(updated).find(candidate => candidate.ref === ref);
   if (!owner) return updated;
-  const { classId, featureId, selections } = owner;
+  const { classId, featureId } = owner;
+  let { selections } = owner;
   const marks = pcSpellMarks(owner.origin);
   if (!marks.length) return updated;
   const entry = updated.classes.find(row => row.id === classId);
   const characterLevel = Math.max(1, updated.classes.reduce((sum, row) => sum + row.level, 0));
+  const limit = CLASS_KINDS.includes(option.kind) ? entry?.level ?? 0 : characterLevel;
+  // Adopt old fixed spells that the new catalog revision moved into `startsAs` choices, keeping their local rows and IDs.
+  const adopted = pcAdoptedSpellChoices(updated, ref, option)
+    .filter(({ choice, spell }) => spell.spellId !== undefined && (choice.level === undefined || choice.level <= limit));
+  if (adopted.length > 0) {
+    selections = [...selections, ...adopted.map(({ choice, spell }): PcFeatureChoice => ({
+      key: choice.key, selections: [{ key: "pick-1", label: spell.name, spellId: spell.spellId! }],
+    }))];
+    updated = ref.startsWith("feature:")
+      ? { ...updated, features: replaceWhere(updated.features, feature => `feature:${feature.id}` === ref, feature => ({ ...feature, choices: selections })) }
+      : updateOwnerOrigin(updated, ref, origin => ({ ...origin, choices: selections }));
+  }
   const { lines } = resolveAcquirePlan(option, { build: updated, classId, featureId, characterLevel, selections, answered: true, ...(slotRead ? { options: heldFeats } : {}) });
   const offers = new Map(lines.flatMap(({ key, apply }) => apply?.kind === "spell" ? [[spellLine(key, apply.spell), apply.spell] as const] : []));
+  const adoptedLines = new Map(adopted.flatMap(({ choice, mark, spell }) => {
+    const found = [...offers].find(([, offer]) => offer.choice === choice.key && offer.spellId === spell.spellId);
+    return found ? [[mark.id, found[0]] as const] : [];
+  }));
   const ability = castingAbility(option, selections, selectedCastingChoice(option, pcSelectedBranches(option, selections)));
   // The spells of a feat's slot come from other held feats: they stay as they are unless each of those was read. Its ability stays.
   const fromOthers = (featSpellSlot !== undefined && !slotRead)
@@ -170,10 +190,10 @@ function refreshedPcOrigin(
         }
         return spell;
       }
-      // Adopt a matching old cantrip under its new line without replacing its ID or the player's edits.
+      // Adopt a matching old cantrip or fixed starting spell under its new line without replacing its ID or the player's edits.
       let line = mark.line === SCION_LINE
         ? [...offers].find(([, offer]) => offer.branch?.groupId === "dread-allegiance" && same(offer.name, spell.name))?.[0] ?? mark.line
-        : mark.line;
+        : adoptedLines.get(mark.id) ?? mark.line;
       // A GM rename updates both spell references, leaving the held award under its old key.
       // Match the current suggestion only after the server identifies this exact printed copy.
       const favored = option.kind === "class" && ranger?.marks.some(row => row.sourceId === source.id && row.spellId === spell.id);
@@ -283,7 +303,7 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
     default: {
       // A feature refreshed to maximum HP, dice or values, attacks per action or spell slot prices by class level, or to
       // a use, follows the one class holding its parent, as a direct add does.
-      const byClass = metadata.hitPointBonus?.by === "class" || metadata.attacksByLevel?.length || metadata.slotConversion || metadata.useRestores?.length
+      const byClass = metadata.hitPointBonus?.by === "class" || metadata.attacksByLevel?.length || metadata.slotConversion || metadata.useRestores?.length || metadata.psionicSorcery
         || metadata.featureDice?.length || metadata.featureValues?.some(pcValueFollowsClass) || metadata.uses?.length;
       const follows = classId === undefined && byClass ? owningClass(option, { build })?.id : undefined;
       return linkCosts(build, { ...next, features: replaceWhere(next.features, feature => feature.id === id,

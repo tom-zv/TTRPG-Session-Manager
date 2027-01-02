@@ -12,7 +12,7 @@ import {
 import { autoPicked, isPcPrintedPairChoice, inSelected, isCastingAbilityChoice, isPcBranchChoice, PC_BRANCH_CHOICE, pcBranchChoices, pcHeldElsewhere, pcChoiceReplacedByCustom, pcSelectedBranches, selectedBranches } from "./branches.js";
 import { PC_SPECIES_SPELLS, speciesLineage, speciesReplaced } from "./lineage.js";
 import { pcIgnoredIncreases } from "./originPackage.js";
-import { dragonmarkAbility, PC_INITIATE_ABILITY, PC_INVOCATION_ABILITY, pcDefaultPackage, pcFollowedAbilities, pcGivenCopy, pcInitiatePackages, spellOffered } from "./casting.js";
+import { dragonmarkAbility, PC_INITIATE_ABILITY, PC_INVOCATION_ABILITY, pcAdoptedSpellChoices, pcDefaultPackage, pcFollowedAbilities, pcGivenCopy, pcInitiatePackages, spellOffered } from "./casting.js";
 import { pcFollowedPackages, pcFollowedPicks } from "./follows.js";
 import { fixedLineKey, hasGrantMark, PC_AWARD_MARK, PC_OWN_MARK, PC_PRIOR_MARK, PC_SHARE_MARK, pcIsOutdated, pcLineMark } from "./marks.js";
 
@@ -186,11 +186,16 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   // A character granted the named spell before the grant had packages, and holding it from nothing else, was granted
   // rightly: the question stays closed.
   const holder = pcAcquireOwner(option, context);
+  const holderOrigin = holder ? pcOriginAt(context.build, holder) : undefined;
   const fitting = pcGivenCopy(option, context.build, holder).length > 0 ? pcDefaultPackage(option, context.build, holder) : undefined;
   const settled = fitting && !fitting.substitute && !selected.has(fitting.groupId) ? fitting.key : undefined;
+  // An outdated owner still holding old fixed spells waits for Update to adopt them into their new starting-spell choices.
+  const waitingUpdate = !context.answered && holderOrigin && pcIsOutdated(holderOrigin, option)
+    ? new Set(pcAdoptedSpellChoices(context.build, holder, option).map(({ choice }) => choice.key)) : undefined;
   // A catalog imported before expanded spell lists were dropped still holds them as typed "Choose spells".
   const reached = [...pcBranchChoices(option, [...context.selections ?? [], ...storedAnswers(option, context)]), ...own].filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
     && choice.key !== settled
+    && !waitingUpdate?.has(choice.key)
     && !(custom && pcChoiceReplacedByCustom(option, choice, custom))
     && (choice.kind === "spell" ? spellOffered(option, choice, selected, context, limit) : choice.level === undefined || choice.level <= limit)
     && !("context" in choice && (choice.context === "starting" || choice.context === "multiclass") && (choice.context === "starting") !== starting));
