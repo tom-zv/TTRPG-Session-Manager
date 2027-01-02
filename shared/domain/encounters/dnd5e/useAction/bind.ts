@@ -192,7 +192,7 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment, rows }: U
   const cast = onTerms(printed && spellUse(printed, effective), terms, !!copy.details?.concentration);
   return { ok: true, use: {
     ...(cast.brief && copy.spellId !== undefined && { briefSpellId: copy.spellId }),
-    name: copy.name, command, ...cast, rules: changedRules(cast.rules, options, sheet.calculated.abilities.cha.modifier),
+    name: copy.name, command, ...cast, rules: changedRules(cast.rules, options, sheet.calculated.abilities.cha.modifier, printed),
     ...(heightened.length && { heightened }),
     level: copy.level, castLevel: effective, ...(effective !== castLevel && { paidLevel: castLevel }), characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
     ...(copy.attack !== undefined && { attackAdds: attackAddsOf(copy), attackOf: spellAttackId(copy.sourceId, copy.id) }),

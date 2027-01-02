@@ -72,11 +72,11 @@ function Form({ gm, spell, options, pick, effects, sheet, apply }: { gm: boolean
 
 // Not static paths, so that the client's type check does not take in the server.
 const { importedSpells } = await import(/* @vite-ignore */ join(root, "server/tests/fixtures/importedSpells.ts")) as {
-  importedSpells: () => { name: string; source: string; level: number; duration: { concentration?: true }[] }[] };
+  importedSpells: () => { name: string; source: string; level: number; savingThrow?: string[]; duration: { concentration?: true }[] }[] };
 const { spellCastOf } = await import(/* @vite-ignore */ join(root, "server/src/imports/5etools/convert/spellRules.ts")) as { spellCastOf: (record: object) => SpellCast };
 const spells = importedSpells().map((record, index): Spell => ({
   id: index + 1, name: record.name, source: record.source, level: record.level, school: "evocation", ritual: false, concentration: record.duration.some(row => row.concentration),
-  castingTime: "1 action", castingUnit: "action", components: { v: true, s: true, m: false }, classes: [], damageTypes: [], saves: [], aliases: [], range: "", materialConsumed: false,
+  castingTime: "1 action", castingUnit: "action", components: { v: true, s: true, m: false }, classes: [], damageTypes: [], saves: record.savingThrow ?? [], aliases: [], range: "", materialConsumed: false,
   duration: "", description: "", conditions: [], cast: spellCastOf(record), revision: 1, locallyEdited: false }));
 const pickOf = ({ name }: Spell) => ({ kind: "spell", sourceId: "book" as never, entryId: name as never }) as const;
 /** The effect that a cast of this spell left on the ally, or the notice that it ended there. */
@@ -261,6 +261,20 @@ describe.skipIf(spells.length === 0)("every imported spell can be cast from what
     expect(failed).toEqual({});
   }, 60_000);
 
+  test.each(["Bigby's Hand", "Symbol"])("%s keeps both options for a printed save outside the steps", name => {
+    const spell = spells.find(row => row.name === name)!;
+    const { container } = render(<Form gm={false} spell={spell} pick={pickOf(spell)} effects={effects} sheet={withMetamagic(spell)} apply={() => undefined} />);
+    fireEvent.click(container.querySelector("button")!);
+    const ticks = all<HTMLInputElement>(container, '[aria-label="Metamagic"] input[type=checkbox]');
+    expect(ticks).toHaveLength(2);
+    for (const tick of ticks) {
+      fireEvent.click(tick);
+      expect(container).toHaveTextContent(/at the table|table decides/i);
+      expect(container).not.toHaveTextContent(/no targets marked|under Adjust/i);
+      fireEvent.click(tick);
+    }
+  });
+
   // Vary who is asked, at what moment, and what they roll for. Reuse the form for both ticks.
   const shapes = Map.groupBy(spells, ({ cast: { steps, effect } }) => JSON.stringify([
     steps.map(({ targets, when, test, results }) => [targets.who, targets.who === "creatures" && !!targets.count,
@@ -286,7 +300,7 @@ describe.skipIf(spells.length === 0)("every imported spell can be cast from what
       } finally { cleanup(); }
     }
     expect(offered.get("Fireball")).toBe(2);
-    expect(offered.get("Web")).toBe(1);
+    expect(offered.get("Web")).toBe(2);
     expect(areas.has("Web")).toBe(true);
   }, 60_000);
 

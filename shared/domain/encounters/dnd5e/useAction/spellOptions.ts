@@ -11,13 +11,18 @@ const gainsCreature = (rules: UseRules) => rules.steps.some(({ targets }) =>
   targets.who === "creatures" && !targets.repeat && !!targets.count?.perLevel);
 
 /** A recurring save belongs to the creature receiving the effect, even when the initial step has no test. */
-function hasSaveTarget({ steps, effect }: UseRules, mark: TargetMark) {
-  return steps.some(({ targets, when, test, results }) => {
+function hasSaveTarget({ steps, effect }: UseRules) {
+  return steps.some(({ targets, test, results }) => {
     if (targets.who === "self") return false;
-    if (mark === "careful") return test?.kind === "save" && (!when || when.includes("cast"));
     return test?.kind === "save" || results.some(result => result.kind === "effect" &&
       (effect?.saves?.length || effect?.variants?.some(part => part.rules.saves?.length)));
   });
+}
+
+/** Only the initial save can carry a Careful mark. A later save can still justify paying for the option. */
+function canChooseTarget(rules: UseRules, mark: TargetMark) {
+  return mark === "heightened" ? hasSaveTarget(rules) : rules.steps.some(({ targets, test, when }) =>
+    targets.who !== "self" && test?.kind === "save" && (!when || when.includes("cast")));
 }
 
 export function extended(duration: EffectDuration): EffectDuration {
@@ -48,7 +53,19 @@ export function spellOptions(choices: CastChoice[], printed: Spell | null | unde
   return choices.flatMap((choice): CastChoice[] => {
     switch (choice.rule.change) {
       case "careful":
-      case "heightened": return !rules || hasSaveTarget(rules, choice.rule.change) ? [choice] : [];
+      case "heightened": {
+        const mark = choice.rule.change;
+        if (!rules || canChooseTarget(rules, mark)) return [choice];
+        // A printed save can be missing from the steps. A save explicitly on the caster alone does not qualify.
+        const modeled = hasSaveTarget(rules);
+        if (!modeled && (!printed?.saves?.length || rules.steps.some(step => step.test?.kind === "save"))) return [];
+        const note = mark === "heightened"
+          ? "Choose one creature at the table. The GM gives it Disadvantage on saves against this spell."
+          : "When the save comes, the table decides who is protected. " + (modeled
+            ? "The GM marks them Saved and turns off any half damage under Adjust."
+            : "The GM counts them as Saved with no half damage.");
+        return [{ ...choice, note: [choice.note, note].filter(Boolean).join(" ") }];
+      }
       case "twin": return rules && gainsCreature(rules) ? [choice] : [];
       case "extend": {
         const duration = rules?.effect?.duration;
@@ -77,7 +94,7 @@ const replace = (types: string[], { from, to }: NonNullable<PcCastOption["swap"]
   [...new Set(types.map(type => type.toLowerCase() === from ? to : type))];
 
 /** Apply once, before the steps are resolved or frozen for a later use. Never mutate a catalog spell. */
-export function changedRules(rules: UseRules, options: SelectedOption[] = [], charisma = 0): WholeRules {
+export function changedRules(rules: UseRules, options: SelectedOption[] = [], charisma = 0, printed?: Spell): WholeRules {
   if (!options.length) return rules;
   const has = (change: CastChoice["rule"]["change"]) => options.some(row => row.rule.change === change);
   const swap = options.find(row => row.rule.change === "transmute")?.pick.swap;
@@ -85,7 +102,7 @@ export function changedRules(rules: UseRules, options: SelectedOption[] = [], ch
   const { effect } = rules;
   // A sheet copy without Compendium data has no steps. Keep the paid option's note even there.
   const marks = options.flatMap(({ name, rule: { change } }): NonNullable<WholeRules["marks"]> =>
-    (change === "heightened" || change === "careful") && (!rules.steps.length || hasSaveTarget(rules, change))
+    (change === "heightened" || change === "careful") && (!printed && !rules.steps.length || canChooseTarget(rules, change))
       ? [{ name, mark: change, limit: change === "heightened" ? 1 : Math.max(1, charisma) }] : []);
   const steps = rules.steps.map(step => {
     const { targets } = step;

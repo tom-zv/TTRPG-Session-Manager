@@ -543,11 +543,12 @@ test("target options distinguish initial, later, repeating and caster-only saves
   const careful = choice("careful"), heightened = choice("heightened"), legacy = choice();
   const offered = (...steps: UseStep[]) => spellOptions([careful, heightened, legacy], { cast: { steps } } as Spell, 1, { quick: true });
   const save: UseStep = { targets: { who: "creatures", count: null }, test: { kind: "save", ability: "wis" }, results: [] };
-  expect(offered({ ...save, targets: { who: "self" } })).toEqual([legacy]);
-  expect(offered({ ...save, when: ["enters"] })).toEqual([heightened, legacy]);
+  const casterOnly = { saves: ["wisdom"], cast: { steps: [{ ...save, targets: { who: "self" } }] } } as Spell;
+  expect(spellOptions([careful, heightened, legacy], casterOnly, 1, { quick: true })).toEqual([legacy]);
+  expect(offered({ ...save, when: ["enters"] })).toMatchObject([careful, heightened, legacy]);
   expect(offered({ ...save, when: ["cast", "enters"] })).toEqual([careful, heightened, legacy]);
   expect(offered({ ...save, test: null })).toEqual([legacy]);
   const recurring = { cast: { steps: [{ ...save, test: null, results: [{ kind: "effect", on: "always" }] }],
     effect: { duration: { kind: "manual" }, saves: [{ ability: "wis", anchor: "target", boundary: "end", dc: { kind: "sourceDC" }, onSuccess: "endRecipient", onFailure: "continue" }] } } } as Spell;
-  expect(spellOptions([careful, heightened], recurring, 1, { quick: true })).toEqual([heightened]);
+  expect(spellOptions([careful, heightened], recurring, 1, { quick: true })).toMatchObject([careful, heightened]);
 });

@@ -1315,6 +1315,38 @@ test("a later area save remembers only the original Heightened creature", async 
   expect(form.getByRole("group", { name: "Goblin" })).not.toHaveTextContent("Heightened");
 });
 
+test("Careful on Web leaves protection to the table when the save comes", async () => {
+  table.sheet = targeting();
+  const { user } = open("phone"), form = await useSpell(user, "Web");
+  await user.click(form.getByRole("checkbox", { name: /Careful Spell/ }));
+  expect(form.getByText(/table decides who is protected/i)).toHaveTextContent(/GM marks.*Saved.*Adjust/);
+  expect(form.queryByText(/no targets marked/i)).toBeNull();
+  await send(user, form);
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].intent.source).toMatchObject({ with: [{ use: "careful" }] });
+  expect(used()[0].intent.rows).toEqual([{ step: 0, target: copy(PC) }]);
+});
+
+test("on a later save for half the GM can spare a protected ally under Adjust", async () => {
+  board("Moonfire", 0, { turn: ORC, cast: { rules: { steps: [
+    { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] },
+    { when: ["targetTurnStart"], targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" },
+      results: [{ on: "landed", kind: "damage", half: true, damageTypes: ["fire"], amount: { dice: { base: 8, sides: 6 } } }] },
+  ], effect: { duration: { kind: "manual" } } } } });
+  const { user } = open("gm", false);
+  const steps = within(await screen.findByRole("group", { name: "Later steps of Moonfire" }));
+  await user.click(steps.getByRole("button", { name: "Start of its turn" }));
+  const form = await formOf("Moonfire");
+  await type(user, form.getByRole("textbox", { name: "Fire damage" }), "28");
+  await user.click(mark(form, "Orc", "Saved"));
+  await waitFor(() => expect(form.getByRole("group", { name: "Orc" })).toHaveTextContent(/14 damage/));
+  await user.click(form.getByRole("button", { name: "Adjust Orc" }));
+  await user.click(form.getByRole("checkbox", { name: "Fire damage applies" }));
+  await send(user, form);
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].intent.rows).toEqual([{ step: 1, target: copy(ORC), outcome: "resisted", results: [{ result: 0, applies: false }] }]);
+});
+
 test("choosing a Heightened target for Web sets the mark and unticking it removes the target", async () => {
   table.sheet = targeting();
   const { user } = open("phone"), form = await useSpell(user, "Web");
