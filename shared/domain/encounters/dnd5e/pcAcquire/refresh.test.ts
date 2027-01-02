@@ -10,6 +10,7 @@ import { resolveAcquirePlan } from "./plan.js";
 import { detachRemovedClasses, pcUnlistedSpells, refreshPcOrigin, pcWithoutLostArmorFormula } from "./refresh.js";
 import { applyAcquireLines } from "./apply.js";
 import { calculatePcSheet, initialPcPlayState, validatePcBuild } from "../pcSheet.js";
+import { pcSpellMatchesStartsAs, pcStartingSpell } from "../pcSpellGrants.js";
 import { PC_ARMOR_FORMULAS, pcDerivedSize, pcHitPointBonus, pcVitalEffects } from "../pcVitals.js";
 import { entity, option, gains, runes, rules, runeguard, ID, classOf, withClass, acquire, fresh } from "./fixtures.testSupport.js";
 
@@ -496,6 +497,31 @@ describe("catalog vitals are marks on their accepted owner (catalog-vitals 02)",
       // Psionic Sorcery moving from hardcoded suggestions to the dynamic mark flags no unlisted spells.
       const psionicUpdated = option(922, "subclassFeature", "Psionic Sorcery", { revision: 2, metadata: { psionicSorcery: true } });
       expect(pcUnlistedSpells(before, `subclass:${SORC}`, psionicUpdated)).toEqual([]);
+    });
+
+    test("pcSpellMatchesStartsAs keeps held official printings across books while rejecting homebrew and renamed imports, and pcStartingSpell skips hidden candidates", () => {
+      const summonChoice = {
+        kind: "spell" as const, key: "spells-1-known-7-2", label: "Psionic Spells · Level 4 spell", count: 1,
+        startsAs: { name: "Summon Aberration", source: "TCE" }, filter: { levels: [4] },
+      };
+      expect(pcSpellMatchesStartsAs(summonChoice, { name: "Summon Aberration", source: "XPHB", level: 4, importKey: "summon aberration|xphb" }, "held")).toBe(true);
+      expect(pcSpellMatchesStartsAs(summonChoice, { name: "Summon Aberration", source: "XPHB", level: 4, importKey: "summon aberration|xphb" }, "fallback")).toBe(false);
+      expect(pcSpellMatchesStartsAs(summonChoice, { name: "Summon Aberration", source: "homebrew", level: 4, importKey: null }, "held")).toBe(false);
+      expect(pcSpellMatchesStartsAs(summonChoice, { name: "Summon Aberration", source: "XPHB", level: 4, importKey: "fireball|xphb" }, "held")).toBe(false);
+      expect(pcSpellMatchesStartsAs(summonChoice, { name: "Summon Aberration", source: "XPHB", level: 3, importKey: "summon aberration|xphb" }, "held")).toBe(false);
+
+      const armsChoice = {
+        kind: "spell" as const, key: "spells-1-known-1-1", label: "Psionic Spells · Level 1 spell", count: 1,
+        startsAs: { name: "Arms of Hadar", source: "PHB" }, filter: { levels: [1] },
+      };
+      expect(pcStartingSpell(armsChoice, [
+        { name: "Arms of Hadar", source: "PHB", level: 1, gm: { hidden: true } },
+        { name: "Arms of Hadar", source: "XPHB", level: 1, gm: { hidden: false } },
+      ])?.source).toBe("XPHB");
+      expect(pcStartingSpell(armsChoice, [
+        { name: "Arms of Hadar", source: "PHB", level: 1, hidden: true },
+        { name: "Arms of Hadar", source: "XPHB", level: 1, hidden: false },
+      ])?.source).toBe("XPHB");
     });
   });
 });

@@ -1195,6 +1195,18 @@ test("levelled starting spells preselect on fresh and later levels with PHB-to-X
   const reopened = previewAcquire({ build: makeBuild(5, true, savedAt3), entity: emptyCaster.entity, cantrips: spells },
     [{ optionId: 191, classId: CLASS_ID }], { ticks: {}, choices: {} }, cat).nodes[0];
   expect(reopened.drafts["spells-1-known-5-1"]).toBeUndefined();
+
+  // SL-R6: a hidden PHB printing (visible only to the GM) is ignored so preselection picks the visible XPHB printing.
+  const gmSpells = [
+    { id: 300, name: "Alarm", source: "PHB", gm: { hidden: true } },
+    { id: 301, name: "Alarm", source: "XPHB", gm: { hidden: false } },
+  ];
+  const gmFresh = previewAcquire({ build: makeBuild(3, true), previous: makeBuild(2, false), entity: emptyCaster.entity, cantrips: gmSpells },
+    [{ optionId: 191, classId: CLASS_ID }], { ticks: {}, choices: {} }, cat).nodes[0];
+  expect(gmFresh.drafts["spells-1-known-1-1"]?.picks.map(pick => pick.spellId)).toEqual([301]);
+  const onlyHidden = previewAcquire({ build: makeBuild(3, true), previous: makeBuild(2, false), entity: emptyCaster.entity, cantrips: [gmSpells[0]] },
+    [{ optionId: 191, classId: CLASS_ID }], { ticks: {}, choices: {} }, cat).nodes[0];
+  expect(onlyHidden.drafts["spells-1-known-1-1"]).toBeUndefined();
 });
 
 test("a saved Expertise pick stays eligible while its question is edited, after a fixed grant doubles that skill", () => {

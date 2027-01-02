@@ -1102,5 +1102,15 @@ describe("a spell choice's filters", () => {
       renderChooser(cantripQuestion, { catalog: { spells: [presti, mageHand] } });
       expect(await offered()).toEqual(["Mage Hand", "Prestidigitation"]);
     });
+
+    test("SL-R6: skips a hidden PHB printing for a GM and offers the visible XPHB printing instead", async () => {
+      const user = userEvent.setup();
+      const hiddenPhb = { ...armsPhb, gm: { hidden: true } };
+      const visibleXphb = { ...armsXphb, gm: { hidden: false } };
+      const { saved } = renderChooser(armsQuestion, { catalog: { spells: [hiddenPhb, visibleXphb, sleep] } });
+      expect(await offered()).toEqual(["Arms of Hadar (2024 PHB)", "Sleep"]);
+      await user.click(screen.getByRole("checkbox", { name: "Arms of Hadar (2024 PHB)" }));
+      expect(saved().choices[0].selections).toMatchObject([{ spellId: 402, label: "Arms of Hadar" }]);
+    });
   });
 });

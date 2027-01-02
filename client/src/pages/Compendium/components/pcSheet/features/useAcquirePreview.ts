@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { PcStartingSpellCandidate } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { ChoiceDrafts } from "./choosers/draft.js";
 import { PcSheetAdapterContext } from "../adapter.js";
@@ -10,8 +11,8 @@ export type AcquirePreviewBase = {
   build: PcBuild; entity: DnD5eEntityDetails; previous?: PcBuild; stored?: PcBuild;
   /** Spells the same save takes that `build` does not hold yet, by name (`previewAcquire`'s package defaults). */
   spells?: readonly string[];
-  /** The cantrips a question that starts on one reads it from (`startsAs`). */
-  cantrips?: readonly { id: number; name: string; source?: string }[];
+  /** The starting spells a question that starts on one reads from (`startsAs`). */
+  cantrips?: readonly (PcStartingSpellCandidate & { id: number })[];
   /** False where nothing draws a package question: a grant with a substitute is then left unanswered. */
   defaults?: boolean;
   /** Level confirmation must wait for failed reads of grants it would take. */

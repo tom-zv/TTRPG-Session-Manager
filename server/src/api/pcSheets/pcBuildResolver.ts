@@ -67,7 +67,7 @@ import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcSpellListOwners } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import { pcCoveredPreparations, pcPreparationGrant } from "shared/domain/encounters/dnd5e/pcClassPreparations.js";
 import { mysticPreparations } from "shared/domain/encounters/dnd5e/pcMonk/mysticSpells.js";
-import { PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcOccupiedSpellPlaces, pcSpellMark, pcSpellMarks, pcSpellMatchesStartsAs, pcSpellPlaces, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcOccupiedSpellPlaces, pcSpellMark, pcSpellMarks, pcSpellMatchesStartsAs, pcSpellPlaces, pcSpellPool, pcWithSpellPool, type PcGrantSpell, type PcStartsAsMode } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcMasteryAnswer, isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds, pcWithMasteryMarks } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { kenseiIssue } from "shared/domain/encounters/dnd5e/pcMonk/kensei.js";
@@ -112,12 +112,12 @@ export function spellFits(filter: Extract<PcCatalogChoice, { kind: "spell" }>["f
   return true;
 }
 
-/** Whether a spell fits a choice's filter or matches its printed starting answer (`allowXphbFallback` governs PHB -> XPHB). */
-function spellFitsChoice(choice: Extract<PcCatalogChoice, { kind: "spell" }>, found: SpellWithTags, allowXphbFallback = true): boolean {
+/** Whether a spell fits a choice's filter or matches its printed starting answer (`mode`: exact book, PHB -> XPHB fallback, or any official printing for a held answer). */
+function spellFitsChoice(choice: Extract<PcCatalogChoice, { kind: "spell" }>, found: SpellWithTags, mode: PcStartsAsMode = "fallback"): boolean {
   if (spellFits(choice.filter, found)) return true;
   return pcSpellMatchesStartsAs(choice, {
     name: found.spell.name, source: found.spell.source, level: found.spell.level, importKey: found.spell.import_key,
-  }, allowXphbFallback);
+  }, mode);
 }
 
 /**
@@ -907,7 +907,7 @@ export class BuildResolver {
    */
   private async choice(
     definition: PcCatalogChoice, choice: PcFeatureChoice, stored: PcFeatureChoice | undefined, at: string, owner: PcCatalogOptionDetail,
-    entry?: PcClass, build?: PcBuild, classId?: PcClassId,
+    entry?: PcClass, build?: PcBuild, classId?: PcClassId, heldAnswer = false,
   ): Promise<PcFeatureChoice> {
     const issue = (path: string, message: string) => buildIssue(`${at}.${path}`, message);
     // A selection the character already holds keeps its acquired snapshot.
@@ -972,7 +972,7 @@ export class BuildResolver {
           const found = selection.spellId === undefined || selection.catalogId !== undefined || selection.weight !== undefined ? null
             : await fetchSpellById(this.connection, selection.spellId, { isGm: false, campaignId: this.viewer.campaignId });
           const caster = build && pcSpellbookClass(build, owner, classId);
-          if (!found || !await this.spellFitsChoice(definition, found) || (build && !await this.fitsCharacter(definition.filter, found, build, caster))) {
+          if (!found || !await this.spellFitsChoice(definition, found, heldAnswer) || (build && !await this.fitsCharacter(definition.filter, found, build, caster))) {
             throw issue(`selections.${s}.spellId`, "The spell is not available.");
           }
           if (isPcBookChoice(definition)) {
@@ -1290,7 +1290,7 @@ export class BuildResolver {
       const fit = async (selections: PcFeatureChoiceSelection[]) => {
         try {
           const asked = selections.filter(selection => !reprinted.has(selection));
-          await this.choice(...weightedPart(judge!, { ...choice, selections: asked }), undefined, choice.key, detail, entry);
+          await this.choice(...weightedPart(judge!, { ...choice, selections: asked }), undefined, choice.key, detail, entry, undefined, undefined, true);
           return true;
         } catch (error) {
           if (!(error instanceof ValidationError)) throw error;
@@ -1499,10 +1499,15 @@ export class BuildResolver {
     return fetchSpellById(this.connection, id, { isGm: false, campaignId: this.viewer.campaignId });
   }
 
-  /** Accepts `startsAs` in its exact book, or in XPHB only when the exact PHB printing is not visible in this campaign. */
-  private async spellFitsChoice(choice: Extract<PcCatalogChoice, { kind: "spell" }>, found: SpellWithTags): Promise<boolean> {
-    if (spellFitsChoice(choice, found, false)) return true;
-    if (!choice.startsAs || !spellFitsChoice(choice, found, true)) return false;
+  /**
+   * Whether `found` fits a spell choice. A held answer (`held = true`, e.g. on Update) keeps `startsAs` in any official
+   * printing of the same name and level. A new pick uses the strict rule: exact book first, and XPHB only while the
+   * exact PHB printing is not visible in this campaign.
+   */
+  private async spellFitsChoice(choice: Extract<PcCatalogChoice, { kind: "spell" }>, found: SpellWithTags, held = false): Promise<boolean> {
+    if (held) return spellFitsChoice(choice, found, "held");
+    if (spellFitsChoice(choice, found, "exact")) return true;
+    if (!choice.startsAs || !spellFitsChoice(choice, found, "fallback")) return false;
     const lookup = await this.spellLookup([choice.startsAs]);
     const exact = resolveSpell(lookup, choice.startsAs);
     return !(exact && await this.spell(exact.id));
@@ -1853,7 +1858,9 @@ export class BuildResolver {
           continue;
         }
         const choice = option.choices.find(choice => choice.key === spell.choice);
-        if (!found || (choice?.kind === "spell" && (!await this.spellFitsChoice(choice, found) || !await this.fitsCharacter(choice.filter, found, context.build, pcSpellbookClass(context.build, option, ownerFeature(context.build, owner)?.classId ?? classId))
+        const heldPick = spell.choice !== undefined && spell.spellId !== undefined
+          && taken.some(answer => answer.key === spell.choice && answer.selections.some(pick => pick.spellId === spell.spellId));
+        if (!found || (choice?.kind === "spell" && (!await this.spellFitsChoice(choice, found, heldPick) || !await this.fitsCharacter(choice.filter, found, context.build, pcSpellbookClass(context.build, option, ownerFeature(context.build, owner)?.classId ?? classId))
           || pcSiblingNamedSpells(await this.said(option), choice).has(found.spell.name.toLowerCase())))) {
           throw issue(at, "The spell is not available.");
         }

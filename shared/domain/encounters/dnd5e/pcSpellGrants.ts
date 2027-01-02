@@ -1,3 +1,4 @@
+import { HOMEBREW_SPELL_SOURCE } from "../../dnd5e/spell.js";
 import { pcMonk } from "./pcMonk/grants.js";
 import { inactiveMysticSpells } from "./pcMonk/mysticSpells.js";
 import type { PcCatalogBranch, PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSpellGrant, PcCatalogSuggestion, PcSpellAllowance } from "shared/DTO/pcCatalog/types.js";
@@ -32,16 +33,22 @@ export type PcStartingSpellCandidate = {
   source?: string;
   level?: number;
   importKey?: string | null;
+  hidden?: boolean;
+  gm?: { hidden?: boolean };
 };
+
+export type PcStartsAsMode = "exact" | "fallback" | "held";
 
 /**
  * Whether `candidate` matches a spell choice's `startsAs` target by name, level and book:
- * exact book match, or `PHB` -> `XPHB` fallback when `allowXphbFallback` is true.
+ * - `"exact"`: exact book match only
+ * - `"fallback"`: exact book, or `PHB` -> `XPHB`
+ * - `"held"`: exact book, or any official printing (for re-judging a stored answer)
  */
 export function pcSpellMatchesStartsAs(
   choice: Extract<PcCatalogChoice, { kind: "spell" }>,
   candidate: PcStartingSpellCandidate,
-  allowXphbFallback = true,
+  mode: PcStartsAsMode = "fallback",
 ): boolean {
   const { startsAs, filter } = choice;
   if (!startsAs || (candidate.level !== undefined && filter.levels?.length && !filter.levels.includes(candidate.level))) return false;
@@ -49,19 +56,26 @@ export function pcSpellMatchesStartsAs(
   if (lower(startsAs.name) !== lower(candidate.name)) return false;
   const source = lower(candidate.source ?? "");
   if (lower(startsAs.source) === source) return true;
-  if (!allowXphbFallback || lower(startsAs.source) !== "phb" || source !== "xphb") return false;
+  if (mode === "exact") return false;
+  if (mode === "held") {
+    if (!source || source === HOMEBREW_SPELL_SOURCE) return false;
+    return candidate.importKey === undefined || candidate.importKey === null
+      || lower(candidate.importKey) === `${lower(startsAs.name)}|${source}`;
+  }
+  if (lower(startsAs.source) !== "phb" || source !== "xphb") return false;
   return candidate.importKey === undefined || candidate.importKey === null
     || lower(candidate.importKey) === `${lower(startsAs.name)}|xphb`;
 }
 
-/** Picks the single spell matching `choice.startsAs` from `candidates`: exact book first, else PHB -> XPHB. */
+/** Picks the single visible spell matching `choice.startsAs` from `candidates`: exact book first, else PHB -> XPHB. */
 export function pcStartingSpell<T extends PcStartingSpellCandidate>(
   choice: Extract<PcCatalogChoice, { kind: "spell" }>,
   candidates: readonly T[],
 ): T | undefined {
   if (!choice.startsAs) return undefined;
-  return candidates.find(candidate => pcSpellMatchesStartsAs(choice, candidate, false))
-    ?? candidates.find(candidate => pcSpellMatchesStartsAs(choice, candidate, true));
+  const visible = candidates.filter(candidate => !candidate.hidden && !candidate.gm?.hidden);
+  return visible.find(candidate => pcSpellMatchesStartsAs(choice, candidate, "exact"))
+    ?? visible.find(candidate => pcSpellMatchesStartsAs(choice, candidate, "fallback"));
 }
 
 /** A late answer uses the class's own slots at the award, even on a multiclass character. */
