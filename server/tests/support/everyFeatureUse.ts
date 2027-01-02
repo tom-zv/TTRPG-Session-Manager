@@ -49,6 +49,8 @@ interface OriginRecord { name: string; source: string }
 const originRecords = (file: string, field: string, keys: readonly string[]) => (JSON.parse(readFileSync(join(pinnedData, file), "utf8")) as { [field: string]: OriginRecord[] })[field]
   .filter(row => keys.includes(`${row.name}|${row.source}`.toLowerCase()));
 
+/** The feats whose use takes a spell slot, for a Wizard instead of the Fighter. */
+const SLOT_FEATS = new Set(["feat:adept of the white robes|dsotdq"]);
 /**
  * What an import key says of its owner: `subclassFeature:name|class|book|subclass|its book|level|book`, a class feature without the subclass.
  * An option (`optionalFeature:name|book`) names none: whoever `TAKERS` names takes it at the first level it can be had.
@@ -71,6 +73,7 @@ function wanted(key: string): Wanted {
     const first = record?.featureType.includes("MM") && book === "xphb" || record?.featureType.includes("EI") && book === "phb" ? 2 : 3;
     return { key, klass, book, subclass: subclass.join("|"), level: record?.prerequisite?.[0].level?.level ?? first };
   }
+  if (SLOT_FEATS.has(key)) return { key, klass: "wizard", book: "xphb", level: 5, origin: "feats for a caster" };
   if (kind === "feat" || kind === "species" || kind === "lineage") return { key, klass: "fighter", book: "xphb", level: 5, origin: kind === "feat" ? "feats" : key };
   if (kind !== "classFeature" && kind !== "subclassFeature") throw new Error(`${key}: this test makes no character that holds a ${kind}.`);
   const [, klass, book, ...more] = rest;

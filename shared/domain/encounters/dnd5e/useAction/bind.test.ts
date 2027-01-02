@@ -4,7 +4,7 @@ import { extended, spellOptions } from "./spellOptions.js";
 import type { ActionUse } from "../../../dnd5e/actionUse.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogFeatureValue } from "../../../../DTO/pcCatalog/types.js";
-import type { PcCastingPayment, PcFeatureId, PcInventoryRow, PcManualPoolId, PcPlayState, PcSheet } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcClassId, PcFeatureId, PcInventoryRow, PcManualPoolId, PcPlayState, PcSheet } from "../../../../DTO/pcSheets/types.js";
 import type { CastOption, FeatureUse } from "../../../dnd5e/featureUse.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import type { ChangeAmount, StatChange } from "../../../dnd5e/statChange.js";
@@ -17,7 +17,7 @@ import { applyPcSheetCommand, calculatePcSheetPreview, previewPcSheetCommand } f
 import { pcCastingFixture } from "../pcCastingFixtures.testSupport.js";
 import { pcFeatureValueMark } from "../pcFeatureValueMarks.js";
 import { classId as monkId, feature, held as monkOf, marked, sheetOf } from "../pcMonk/monk.testSupport.js";
-import { activeUse, bindCreature, creatureSource, bindLaterStep, bindUse, effectOf, heldUses, offeredUses, paymentOptions, type BoundUse, type UseRecords } from "./bind.js";
+import { activeUse, bindCreature, creatureSource, bindLaterStep, bindUse, effectOf, heldUses, offeredUses, payerOf, payersOf, paymentOptions, type BoundUse, type UseRecords } from "./bind.js";
 import { isUseAnswers } from "./intent.js";
 import type { UseIntent } from "./types.js";
 
@@ -243,6 +243,59 @@ test("a counter without a limit pays any price, one with a limit no more than it
   expect(priced(5, "bonus action")).toMatchObject({ ok: true, use: { spends: "bonus" } });
   expect(priced(5, "bonus action", true)).toMatchObject({ ok: true, use: { command: null, spends: null } });
   expect(priced()).toMatchObject({ ok: false, message: expect.stringContaining("takes 2 of Runes") as string });
+});
+
+describe("a use that takes a spell slot", () => {
+  const PACT = { kind: "pact" } as const, FROM_TWO = { kind: "slot", level: 2 } as const;
+  const SMITE: UseStep[] = [{ targets: { who: "creatures", count: { base: 1 } }, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["force"], amount: { dice: { base: 2, sides: 8, perLevel: 1, most: 4 } } }] }];
+  /** Slots of level 1 to 3, one of each, and two of Pact Magic at level 2. `spent`: what is gone of each. */
+  const table = (use: Partial<FeatureUse>, payment: UseIntent["payment"], spent: Record<string, number> = {}) => {
+    const sheet = pcCastingFixture("shadow"), { build } = sheet, [{ id: classId }] = build.classes;
+    sheet.context.capabilities.commands.push("spendPool");
+    build.classes.push({ ...build.classes[0], id: "lock" as PcClassId, origin: { name: "Warlock", choices: [] }, level: 3, spellcasting: "pact" });
+    build.pools.push({ id: "breath" as PcManualPoolId, label: "Breath", resourceKey: "breath", capacity: 1, source: { name: "Breath" }, recovery: [] });
+    build.features.push({ id: "smite" as PcFeatureId, name: "Smite", category: "class", classId, source: { name: "Smite", catalogId: 7 }, choices: [], paragraphs: [], poolIds: ["breath" as PcManualPoolId] });
+    const calculated = calculatePcSheetPreview(sheet);
+    const pool = (id: string, kind: "slot" | "pact" | "manual", capacity: number, slotLevel?: number) => ({ id, kind, label: id, capacity, spent: spent[id] ?? 0, current: capacity - (spent[id] ?? 0), ...(slotLevel && { slotLevel }), recovery: [] }) as never;
+    const next = { ...sheet, calculated: { ...calculated, pools: [pool("slot:3", "slot", 1, 3), pool("slot:1", "slot", 1, 1), pool("slot:2", "slot", 1, 2), pool("pact:lock", "pact", 2, 2), pool("breath", "manual", 1)] } };
+    const uses: FeatureUse[] = [{ key: "smite", name: "Smite", steps: SMITE, ...use }], option = { id: 7, revision: 1 };
+    const held = { feature: build.features.at(-1)!, use: uses[0], option };
+    return { payers: payersOf(next, held).map(({ id }) => id), first: payerOf(next, held)?.id,
+      bound: bindUse(next, intent(next, payment, { source: { kind: "feature", featureId: "smite" as PcFeatureId, use: "smite", option } }), { options: [{ ...option, uses }] }) };
+  };
+  const by = (poolId: string, marked?: true) => ({ kind: "pool", poolId: poolId as PcManualPoolId, marked }) as const;
+  const diceOfUse = (bound: ReturnType<typeof bindUse>) => bound.ok && bound.use.rules.steps[0].results.map(result => "amount" in result && typeof result.amount === "object" ? result.amount.dice : undefined);
+
+  test("the lowest slot that fits stands first, and the damage follows the one that pays, up to its most", () => {
+    const any = { slot: { kind: "slot", level: 1 } } as const;
+    expect(table(any, by("slot:1"))).toMatchObject({ payers: ["slot:1", "slot:2", "pact:lock", "slot:3"], first: "slot:1" });
+    expect(table(any, by("slot:1"), { "slot:1": 1 }).first).toBe("slot:2");
+    expect(["slot:1", "slot:2", "pact:lock", "slot:3"].map(id => diceOfUse(table(any, by(id)).bound))).toEqual([2, 3, 3, 4].map(base => [{ base, sides: 8 }]));
+    expect(table(any, by("slot:3")).bound).toMatchObject({ ok: true, use: { level: 0, castLevel: 3, command: { kind: "spendPool", poolId: "slot:3", amount: 1 } } });
+    expect(table(any, by("slot:3")).bound).not.toHaveProperty("use.turnSlot");
+  });
+
+  test("only what its text names can pay", () => {
+    expect([table({ slot: PACT }, by("pact:lock")).payers, table({ slot: FROM_TWO }, by("slot:2")).payers, table({ slot: { ...FROM_TWO, exact: true } }, by("slot:2")).payers])
+      .toEqual([["pact:lock"], ["slot:2", "pact:lock", "slot:3"], ["slot:2", "pact:lock"]]);
+    for (const payment of [by("slot:3"), by("breath"), { kind: "none" } as const]) expect(table({ slot: PACT }, payment).bound.ok).toBe(false);
+    expect(table({ slot: FROM_TWO }, by("slot:1")).bound.ok).toBe(false);
+  });
+
+  test("without a slot left it is refused, and one marked before takes nothing", () => {
+    expect(table({ slot: PACT }, by("pact:lock"), { "pact:lock": 2 }).bound).toMatchObject({ ok: false, message: expect.stringMatching(/no level 2 slot left/) as string });
+    const marked = table({ slot: PACT }, by("pact:lock", true), { "pact:lock": 2 }).bound;
+    expect(marked).toMatchObject({ ok: true, use: { command: null, castLevel: 2 } });
+  });
+
+  test("a counter goes with the slot or stands in for it", () => {
+    const cost = { pool: "breath", amount: 1 }, both = { cost, slot: PACT }, either = { cost, slot: { ...FROM_TWO, either: true } } as const;
+    expect(table(both, by("pact:lock"))).toMatchObject({ payers: ["pact:lock"], bound: { ok: true, use: { command: { poolId: "pact:lock", also: "breath" } } } });
+    expect(table(both, by("breath")).bound.ok).toBe(false);
+    expect(table(both, by("pact:lock"), { breath: 1 }).bound).toMatchObject({ ok: false, message: expect.stringMatching(/no use of breath left/) as string });
+    expect(table(either, by("breath"))).toMatchObject({ payers: ["breath", "slot:2", "pact:lock", "slot:3"], first: "breath", bound: { ok: true, use: { castLevel: 0, command: { poolId: "breath", amount: 1 } } } });
+    expect(table(either, by("slot:2"), { breath: 1 })).toMatchObject({ first: "slot:2", bound: { ok: true, use: { castLevel: 2, command: { poolId: "slot:2", amount: 1 } } } });
+  });
 });
 
 describe("an amount that follows its holder", () => {

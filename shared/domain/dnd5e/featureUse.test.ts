@@ -70,6 +70,22 @@ test("an extra leaves the turn, the later moments and the end to its use, and ca
   expect(paths({ ...leaves, with: "turn" })).toEqual(["uses.0.effect.afterwards", "uses.0.effect.losesTempHp"]);
 });
 
+test("a use can take a spell slot, beside its counter or in its place, and only then grows with the slot", () => {
+  const growing = (more: object) => ({ ...amount({ dice: { base: 2, sides: 8, perLevel: 1, most: 5 } }), cost: undefined, ...more }), here = "uses.0.steps.0.results.0.amount.dice.perLevel", cost = { pool: "breath", amount: 1 };
+  const bare = { ...heal, cost: undefined };
+  const pact = { kind: "pact" }, high = { kind: "slot", level: 3 };
+  expect(paths(growing({ slot: pact }))).toEqual([]);
+  expect(paths(growing({ slot: high, cost }))).toEqual([]);
+  expect(paths(growing({}))).toEqual([here]);
+  expect(paths(growing({ slot: { ...high, either: true }, cost }))).toEqual([here]);
+  expect(paths({ ...bare, slot: { ...high, either: true }, cost })).toEqual([]);
+  expect(paths({ ...bare, slot: { ...high, either: true } })).toEqual(["uses.0.slot.either"]);
+  for (const slot of [{ kind: "slot" }, { ...pact, level: 2 }, { ...pact, exact: true }]) expect(paths({ ...bare, slot })).toEqual(["uses.0.slot"]);
+  expect(paths({ ...bare, slot: high, steps: [{ ...heal.steps[0], targets: { who: "creatures", count: { base: 1, perLevel: 1 } } }] })).toEqual(["uses.0.steps.0.targets.count"]);
+  expect([{ slot: pact, cost }, { slot: { ...high, either: true }, cost }, { slot: { kind: "slot", level: 1 } }, { slot: { ...high, exact: true } }].map(more => termsOfUse({ ...bare, ...more } as FeatureUse)))
+    .toEqual([["1 of breath and a Pact Magic slot"], ["1 of breath or a level 3+ spell slot"], ["a spell slot"], ["a level 3 spell slot"]]);
+});
+
 test("the terms of a use are said in a few words", () => {
   expect(termsOfUse({ ...touch, limit: "turn", replaces: "old-touch" })).toEqual(["1 for each Hit Point, 5 for each condition of breath", "once per turn", "replaces old touch"]);
 });

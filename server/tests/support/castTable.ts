@@ -14,28 +14,41 @@ import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportServi
 import { parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.js";
 import { addEntity } from "../fixtures/encounters.js";
 import { asToken } from "./http.js";
-import { classWorld } from "./pcClassPreview.js";
-import { pinnedClasses, pinnedData } from "./pinnedPcCatalog.js";
+import { classWorld, type Answers } from "./pcClassPreview.js";
+import { picks, pinnedClasses, pinnedData } from "./pinnedPcCatalog.js";
 import { useEvent } from "./useIntent.js";
 import { wizardEncounter } from "./wizardEncounter.js";
 
 /** A character of an imported class and subclass with the printed spells it is granted, as the import makes them. */
-export async function castWorld({ file, subclass, spells, book = "XPHB", earlier }: {
+export async function castWorld({ file, subclass, spells, book = "XPHB", earlier, chosen = [] }: {
   file: string; subclass: string; spells: readonly string[]; book?: string; earlier?: Parameters<typeof classWorld>[1];
+  /** Optional features of this book that the class takes as soon as it can, such as invocations. */
+  chosen?: readonly string[];
 }) {
   const printings = JSON.parse(readFileSync(join(pinnedData, `spells/spells-${book.toLowerCase()}.json`), "utf8")) as unknown;
   const { failed, results } = await import5eToolsSpells(parse5eToolsSpells(printings).filter(row => row.source === book && spells.includes(row.name as string)));
   expect(failed).toBe(0);
   const [shortName, source] = subclass.split("|");
-  const app = await classWorld(() => pinnedClasses([file, book, subclass]), earlier, {}, true);
+  const { optionalfeature } = JSON.parse(readFileSync(join(pinnedData, "optionalfeatures.json"), "utf8")) as { optionalfeature: { name: string; source: string }[] };
+  const app = await classWorld(() => pinnedClasses([file, book, subclass]), earlier, chosen.length ? { optionalFeatures: optionalfeature.filter(row => row.source === book && chosen.includes(row.name)) } : {}, true);
   const named = (kind: string, name: RegExp, of: string) => [...app.options.values()].find(row => row.kind === kind && name.test(row.name) && row.source === of)!;
   const klass = named("class", new RegExp(`^${file}$`, "i"), book), own = named("subclass", new RegExp(shortName), source);
+  const answers: Answers = chosen.length ? [[klass, chosen.map(name => {
+    const option = [...app.options.values()].find(row => row.name === name)!;
+    const choice = klass.choices.find(row => row.kind === "optionalFeature" && row.filter.families.some(family => option.families?.includes(family)))!;
+    return { key: choice.key, option };
+  }).reduce<ReturnType<typeof picks>[]>((all, { key, option }) => {
+    const entry: [string, string, { catalogId: number }] = [`option:${option.id}`, option.name, { catalogId: option.id }], own = all.find(row => row.key === key);
+    if (own) own.selections.push(...picks(key, entry).selections);
+    else all.push(picks(key, entry));
+    return all;
+  }, [])]] : [];
   const copies = (sheet: PcSheet, name: string) => sheet.calculated.spells.filter(row => row.name === name);
   /** Each copy by what pays for it: the class's own, or the one a feature casts on terms of its own. */
   const copy = (sheet: PcSheet, name: string, free = true) => copies(sheet, name).find(row => !!row.castTerms === free)!;
   const pool = (sheet: PcSheet, label: string) => sheet.calculated.pools.find(row => row.label === label)!;
   const printing = (name: string) => results.find(row => row.name === name)!.spellId!;
-  return { ...app, printing, levelUp: (level: number) => app.level(klass, level, own), copies, copy, pool, classOption: klass };
+  return { ...app, printing, levelUp: (level: number) => app.level(klass, level, own, answers), copies, copy, pool, classOption: klass };
 }
 export type CastWorld = Awaited<ReturnType<typeof castWorld>>;
 

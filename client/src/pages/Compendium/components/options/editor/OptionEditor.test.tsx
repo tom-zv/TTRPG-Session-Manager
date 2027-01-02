@@ -186,6 +186,18 @@ describe("Option editor", () => {
       { key: "glow", name: "Glow", with: "touch", steps: [{ targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "heal", amount: { flat: { base: 3 } } }] }] }]);
   });
 
+  test("a use that takes a spell slot says so, and keeps it through an edit", async () => {
+    const smite = { key: "smite", name: "Smite", slot: { kind: "pact" }, steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: null,
+      results: [{ on: "always", kind: "damage", damageTypes: ["force"], amount: { dice: { base: 2, sides: 8, perLevel: 1 } } }] }] } as const;
+    const { user, catalog } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, {
+      kind: "classFeature", name: "Warm Hands", source: "TEST", sections: [{ text: "Touch." }], choices: [], references: [], metadata: { uses: [structuredClone(smite) as never] },
+    });
+    expect(group("Smite").getByText("Takes a Pact Magic slot.")).toBeVisible();
+    await user.click(group("Smite").getByRole("button", { name: "Smite takes concentration" }));
+    await save(user);
+    expect(catalog.calls.updates[0]?.input.metadata?.uses).toEqual([{ ...smite, concentration: true }]);
+  });
+
   test("a homebrew amount follows the level of the class and a modifier", async () => {
     const { user, catalog } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, {
       kind: "classFeature", name: "Warm Hands", source: "TEST", sections: [{ text: "Touch." }], choices: [], references: [], metadata: { uses: [{ key: "glow", name: "Glow", steps: [] }] },

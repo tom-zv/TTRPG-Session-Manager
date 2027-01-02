@@ -17,7 +17,7 @@ import { isIncapacitatingCondition } from "shared/domain/encounters/dnd5e/pcCond
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { castingFocus } from "shared/domain/encounters/dnd5e/artificer/casting.js";
 import { addedStep, targetLimit } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
-import { attackAddsOf, bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, lentSpell, offeredUses, oneMultiattack, paymentOptions, payerOf, unpricedIssue, usableRows, type BoundUse, type HeldUse, type PaymentOption, dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { attackAddsOf, bindCreatureUse, bindLaterStep, bindUse, effectOf, extrasOf, heldUses, lentSpell, offeredUses, oneMultiattack, paymentOptions, payerOf, payersOf, besideSlot, unpricedIssue, usableRows, type BoundUse, type HeldUse, type PaymentOption, dcAt } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { NUMBER_NAMES, paymentsFor, ungivenIssue } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { itemPrice } from "shared/domain/encounters/dnd5e/useAction/itemUses.js";
 import { priceOf, priceText } from "shared/domain/encounters/dnd5e/useAction/price.js";
@@ -62,33 +62,46 @@ const OPEN: Record<OpenAnswer["kind"], string> = {
   outcome: "Mark how each target fared.", amount: "Enter the amount.", damageType: "Choose the damage type.", variant: "Choose the effect.",
 };
 
+/** A way to pay as the form lists it, with what it sends. */
+export type FormPayment = Omit<PaymentOption, "casting"> & { payment: UsePayment };
+const asCasts = (options: PaymentOption[]): FormPayment[] => options.map(({ casting, ...option }) => ({ ...option, payment: { kind: "cast", casting } }));
+/** Whether both are paid by the same thing, marked before or not. */
+export const samePayer = (a: UsePayment, b: UsePayment) => a.kind === "cast" && b.kind === "cast" ? sameJson(a.casting, b.casting)
+  : a.kind === "pool" && b.kind === "pool" && a.poolId === b.poolId;
+
 const heldOf = (pick: UsePick, sheet: PcSheet | undefined) => pick.kind === "feature" && sheet
   ? heldUses(sheet).find(({ feature, use }) => feature.id === pick.featureId && use.key === pick.use) : undefined;
 
+const isRitual = ({ payment }: FormPayment) => payment.kind === "cast" && payment.casting.kind === "ritual";
 /** A ritual takes ten minutes more, so nobody means it by default, also not once the slots are gone. */
-function firstOf(options: readonly PaymentOption[]): UsePayment {
-  const first = options.find(row => row.available && row.casting.kind !== "ritual") ?? options.find(row => row.casting.kind !== "ritual") ?? options.at(0);
-  return first ? { kind: "cast", casting: first.casting } : { kind: "none" };
+function firstOf(options: readonly FormPayment[]): UsePayment {
+  const first = options.find(row => row.available && !isRitual(row)) ?? options.find(row => !isRitual(row)) ?? options.at(0);
+  return first?.payment ?? { kind: "none" };
 }
 
-function paymentsOf({ board, actor, pick, sheet, records }: FormProps, held: HeldUse | undefined): { options: PaymentOption[]; first: UsePayment; spell?: PcSheet["calculated"]["spells"][number] } {
+function paymentsOf({ board, actor, pick, sheet, records }: FormProps, held: HeldUse | undefined): { options: FormPayment[]; first: UsePayment; spell?: PcSheet["calculated"]["spells"][number] } {
   if (pick.kind === "creatureSpell") {
-    const options = paymentsFor(actor, pick, records.spell).map(({ casting, label, castLevel, counter }): PaymentOption => {
+    const options = asCasts(paymentsFor(actor, pick, records.spell).map(({ casting, label, castLevel, counter }): PaymentOption => {
       if (!counter) return { casting, label, castLevel, available: true };
       const current = Math.max(0, counter.capacity - spendStatus(board, actor, counter.kind, counter.capacity).count);
       return { casting, label, castLevel, available: current > 0, current, capacity: counter.capacity };
-    });
+    }));
     return { options, first: firstOf(options) };
   }
   const entry = pick.kind === "spell" ? sheet?.calculated.spells.find(row => row.sourceId === pick.sourceId && row.id === pick.entryId) : undefined;
   if (sheet && entry) {
-    const options = paymentOptions(sheet, entry);
+    const options = asCasts(paymentOptions(sheet, entry));
     return { options, first: firstOf(options), spell: entry };
   }
   // An item's spell is always paid with the item, also when the item asks nothing for it.
   if (sheet && (pick.kind === "itemSpell" || pick.kind === "item" && itemPrice(sheet, pick))) return { options: [], first: { kind: "item" } as const };
   const payer = sheet && held && payerOf(sheet, held);
-  return { options: [], first: payer ? { kind: "pool", poolId: payer.id } : { kind: "none" } };
+  const beside = sheet && held && besideSlot(sheet, held);
+  const options = sheet && held?.use.slot ? payersOf(sheet, held).map(({ id, label, slotLevel, kind, current, capacity }): FormPayment => ({
+    payment: { kind: "pool", poolId: id }, castLevel: slotLevel ?? 0, current, capacity, available: current > 0 && (!beside || beside.current > 0),
+    label: [kind === "slot" || kind === "pact" ? `Level ${slotLevel} slot` : label, beside && beside.label].filter(Boolean).join(" and "),
+  })) : [];
+  return { options, first: payer ? { kind: "pool", poolId: payer.id } : { kind: "none" } };
 }
 
 /** What was typed for the numbers that a stat block leaves out. A field that cannot be read gives nothing and is named. */
@@ -182,7 +195,7 @@ export function useForm(props: FormProps) {
   /** The focus that an Artificer's cast is made with: prefilled as on the sheet, and sent with the payment. */
   const focus = sheet && spell && picked.kind === "cast" && !picked.marked ? castingFocus(sheet, spell, picked.artificer?.focus) : undefined;
   const payment: UsePayment = focus && !reviewing ? { ...picked as Extract<UsePayment, { kind: "cast" }>, artificer: { focus: focus.focus } } : picked;
-  const paidLevel = payment.kind === "cast" ? options.find(row => sameJson(row.casting, payment.casting))?.castLevel : undefined;
+  const paidLevel = payment.kind === "cast" ? options.find(row => samePayer(row.payment, payment))?.castLevel : undefined;
   const read = sourceOf(pick, props.records, paidLevel, actor);
   const source: UseSource = reviewing ? proposal.intent.source
     : read.kind === "spell" && stored.options?.length ? { ...read, with: stored.options }
@@ -354,8 +367,8 @@ export function useForm(props: FormProps) {
     : (holds ? !replaces || !sameConcentration(holds, replaces) : replaces) ? "Concentration changed since this was sent. Send it back." : undefined;
   /** What the answers rested on and is gone or changed. Each is said where it belongs, and asked again there. */
   const paymentIssue = reviewing || !stored.payment ? undefined : refusal
-    ?? (pins?.castLevel !== undefined && payment.kind === "cast" && bound && bound.castLevel !== pins.castLevel
-      ? `This casts at level ${bound.castLevel} now. It was filled in for level ${pins.castLevel}.` : undefined);
+    ?? (pins?.castLevel !== undefined && (payment.kind === "cast" || payment.kind === "pool") && bound && bound.castLevel !== pins.castLevel
+      ? `This ${payment.kind === "cast" ? "casts" : "is paid"} at level ${bound.castLevel} now. It was filled in for level ${pins.castLevel}.` : undefined);
   const holdMoved = !reviewing && endsHeld && pins?.replaces !== undefined
     && !(holds && pins.replaces ? sameConcentration(holds, pins.replaces) : !holds && !pins.replaces);
   const endsMoved = (row: RowDraft) => Object.values(row.results ?? {}).some(({ ends }) => ends && changedEnds(board, row.target, ends))
@@ -375,7 +388,7 @@ export function useForm(props: FormProps) {
   const further = (pick.kind === "creatureAction" || pick.kind === "creatureSpell") && takes === "action" && oneMultiattack(actor, [scale.name, ...spentOn(board, actor, takes)]);
   const { counter } = scale;
   const empty = counter && spendStatus(board, actor, counter.kind, counter.capacity).spent
-    ? `${options.find(row => sameJson(row.casting, payment.kind === "cast" && payment.casting))?.label ?? "This"}: none left` : undefined;
+    ? `${options.find(row => samePayer(row.payment, payment))?.label ?? "This"}: none left` : undefined;
   /** Only what is told. It is applied on the present turn or goes back. */
   const turn = board.roster && turnOccurrence(board.roster)?.id, sent = reviewing ? proposal.turn : undefined;
   const late = sent && sent.id !== turn ? [

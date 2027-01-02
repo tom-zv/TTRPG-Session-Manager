@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { PcCatalogFeatureValue } from "shared/DTO/pcCatalog/types.js";
-import { FEATURE_USE_LIMITS as LIMITS, printedNeeds, resultsAtOnce, validateFeatureUses, type FeatureUse } from "shared/domain/dnd5e/featureUse.js";
+import { FEATURE_USE_LIMITS as LIMITS, printedNeeds, resultsAtOnce, validateFeatureUses, slotText, type FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import { LiveInput, LiveSelect, LiveSpecField, LiveToggle, RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
 import { RulesEditContext, type RulesEdit } from "../../useRules/RulesEdit.js";
 import { UseRulesFields } from "../../useRules/UseRulesFields.js";
@@ -148,6 +148,7 @@ function UseFields({ use }: { use: FeatureUse }) {
               return typeof each === "object" ? each : { ...value, cost: value.cost?.per && { pool: value.cost.pool, per: withField(value.cost.per, kind, each) } };
             })} /> for each {PER[kind]}</span>
         ))}
+        {use.slot && <span className={styles.hint}>{use.slot.either ? "Or" : cost ? "And" : "Takes"} {slotText(use.slot)}.</span>}
       </Line>}
       <Line label="Concentration">
         <LiveToggle id={`${id}.concentration`} label={`${name} takes concentration`} text="takes concentration" pressed={use.concentration === true}

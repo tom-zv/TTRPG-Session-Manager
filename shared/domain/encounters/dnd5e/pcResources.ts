@@ -911,6 +911,10 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       if (sheet.inventory.items.some(row => row.rules?.feralGuardian && guardianPool(row, play).id === command.poolId)) {
         return conflict("eligibility", "Choose a Polymorph form on Play. The armor recharges at dawn.", "inventory");
       }
+      if (command.kind === "spendPool" && command.also) {
+        const beside = planPool(sheet, { kind: "spendPool", poolId: command.also, amount: 1, expected: command.expected });
+        return "ok" in beside ? beside : planPool({ ...sheet, play: beside.change.play ?? sheet.play }, command);
+      }
       if (command.kind === "spendPool" && command.amount === 1) {
         const die = pcRegainDie(sheet.build, command.poolId);
         if (die === null) return conflict("eligibility", "This use has no matching Psionic Energy Dice.", "build");

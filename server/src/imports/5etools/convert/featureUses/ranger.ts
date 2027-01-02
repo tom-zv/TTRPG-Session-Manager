@@ -2,7 +2,7 @@ import { grantSpeed, speedLimit, cover, ac, allBut, change, defend, extra, impos
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { LastingRules } from "shared/domain/dnd5e/useRules.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { one, spend, type ClassUses } from "./shared.js";
+import { anySlot, one, spend, type ClassUses } from "./shared.js";
 
 // The Ranger's, which the Warcraft Hunter shares. The companions' bodies are the sheet's: here they only take their turn.
 
@@ -55,6 +55,10 @@ const wrath = (key: string, armor: number, frightened: LastingRules, more: Pick<
 });
 
 export const ranger: ClassUses = {
+  "classFeature:primeval awareness|ranger|phb|3|phb": [{
+    key: "awareness", name: "Primeval Awareness", timing: "action", ...anySlot(), steps: [],
+    note: "For 1 minute per slot level you sense whether aberrations, celestials, dragons, elementals, fey, fiends or undead are within 1 mile, or 6 miles in favored terrain. Not where or how many.",
+  }],
   "subclassFeature:ethereal step|ranger|phb|horizon walker|xge|7|xge": [
     spend("ethereal-step", "Ethereal Step", "ethereal-step", "bonus action", "Cast Etherealness until this turn ends. Track your return manually."),
   ],
@@ -83,8 +87,8 @@ export const ranger: ClassUses = {
   "subclassFeature:drake companion|ranger|phb|drakewarden|ftd|3|ftd": [
     command("drake-command", "Command the Drake", "bonus action", "The drake takes an action of its stat block, or another, on its turn.")],
   "subclassFeature:drake's breath|ranger|phb|drakewarden|ftd|11|ftd": [{
-    key: "drake-breath", name: "Drake's Breath", timing: "action", cost: { pool: "drake-s-breath", amount: 1 },
-    note: "A 30-foot cone from you or the drake. After the free use, pay a level 3+ slot on the sheet, choose Already marked here and mark your action separately. Undo here leaves that slot spent.",
+    key: "drake-breath", name: "Drake's Breath", timing: "action", cost: { pool: "drake-s-breath", amount: 1 }, slot: { kind: "slot", level: 3, either: true },
+    note: "A 30-foot cone from you or the drake. A slot pays once the free use is gone.",
     steps: [saves("dex", some, { kind: "damage", damageTypes: ["acid", "cold", "fire", "lightning", "poison"], amount: printed, half: true })],
   }],
 

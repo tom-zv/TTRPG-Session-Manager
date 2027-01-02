@@ -2,7 +2,7 @@ import { speedLimit, ac, allBut, change, defend, impose, manual, minutes, next, 
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { Amount, UseStep } from "shared/domain/dnd5e/useRules.js";
-import { HALF_LEVEL, LEVEL, one, payAgain, spend, type ClassUses } from "./shared.js";
+import { anySlot, HALF_LEVEL, LEVEL, one, payAgain, spend, type ClassUses } from "./shared.js";
 
 const onSelf: UseStep = { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] };
 const gains = (kind: "heal" | "tempHp", amount: Amount | "byHand") => ({ on: "always", kind, amount }) as const;
@@ -23,7 +23,14 @@ const panacea = (amount: "full" | "byHand", conditions: StandardCondition[], not
   steps: [{ targets: one, test: null, results: [{ on: "always", kind: "heal", amount }, { on: "always", kind: "end", conditions }] }],
 });
 
+/** The damage is the table's to lower, before it goes on. */
+const SONG_OF_DEFENSE: FeatureUse[] = [{
+  key: "song-of-defense", name: "Song of Defense", timing: "reaction", ...anySlot(), steps: [], note: "As you take damage in your Bladesong: it is lower by 5 for each level of the slot.",
+}];
+
 export const wizard: ClassUses = {
+  "subclassFeature:song of defense|wizard|phb|bladesinging|tce|10|tce": SONG_OF_DEFENSE,
+  "subclassFeature:song of defense|wizard|xphb|bladesinger|frhof|10|frhof": SONG_OF_DEFENSE,
   "subclassFeature:chronal shift|wizard|phb|chronurgy|egw|2|egw": [
     spend("chronal-shift", "Chronal Shift", "chronal-shift", "reaction", "After seeing the outcome of a check, attack or save by you or someone you see within 30 feet, require a reroll and keep it."),
   ],
@@ -83,6 +90,9 @@ export const wizard: ClassUses = {
   "subclassFeature:death's master|wizard|xphb|necromancer|au|14|au": [{
     key: "bolster", name: "Bolster Undead", timing: "bonus action", cost: { pool: "bolster-undead", amount: 1 }, note: "While you hold your spellbook. Undead that your Necromancy spells made or summoned, within 60 feet.",
     steps: [{ targets: { who: "creatures", count: null, creatureTypes: ["undead"] }, test: null, results: [gains("tempHp", LEVEL)] }],
+  }, {
+    key: "extinguish", name: "Extinguish Undead", timing: "reaction", ...anySlot(5), steps: [],
+    note: "As an Undead you see but do not control drops to 0: d6s equal to half its unspent Hit Dice, rounded up, in Necrotic damage to everyone within 10 feet. Dexterity save for half, or no Reactions as well. One you control costs nothing.",
   }],
   "subclassFeature:grim harvest|wizard|phb|necromancy|phb|2|phb": [{
     key: "grim-harvest", name: "Grim Harvest", limit: "turn", note: "When your spell of level 1 or higher kills, but not for a Construct or an Undead. You regain twice the spell's level, or three times for a Necromancy spell.",

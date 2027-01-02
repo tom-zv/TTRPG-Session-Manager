@@ -7,7 +7,8 @@ import { pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { markCopy } from "shared/domain/encounters/dnd5e/pcRangerMark.js";
 import { castable } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
-import { offeredUses, payerOf, usableRows, type HeldUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
+import { slotText } from "shared/domain/dnd5e/featureUse.js";
+import { counterOf, offeredUses, usableRows, type HeldUse } from "shared/domain/encounters/dnd5e/useAction/bind.js";
 import { spendSeen } from "shared/domain/encounters/dnd5e/combat/turnSpends.js";
 import type { Board } from "../Effects/useEffectPicker.js";
 import { listedCounter, listedSpell, listedSpells, listLabel, sourceNames } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
@@ -21,8 +22,9 @@ interface Entry { pick: UsePick | EffectSuggestion; name: string; detail: string
 
 /** What a use without a time of its own takes: "1 Superiority Die". Nothing where it is free or no counter pays. */
 function costOf(sheet: PcSheet, held: HeldUse): string | undefined {
-  const label = payerOf(sheet, held)?.label, amount = held.use.cost?.amount;
-  return label && amount ? priced(label, amount) : label;
+  const label = counterOf(sheet, held)?.label, { cost, slot } = held.use;
+  const counter = label && cost?.amount ? priced(label, cost.amount) : label;
+  return slot ? [counter, slotText(slot)].filter(Boolean).join(slot.either ? " or " : " and ") : counter;
 }
 const priced = (label: string, amount: number) => `${amount} ${amount === 1 ? label.replace(/\bDice$/, "Die").replace(/\bPoints$/, "Point") : label}`;
 

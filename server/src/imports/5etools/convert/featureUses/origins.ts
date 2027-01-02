@@ -1,7 +1,7 @@
 import { pace, grantSpeed, speedLimit, ac, ANY_DAMAGE, change, extra, grappleEndings, impose, manual, minutes, next, remind } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { one, type ClassUses } from "./shared.js";
+import { anySlot, one, type ClassUses } from "./shared.js";
 
 // Feats and species. A trait that comes at a later character level says so in its note: the species is one card for all of them.
 
@@ -25,6 +25,10 @@ const largeForm: FeatureUse = {
 };
 
 export const origins: ClassUses = {
+  "feat:adept of the white robes|dsotdq": [{
+    key: "protective-ward", name: "Protective Ward", timing: "reaction", ...anySlot(), steps: [],
+    note: "As you or a creature you see within 30 feet takes damage: it is lower by one d6 for each level of the slot, plus the modifier of the feat's spellcasting ability.",
+  }],
   "feat:boon of the night spirit|xphb": [{
     key: "merge", name: "Merge with Shadows", timing: "bonus action", note: "In Dim Light or Darkness.",
     steps: [gives(self, effect)], effect: { duration: manual, ...impose("invisible"), ...remind("Ends right after an action, a Bonus Action or a Reaction.") },

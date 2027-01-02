@@ -26,6 +26,10 @@ export const channel = { timing: "action", cost: { pool: "channel-divinity", amo
 /** Where the price buys the next use itself, its counter stays empty and the form is told that it is paid. */
 export const payAgain = (price: string) => `Once it is used, ${price} can pay for it again: at its counter on the sheet, then choose Already marked.`;
 
+/** One slot of any kind, of this level or higher. */
+export const anySlot = (level = 1) => ({ slot: { kind: "slot", level } }) as const;
+export const pactSlot = { slot: { kind: "pact" } } as const;
+
 /** The table resolves the roll or movement. Only the payment and turn mark go in the history. */
 export const spend = (key: string, name: string, pool: string, timing: FeatureUse["timing"], note: string, amount = 1): FeatureUse =>
   ({ key, name, cost: { pool, amount }, ...(timing && { timing }), note, steps: [] });

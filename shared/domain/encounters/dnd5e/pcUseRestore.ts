@@ -1,4 +1,4 @@
-import type { PcCatalogUseRestore } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogUseRestore, PcSlotPrice } from "shared/DTO/pcCatalog/types.js";
 import { TURN_KINDS, type TurnKind } from "./combat/turnSpends.js";
 import { PC_EFFECT_MARK, type PcBuild, type PcFeature, type PcPoolId, type PcPoolView } from "shared/DTO/pcSheets/types.js";
 import { pcFighterExchange } from "./pcFighterResources.js";
@@ -38,7 +38,7 @@ export function pcUseRestoresOf({ applied = [] }: Pick<PcFeature["source"], "app
 export interface PcExchange {
   /** What the trade is called, where that is not the counter's own name. */
   name?: string;
-  price: { payerId: PcPoolId; amount: number; label: string } | Exclude<PcCatalogUseRestore["price"], { kind: "points" }>;
+  price: { payerId: PcPoolId; amount: number; label: string } | PcSlotPrice;
   /** It pays for the next use itself. The counter stays spent. */
   repeat?: true;
   /** What that use takes of the turn, where no use of its feature says it. */
@@ -75,12 +75,15 @@ export function pcExchange(build: PcBuild, poolId: PcPoolId): PcExchange | undef
   }
 }
 
-/** The counters that can pay, spent ones too, the lowest slot first. A slot kept for certain spells pays for nothing else. */
-export function exchangePayers<Pool extends PcPoolView>({ price }: PcExchange, pools: readonly Pool[]): Pool[] {
-  if ("payerId" in price) return pools.filter(pool => pool.id === price.payerId);
-  return pools.filter(({ kind, slotLevel, slotFor }) => slotLevel !== undefined && !slotFor && (price.kind === "pact" ? kind === "pact"
+/** The slots that can pay, spent ones too, the lowest first. A slot kept for certain spells pays for nothing else. */
+export const slotPayers = <Pool extends PcPoolView>(price: PcSlotPrice, pools: readonly Pool[]): Pool[] =>
+  pools.filter(({ kind, slotLevel, slotFor }) => slotLevel !== undefined && !slotFor && (price.kind === "pact" ? kind === "pact"
     : (kind === "slot" || kind === "pact") && (price.exact ? slotLevel === price.level : slotLevel >= price.level)))
     .sort((a, b) => a.slotLevel! - b.slotLevel!);
+
+/** The counters that can pay, spent ones too. */
+export function exchangePayers<Pool extends PcPoolView>({ price }: PcExchange, pools: readonly Pool[]): Pool[] {
+  return "payerId" in price ? pools.filter(pool => pool.id === price.payerId) : slotPayers(price, pools);
 }
 
 export const exchangeAmount = ({ price }: PcExchange) => "payerId" in price ? price.amount : 1;

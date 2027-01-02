@@ -1,16 +1,17 @@
 import { changedRules, effectiveLevel } from "./spellOptions.js";
 import { activeFeatures, chosenUse, heldUses, type HeldSheet, type HeldUse } from "./heldUses.js";
 export { heldUses, type HeldUse } from "./heldUses.js";
+import { slotPayers } from "../pcUseRestore.js";
 import type { EffectPreset } from "../../../../DTO/effects/types.js";
 import type { PcCastTerms } from "../../../../DTO/pcCatalog/types.js";
-import type { PcCastingPayment, PcFeature, PcInventoryRowId, PcSheet, PcSheetCommand, PcLentSpell, PcPoolId, PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { PcCastingPayment, PcFeature, PcInventoryRowId, PcPoolView, PcSheet, PcSheetCommand, PcLentSpell, PcPoolId, PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import type { ActionUse } from "../../../dnd5e/actionUse.js";
-import { castIssue, needsClassLevel, printedNeeds, type CastFromList, type FeatureUse, type UseCost } from "../../../dnd5e/featureUse.js";
+import { castIssue, needsClassLevel, printedNeeds, slotText, type CastFromList, type FeatureUse, type UseCost } from "../../../dnd5e/featureUse.js";
 import { leftPreset } from "../../../dnd5e/leftEffect.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import { canonicalJson, sameJson } from "../../../sameJson.js";
 import { briefly, castAt } from "../../../dnd5e/spellEffect.js";
-import type { UseResult, UseRules, UseStep, UseTest } from "../../../dnd5e/useRules.js";
+import type { Amount, Growing, UseResult, UseRules, UseStep, UseTest } from "../../../dnd5e/useRules.js";
 import { readActionChecks, readActionFacts, type ActionDamagePart } from "../actionFacts.js";
 import type { ActiveUse, EffectApplication, UseOwner } from "../combat/effectsState.js";
 import { endsWithMore } from "../combat/followUps.js";
@@ -237,15 +238,21 @@ export const extrasOf = (sheet: HeldSheet, main: Pick<HeldUse, "feature" | "use"
 /** The die beside an effect's name: "d8", or in full "2d6+3". */
 const diceText = ({ count, faces, plus }: NonNullable<PcFeaturePrint["dice"]>) => !count ? String(plus) : `${count > 1 || plus ? count : ""}d${faces}${plus > 0 ? `+${plus}` : plus || ""}`;
 
-/** The rules with every number of the card and its holder filled in. A later step keeps those of the use. */
-const withNumbers = ({ steps, effect, note }: FeatureUse, numbers: HolderNumbers): UseRules => ({
+/** What a slot of this level makes of an amount that grows with it. The lowest slot gives the base. */
+function atSlot({ dice, flat, ...amount }: Amount, slot = 1): Amount {
+  const full = ({ base, perLevel = 0, most = Infinity }: Growing) => ({ base: Math.min(most, base + perLevel * (slot - 1)) });
+  return { ...amount, ...(dice && { dice: { sides: dice.sides, ...(dice.orSides && { orSides: dice.orSides }), ...full(dice) } }), ...(flat && { flat: full(flat) }) };
+}
+
+/** The rules with every number of the card, its holder and the slot that pays filled in. A later step keeps those of the use. */
+const withNumbers = ({ steps, effect, note }: FeatureUse, numbers: HolderNumbers, slot?: number): UseRules => ({
   ...(effect && { effect: heldEffect(effect, numbers) }), ...(note !== undefined && { note }),
   steps: steps.map(step => ({ ...step, results: step.results.map(result =>
-    "amount" in result && typeof result.amount === "object" ? { ...result, amount: plainAmount(result.amount, numbers) } : result) })),
+    "amount" in result && typeof result.amount === "object" ? { ...result, amount: plainAmount(atSlot(result.amount, slot), numbers) } : result) })),
 });
 
-/** The counter that pays for a use. A better version is paid as the one that it replaces, whose feature brought the counter. */
-export function payerOf(sheet: PcSheet, { feature, use: { cost, replaces } }: Pick<HeldUse, "feature" | "use">) {
+/** The feature's own counter that a use takes from. A better version is paid as the one that it replaces, whose feature brought the counter. */
+export function counterOf(sheet: PcSheet, { feature, use: { cost, replaces } }: Pick<HeldUse, "feature" | "use">): PcPoolView | undefined {
   if (!cost) return undefined;
   const own = linkedPayer(sheet, feature, cost.pool);
   if (own || replaces === undefined) return own;
@@ -253,8 +260,24 @@ export function payerOf(sheet: PcSheet, { feature, use: { cost, replaces } }: Pi
   return others.every(({ id }) => id === payer.id) ? payer : undefined;
 }
 
+/** What can be named to pay for a use, spent ones too. Where a counter and a slot are both taken that is the slot. */
+export function payersOf(sheet: PcSheet, held: Pick<HeldUse, "feature" | "use">): PcPoolView[] {
+  const { cost, slot } = held.use, counter = counterOf(sheet, held), own = counter ? [counter] : [];
+  if (!slot || cost && !counter) return own;
+  return [...slot.either ? own : [], ...slotPayers(slot, sheet.calculated.pools).filter(({ capacity, current }) => capacity || current)];
+}
+
+/** What stands first: the lowest one that has something left. */
+export function payerOf(sheet: PcSheet, held: Pick<HeldUse, "feature" | "use">): PcPoolView | undefined {
+  const payers = payersOf(sheet, held);
+  return payers.find(pool => pool.unlimited || pool.current > 0) ?? payers.at(0);
+}
+
+/** The counter that goes with the slot, where a use takes both. */
+export const besideSlot = (sheet: PcSheet, held: Pick<HeldUse, "feature" | "use">) => held.use.slot && !held.use.slot.either ? counterOf(sheet, held) : undefined;
+
 /** A use as the sheet and the Compendium have it now, with the numbers of its card, or why it cannot be made. */
-function readUse(sheet: PcSheet, { featureId, use: key, option: read }: Omit<UseExtra, "variant">, options: readonly UsesOption[]) {
+function readUse(sheet: PcSheet, { featureId, use: key, option: read }: Omit<UseExtra, "variant">, options: readonly UsesOption[], payment?: UsePayment) {
   const { build, calculated } = sheet;
   const active = activeFeatures(build);
   const feature = active.find(entry => entry.id === featureId);
@@ -269,7 +292,8 @@ function readUse(sheet: PcSheet, { featureId, use: key, option: read }: Omit<Use
   const number: HolderNumbers["number"] = of => of === "classLevel" ? classLevel : sheetNumber(calculated)(of);
   const shown = use.effect?.shows && print.dice ? ` ${diceText(print.dice)}` : "";
   const owner: UseOwner = { kind: "feature", ...read, key, name: `${use.name}${shown}`, concentration: !!use.concentration };
-  return { ok: true, feature, use, print, needs, owner, rules: withNumbers(use, { dice: print.dice, number, classId: feature.classId }) } as const;
+  const payer = payment?.kind === "pool" && use.slot ? payersOf(sheet, { feature, use }).find(({ id }) => id === payment.poolId) : undefined;
+  return { ok: true, feature, use, print, needs, owner, slotLevel: payer?.slotLevel, rules: withNumbers(use, { dice: print.dice, number, classId: feature.classId }, payer?.slotLevel) } as const;
 }
 
 /** A form already authorized and paid for by the cast. Freeze its rules on this effect for the later steps. */
@@ -308,7 +332,7 @@ function castChosen(sheet: PcSheet, { feature, use }: Pick<HeldUse, "feature" | 
 
 function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseIntent, records: UseRecords): Binding {
   const { options = [] } = records, { payment } = intent, { with: picked = [] } = source;
-  const main = readUse(sheet, source, options);
+  const main = readUse(sheet, source, options, payment);
   if (!main.ok) return main;
   const { use, print, owner } = main;
   if (use.onCast) return refuse(use.onCast === "huntersMark" ? "Choose this form when casting Hunter’s Mark on the encounter sheet." : "Choose this option when casting a spell.");
@@ -336,17 +360,19 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
 
   const marked = "marked" in payment && !!payment.marked;
   let command: PcSheetCommand | null = null, pays: PcPoolId | undefined;
-  if (use.cost) {
-    const pool = payerOf(sheet, main);
-    if (!pool) return refuse(`No counter on the sheet pays for ${use.name}.`);
-    if (payment.kind !== "pool" || payment.poolId !== pool.id) return refuse(`Choose ${pool.label} to pay for this.`);
+  if (use.cost || use.slot) {
+    const payers = payersOf(sheet, main), pool = payment.kind === "pool" ? payers.find(({ id }) => id === payment.poolId) : undefined;
+    if (!payers.length) return refuse(use.slot ? `${sheet.entity.name} has nothing that pays for ${use.name}. It takes ${slotText(use.slot)}.` : `No counter on the sheet pays for ${use.name}.`);
+    if (!pool) return refuse(payers.length > 1 ? `Choose what pays for ${use.name}.` : `Choose ${payers[0].label} to pay for this.`);
+    const beside = besideSlot(sheet, main);
     const resolved = resolveUse(rules, intent);
     pays = pool.id;
-    const { amount } = priceOf(use.cost, resolved.ok ? resolved.steps.filter(({ step }) => step < ownSteps(rules)) : []);
+    const { amount } = main.slotLevel || !use.cost ? { amount: 1 } : priceOf(use.cost, resolved.ok ? resolved.steps.filter(({ step }) => step < ownSteps(rules)) : []);
     if (amount) {
-      const spend = { kind: "spendPool", poolId: pool.id, amount, expected: expected(sheet) } as const;
+      const spend = { kind: "spendPool", poolId: pool.id, amount, ...(beside && { also: beside.id }), expected: expected(sheet) } as const;
+      if (!marked && beside && !beside.unlimited && !beside.current) return refuse(`${sheet.entity.name} has no use of ${beside.label} left.`);
       if (!marked && !pool.unlimited && pool.current < amount) {
-        return refuse(pool.current ? `${use.name} takes ${amount} of ${pool.label}, and ${sheet.entity.name} has ${pool.current}.` : `${sheet.entity.name} has no use of ${pool.label} left.`);
+        return refuse(pool.current ? `${use.name} takes ${amount} of ${pool.label}, and ${sheet.entity.name} has ${pool.current}.` : `${sheet.entity.name} has no ${main.slotLevel ? `level ${main.slotLevel} slot` : `use of ${pool.label}`} left.`);
       }
       const result = chosen ? undefined : askSheet(sheet, spend, marked);
       if (result && !result.ok) return refuse(result.issue.kind === "conflict" ? result.issue.message : "The sheet refuses this use.");
@@ -365,7 +391,7 @@ function bindFeature(sheet: PcSheet, source: Source<"feature">, intent: UseInten
   }
   return { ok: true, use: {
     name: use.name, rules, command, ...numbers, owner, ...(lent && { lent }),
-    level: 0, castLevel: 0, characterLevel: sheet.calculated.level, modifier: 0, concentration: owner.concentration,
+    level: 0, castLevel: main.slotLevel ?? 0, characterLevel: sheet.calculated.level, modifier: 0, concentration: owner.concentration,
     spends: marked ? null : spends, ...(use.endsConcentration && { endsConcentration: true }),
     ...(use.limit && !marked && { limit: use.limitName ?? use.name }), ...(use.cost?.per && { cost: use.cost }),
     ...(chosen && { ...chosen.cast, rules }),

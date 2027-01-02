@@ -1,4 +1,4 @@
-import type { PcCastTerms, PcCatalogBranch } from "../../DTO/pcCatalog/types.js";
+import type { PcCastTerms, PcCatalogBranch, PcSlotPrice } from "../../DTO/pcCatalog/types.js";
 import type { PcTiming } from "../../DTO/pcSheets/types.js";
 import { at, list, object, oneOf, optional, when, whole, type Check } from "../shapeChecks.js";
 import type { WriteValidation } from "../writeValidation.js";
@@ -24,6 +24,8 @@ export interface FeatureUse extends UseRules {
   timing?: Exclude<PcTiming, "other">;
   /** Absent: it costs nothing. An extra never does: the use it goes with pays. */
   cost?: UseCost;
+  /** A spell slot that it takes: beside `cost`, or with `either` in place of it, as its holder chooses. Never for an extra or a cast. */
+  slot?: PcSlotPrice & { either?: true };
   /** Once per turn, whoever's turn it is. */
   limit?: "turn";
   /** What the turn allows once, where several uses share it. Absent: the use itself. */
@@ -87,7 +89,7 @@ const plus: Check = (value, path) => {
   return named.flatMap((of, index) => when(named.indexOf(of) === index, at(path, index), "Name each number once."));
 };
 
-const { fields, fit, fitExtra } = rulesFormat({ growing: {}, amount: { printed: optional(oneOf(true)), plus: optional(plus), atLeast: optional(oneOf(1)), minimumTotal: optional(oneOf(1)) }, effect: { shows: optional(oneOf("printed")) }, variantRules: {} });
+const { fields, fit, fitExtra } = rulesFormat({ growing: { perLevel: optional(whole(1, FEATURE_USE_LIMITS.amount)), most: optional(whole(1, FEATURE_USE_LIMITS.amount)) }, amount: { printed: optional(oneOf(true)), plus: optional(plus), atLeast: optional(oneOf(1)), minimumTotal: optional(oneOf(1)) }, effect: { shows: optional(oneOf("printed")) }, variantRules: {} });
 
 export const useKey: Check = (value, path) => when(typeof value === "string" && value.length <= FEATURE_USE_LIMITS.key && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value), path, "Expected a key of lower-case words joined by hyphens.");
 export const useText = (max: number): Check => (value, path) => when(typeof value === "string" && value !== "" && value.length <= max && value === value.trim(), path, `Expected a trimmed text of 1 to ${max} characters.`);
@@ -105,6 +107,34 @@ const price = whole(1, FEATURE_USE_LIMITS.amount);
 const cost = object({ pool: useText(FEATURE_USE_LIMITS.key), amount: optional(price), per: optional(object({ hp: optional(price), condition: optional(price), level: optional(price) })) },
   (value, path) => when((value.amount === undefined) !== (value.per === undefined), path, "Expected one price: an amount, or so much for each thing.")
     .concat(when(value.per === undefined || Object.keys(value.per as object).length > 0, at(path, "per"), "Say what it costs for each.")));
+const slot = object({ kind: oneOf("pact", "slot"), level: optional(whole(1, 9)), exact: optional(oneOf(true)), either: optional(oneOf(true)) },
+  (value, path) => when(value.kind === "slot" ? value.level !== undefined : value.level === undefined && value.exact === undefined, path, "A slot has a level. One of Pact Magic is named by that alone."));
+/** A slot is one for the whole use, whatever the use does. */
+const slotFits: Check = (value, path) => {
+  const use = value as unknown as FeatureUse, { slot: paid, cost: counter } = use, here = at(path, "slot");
+  return !paid ? [] : [
+    ...when(!paid.either || !!counter, at(here, "either"), "Without a counter there is nothing to choose between."),
+    ...when(!counter?.per, here, "A slot goes with a fixed price."),
+    ...(["with", "casts", "onCast"] as const).flatMap(field => when(use[field] === undefined, at(path, field), "This takes no slot of its own.")),
+  ];
+};
+
+/** Only a use that is paid with a slot has a slot level to grow with, and a number of targets never does. */
+const grows: Check = (value, path) => {
+  const { steps, slot: paid } = value as unknown as FeatureUse;
+  return steps.flatMap(({ targets, results }, step) => {
+    const here = at(at(path, "steps"), step);
+    return [...when(targets.who !== "creatures" || !targets.count || targets.count.perLevel === undefined && targets.count.most === undefined, at(at(here, "targets"), "count"), "The number of targets does not grow."),
+      ...results.flatMap((result, place) => {
+        if (!("amount" in result) || typeof result.amount !== "object") return [];
+        return (["dice", "flat"] as const).flatMap(part => {
+          const row = (result.amount as Amount)[part], where = at(at(at(at(at(here, "results"), place), "amount"), part), "perLevel");
+          return [...when(!!paid && !paid.either || row?.perLevel === undefined, where, "Only what a slot always pays for grows with its level."),
+            ...when(row?.most === undefined || row.perLevel !== undefined, where, "Only what grows has a most.")];
+        });
+      })];
+  });
+};
 
 /** What is done as the use is made, and so what its price can follow from. */
 export const resultsAtOnce = ({ steps }: Pick<FeatureUse, "steps">) => steps.flatMap(({ when: moments, results }) => moments && !moments.includes("cast") ? [] : results);
@@ -150,9 +180,9 @@ const use = object({
   key: useKey, name: useText(FEATURE_USE_LIMITS.name), timing: optional(oneOf("action", "bonus action", "reaction")),
   requiresFeature: optional(useText(FEATURE_USE_LIMITS.name)), requiresBook: optional(useText(FEATURE_USE_LIMITS.name)),
   onCast: optional(onCast), branch: optional(object({ groupId: useKey, alternativeId: useKey })),
-  cost: optional(cost), limit: optional(oneOf("turn")), limitName: optional(useText(FEATURE_USE_LIMITS.name)), replaces: optional(useKey), with: optional(useKey),
+  cost: optional(cost), slot: optional(slot), limit: optional(oneOf("turn")), limitName: optional(useText(FEATURE_USE_LIMITS.name)), replaces: optional(useKey), with: optional(useKey),
   concentration: optional(oneOf(true)), endsConcentration: optional(oneOf(true)), casts: optional(casts), ...fields,
-}, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...pricedContent(value, path),
+}, (value, path) => [...(value.with === undefined ? fit : fitExtra)(value, path), ...amountsFit(value, path), ...slotFits(value, path), ...grows(value, path), ...pricedContent(value, path),
   ...typeof value.onCast !== "object" ? [] : [
     ...when(!(value.steps as UseRules["steps"]).length, at(path, "steps"), "The spell says what happens."),
     ...["timing", "with", "effect", "concentration", "endsConcentration"].flatMap(field => when(value[field] === undefined, at(path, field), "The cast says this.")),
@@ -174,11 +204,14 @@ export function validateFeatureUses(input: unknown, path = ""): WriteValidation<
   return issues.length > 0 ? { ok: false, issues } : { ok: true, value: input as FeatureUse[] };
 }
 
+/** "a Pact Magic slot", "a level 3+ spell slot" */
+export const slotText = (price: PcSlotPrice) => price.kind === "pact" ? "a Pact Magic slot" : price.level === 1 && !price.exact ? "a spell slot" : `a level ${price.level}${price.exact ? "" : "+"} spell slot`;
+
 /** What a use costs, how often it can be made and which other it belongs to, in a few words. */
-export function termsOfUse({ onCast: choice, cost, limit, concentration, with: main, replaces, requiresFeature, requiresBook, casts: cast }: FeatureUse): string[] {
+export function termsOfUse({ onCast: choice, cost, slot, limit, concentration, with: main, replaces, requiresFeature, requiresBook, casts: cast }: FeatureUse): string[] {
   const words = (key: string) => key.replaceAll("-", " ");
   const each = [cost?.per?.level && `${cost.per.level} per spell level (at least one)`, cost?.per?.hp && `${cost.per.hp} for each Hit Point`, cost?.per?.condition && `${cost.per.condition} for each condition`].filter(Boolean).join(", ");
-  return [...typeof choice === "object" ? [`When casting ${choice.spells?.join(" or ") ?? "a spell"}`] : [], ...cost ? [`${each || cost.amount} of ${words(cost.pool)}`] : [], ...limit ? ["once per turn"] : [], ...concentration ? ["Concentration"] : [],
+  return [...typeof choice === "object" ? [`When casting ${choice.spells?.join(" or ") ?? "a spell"}`] : [], ...cost || slot ? [[cost && `${each || cost.amount} of ${words(cost.pool)}`, slot && slotText(slot)].filter(Boolean).join(slot?.either ? " or " : " and ")] : [], ...limit ? ["once per turn"] : [], ...concentration ? ["Concentration"] : [],
     ...cast ? [`casts a spell of its class up to level ${cast.upTo}${cast.noReaction ? ", no Reaction" : ""}${cast.also ? `, or ${cast.also.join(", ")}` : ""}`] : [],
     ...requiresFeature ? [`requires ${requiresFeature}${requiresBook ? ` (${requiresBook})` : ""}`] : [],
     ...main === undefined ? [] : [`goes with ${words(main)}`], ...replaces === undefined ? [] : [`replaces ${words(replaces)}`]];

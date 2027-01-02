@@ -1,7 +1,7 @@
 import { change, defend, extra, minutes, remind, WEAPON_DAMAGE, grantSpeed } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { UseStep } from "shared/domain/dnd5e/useRules.js";
-import { LEVEL, one, spend, type ClassUses } from "./shared.js";
+import { anySlot, LEVEL, one, spend, type ClassUses } from "./shared.js";
 
 type DruidEffect = NonNullable<FeatureUse["effect"]>;
 const wildShape = (amount: number) => ({ cost: { pool: "wild-shape", amount } });
@@ -56,6 +56,10 @@ const totem = (key: string, name: string, text: string, steps: UseStep[], note =
 });
 
 export const druid: ClassUses = {
+  "subclassFeature:combat wild shape|druid|phb|moon|phb|2|phb": [{
+    key: "mend", name: "Combat Wild Shape: heal", timing: "bonus action", ...anySlot(), note: "While in Wild Shape.",
+    steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 1, sides: 8, perLevel: 1 } } }] }],
+  }],
   "subclassFeature:moonlight step|druid|xphb|moon|xphb|10|xphb": [
     spend("moonlight-step", "Moonlight Step", "moonlight-step", "bonus action", "Teleport up to 30 feet to an empty space you see. Gain Advantage on your next attack roll this turn."),
   ],

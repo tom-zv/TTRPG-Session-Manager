@@ -54,6 +54,26 @@ test("a feature stands among the spells, rolls what its card shows and is paid f
     payment: { kind: "pool", poolId: "breath" }, rows: [{ step: 0, target: copy(PC) }], totals: [{ step: 0, result: 0, amount: 12 }] });
 });
 
+test("a use that takes a spell slot starts at the lowest, and its dice follow the slot chosen", async () => {
+  table.sheet = trained([{ key: "smite", name: "Smite", slot: { kind: "slot", level: 1 }, limit: "turn", effect: { duration: { kind: "manual" }, conditions: [{ name: "prone" }] },
+    steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: null, results: [
+      { on: "always", kind: "damage", damageTypes: ["force"], amount: { dice: { base: 2, sides: 8, perLevel: 1 } } },
+      { on: "always", kind: "effect", if: "it is Huge or smaller" }] }] }]);
+  const { user } = open("phone");
+  const form = await useSpell(user, "Smite");
+  const payers = form.getByRole("combobox", { name: "Pay with" });
+  expect(within(payers).getAllByRole("option").map(row => row.textContent)).toEqual(["Level 1 slot · 4 left", "Level 2 slot · 3 left", "Level 3 slot · 3 left", "Level 4 slot · 1 left"]);
+  expect(form.getByText(/2d8/)).toBeVisible();
+  await user.selectOptions(payers, form.getByRole("option", { name: /Level 3 slot/ }));
+  expect(form.getByText(/4d8/)).toBeVisible();
+  await choose(user, form, "Goblin");
+  await type(user, form.getByRole("textbox", { name: "Force damage" }), "18");
+  await user.click(form.getByRole("button", { name: /Apply|Send to GM/ }));
+  await waitFor(() => expect(table.commands.length + used().length).toBe(1));
+  const [sent] = table.commands as Extract<(typeof table.commands)[number], { kind: "send" }>[];
+  expect(sent?.intent ?? used()[0].intent).toMatchObject({ source: { kind: "feature", use: "smite" }, payment: { kind: "pool", poolId: "slot:3" }, totals: [{ amount: 18 }] });
+});
+
 test("a rolled die for Armor Class is one field, which may stay empty", async () => {
   table.sheet = trained([{ key: "step", name: "Footwork", steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" }, changes: [{ kind: "add", to: "ac", amount: { ask: "the d6" } }] } }]);

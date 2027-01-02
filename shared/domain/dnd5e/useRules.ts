@@ -101,6 +101,8 @@ export interface AddedNumber {
 export interface Growing {
   base: number;
   perLevel?: number;
+  /** A feature's that is paid with a slot, whose `base` is for a level 1 slot: the most it grows to. */
+  most?: number;
 }
 
 /** What stays on a creature. Whether it takes concentration is the owner's to say. */

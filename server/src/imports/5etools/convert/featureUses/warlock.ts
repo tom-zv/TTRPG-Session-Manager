@@ -1,7 +1,7 @@
 import { pace, grantSpeed, speedLimit, ANY_DAMAGE, change, defend, extra, impose, manual, minutes, next, remind, WEAPON_DAMAGE } from "../effectRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import { effect, gives, saves, self, some } from "./martial.js";
-import { bond, HALF_LEVEL, LEVEL, one, spend, type ClassUses } from "./shared.js";
+import { bond, HALF_LEVEL, LEVEL, one, pactSlot, spend, type ClassUses } from "./shared.js";
 
 const STEP = "As you cast Misty Step. One Step of the Fey each time.";
 const LEFT = `${STEP} Whoever is within 5 feet of the space you left`;
@@ -31,8 +31,8 @@ const vengeance = (note: string, riser: typeof self): FeatureUse[] => [{
 }];
 
 const SMITE: FeatureUse[] = [{
-  key: "smite", name: "Eldritch Smite", limit: "turn", note: "On a hit with your pact weapon, for a Pact Magic slot: 1d8 Force damage and 1d8 for each slot level go into the attack. A Huge or smaller target can fall as well.",
-  steps: [gives(one, effect)], effect: { duration: manual, ...impose("prone") },
+  key: "smite", name: "Eldritch Smite", limit: "turn", ...pactSlot, note: "On a hit with your pact weapon. A Critical Hit doubles the dice.",
+  steps: [gives(one, { kind: "damage", damageTypes: ["force"], amount: { dice: { base: 2, sides: 8, perLevel: 1 } } }, { kind: "effect", if: "you choose to and it is Huge or smaller" })], effect: { duration: manual, ...impose("prone") },
 }];
 
 /** Two conditions of the same effect, one of them chosen. */
@@ -204,8 +204,8 @@ export const warlock: ClassUses = {
   }],
 
   "subclassFeature:vestige recovery|warlock|xphb|vestige|au|10|au": [{
-    key: "vestige", name: "Vestige Recovery", timing: "reaction", cost: { pool: "vestige-recovery", amount: 1 },
-    note: "As your vestige would drop to 0 HP. It teleports up to 30 feet. Take the Pact Magic slot off the sheet.",
+    key: "vestige", name: "Vestige Recovery", timing: "reaction", cost: { pool: "vestige-recovery", amount: 1 }, ...pactSlot,
+    note: "As your vestige would drop to 0 HP. It teleports up to 30 feet.",
     steps: [gives(one, { kind: "heal", amount: "full" })],
   }],
 

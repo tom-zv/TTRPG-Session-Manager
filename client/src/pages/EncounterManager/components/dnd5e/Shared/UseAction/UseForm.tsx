@@ -7,13 +7,12 @@ import { spendLabel, TURN_KINDS } from "shared/domain/encounters/dnd5e/combat/tu
 import { NUMBER_NAMES } from "shared/domain/encounters/dnd5e/useAction/creatureSpells.js";
 import { isUnchosen, variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import type { UsePayment } from "shared/domain/encounters/dnd5e/useAction/types.js";
-import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
 import { titleCase } from "../Effects/effectText.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { AddedResults } from "./AddedResults.js";
 import { InDrawer, Panel } from "./Panel.js";
-import { useForm, type Form, type FormProps } from "./formState.js";
+import { samePayer, useForm, type Form, type FormProps } from "./formState.js";
 import { UseStep } from "./UseStep.js";
 import s from "./UseAction.module.css";
 
@@ -23,12 +22,12 @@ function Payment({ form }: { form: Form }) {
   if (pick.kind === "laterStep") return <><strong>{momentName(pick.moment, form.owner?.kind)}</strong><span className={s.hint}>No {form.owner && form.owner.kind !== "spell" ? "use" : "slot"} is spent.</span></>;
   if (payment.kind === "none" && pick.kind !== "spell" || payment.kind === "item" && !form.itemPrice) return null;
   const sheet = pick.kind === "spell" || payment.kind === "pool";
-  const index = payment.kind === "cast" ? options.findIndex(option => sameJson(option.casting, payment.casting)) : -1;
+  const index = options.findIndex(option => samePayer(option.payment, payment));
   const option = options.at(index < 0 ? options.length : index);
   const pool = payment.kind === "pool" ? form.sheet?.calculated.pools.find(row => row.id === payment.poolId) : undefined;
   const marked = "marked" in payment && !!payment.marked;
-  const label = ({ label: name, castLevel, casting, current }: Form["options"][number]) =>
-    [casting.kind === "slot" ? `Level ${castLevel} slot` : name, current !== undefined && `${current} left`].filter(Boolean).join(" · ");
+  const label = ({ label: name, castLevel, payment: by, current }: Form["options"][number]) =>
+    [by.kind === "cast" && by.casting.kind === "slot" ? `Level ${castLevel} slot` : name, current !== undefined && `${current} left`].filter(Boolean).join(" · ");
   const { command } = scale;
   const several = command?.kind === "spendPool" && command.amount > 1 ? `${command.amount} of ` : "";
   const told = option ? label(option) : payment.kind === "item" ? form.itemPrice?.text : pool ? `${several}${pool.label} · ${pool.current} left` : reviewing && scale.castLevel ? `Level ${scale.castLevel}` : sheet ? "No way to pay on the sheet" : "No way to pay on the stat block";
@@ -38,7 +37,7 @@ function Payment({ form }: { form: Form }) {
   const choosing = !reviewing && options.length > 1;
   return <>
     {choosing ? <label>Pay with
-      <select aria-label="Pay with" value={String(index)} onChange={event => pay({ kind: "cast", casting: options[Number(event.target.value)].casting, ...payment.kind === "cast" && { artificer: payment.artificer } })}>
+      <select aria-label="Pay with" value={String(index)} onChange={event => { const next = options[Number(event.target.value)].payment; pay(payment.kind === "cast" && next.kind === "cast" ? { ...next, artificer: payment.artificer } : next); }}>
         {index < 0 && <option value="-1" disabled>Choose…</option>}
         {options.map((row, at) => <option key={at} value={at}>{label(row)}</option>)}
       </select></label> : <strong>{told}</strong>}

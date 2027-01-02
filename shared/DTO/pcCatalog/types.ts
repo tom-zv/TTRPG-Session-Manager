@@ -439,11 +439,14 @@ export interface PcCatalogSlotConversion {
 }
 
 /** What gives one use of a spent counter back, or pays for one more use of it. */
+/** One spell slot of this level or higher (`exact`: of this level alone), or one Pact Magic slot and no other. */
+export type PcSlotPrice = { kind: "slot"; level: number; exact?: true } | { kind: "pact" };
+
 export interface PcCatalogUseRestore {
   /** The counter, a resource of this feature or of the class it follows. */
   resourceKey: string;
-  /** One spell slot of this level or higher (`exact`: of this level alone), one Pact Magic slot and no other, or points of the same class. */
-  price: { kind: "slot"; level: number; exact?: true } | { kind: "pact" } | { kind: "points"; resourceKey: string; amount: number };
+  /** A slot, or points of the same class. */
+  price: PcSlotPrice | { kind: "points"; resourceKey: string; amount: number };
   /** Printed as a payment to use it again: the counter stays spent, and the time of that use is taken with it. */
   again?: true;
   /** With `again`: what that use takes of the turn, where no use of the feature says it. */

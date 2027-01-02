@@ -2,7 +2,7 @@ import { rollBonus, allBut, change, defend, grappleEndings, impose, manual, minu
 import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { FeatureUse } from "shared/domain/dnd5e/featureUse.js";
 import type { Amount, UseAbility, UseResult, UseStep, UseTargets } from "shared/domain/dnd5e/useRules.js";
-import { channel, HALF_LEVEL, one, payAgain, type ClassUses } from "./shared.js";
+import { anySlot, channel, HALF_LEVEL, one, payAgain, type ClassUses } from "./shared.js";
 
 type Effect = NonNullable<FeatureUse["effect"]>;
 
@@ -67,6 +67,11 @@ const inspiring = (price: Pick<FeatureUse, "timing" | "cost">, note: string): Fe
 const LEGEND = "Advantage on Charisma checks. A Reaction rerolls a save you failed. Once on each of your turns a missed weapon attack hits.";
 
 export const paladin: ClassUses = {
+  "classFeature:divine smite|paladin|phb|2|phb": [{
+    key: "smite", name: "Divine Smite", ...anySlot(), note: "On a hit with a melee weapon attack. A Critical Hit doubles the dice.",
+    steps: [always(one, { on: "always", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 2, sides: 8, perLevel: 1, most: 5 } } },
+      { on: "always", if: "it is a Fiend or an Undead", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 1, sides: 8 } } })],
+  }],
   "classFeature:lay on hands|paladin|xphb|1|xphb": [layOnHands("touch", "bonus action", ["poisoned"])],
   "classFeature:restoring touch|paladin|xphb|14|xphb": [layOnHands("touch-14", "bonus action",
     ["poisoned", "blinded", "charmed", "deafened", "frightened", "paralyzed", "stunned"], { replaces: "touch" })],

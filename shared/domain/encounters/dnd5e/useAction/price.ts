@@ -10,7 +10,7 @@ export interface UsePrice {
   conditions: StandardCondition[];
 }
 
-/** The one place that works out a price. `steps` are those of the use itself, as they were filled in. */
+/** The one place that works out a price, but for a slot, which is always one. `steps` are those of the use itself, as they were filled in. */
 export function priceOf({ amount, per = {} }: UseCost, steps: readonly ResolvedStep[], level = 0): UsePrice {
   const rows = steps.flatMap(step => step.rows);
   const hp = per.hp ? rows.reduce((sum, { heal }) => sum + (typeof heal === "number" ? heal : 0), 0) : 0;
