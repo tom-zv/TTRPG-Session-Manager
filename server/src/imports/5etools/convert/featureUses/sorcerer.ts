@@ -131,7 +131,14 @@ const OLD_SURGE: FeatureUse[] = [
 /** Only the revised printings change a cast. A legacy option keeps its own instructions and price. */
 const metamagic = (name: string, price: number | "level", note: string, action?: "bonus action" | "twin" | "extend" | "transmute" | "heightened" | "careful"): FeatureUse[] => [{
   key: name.toLowerCase(), name: name + " Spell", steps: [], note,
-  onCast: { group: "metamagic", ...((name === "Empowered" || name === "Seeking") && { beside: true }), ...(action === "bonus action" ? { takes: action } : action && { change: action }) },
+  onCast: {
+    group: "metamagic",
+    ...((name === "Empowered" || name === "Seeking") && { beside: true }),
+    ...(name === "Empowered" && { rollsDamage: true }),
+    ...(name === "Seeking" && { spellAttack: true }),
+    ...(name === "Distant" && { notSelf: true }),
+    ...(action === "bonus action" ? { takes: action } : action && { change: action }),
+  },
   cost: { pool: "sorcery-points", ...price === "level" ? { per: { level: 1 } } : { amount: price } },
   ...(action === "bonus action" && { limit: "turn" }),
 }];

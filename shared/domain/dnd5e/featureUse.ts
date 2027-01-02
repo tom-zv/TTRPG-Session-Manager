@@ -56,6 +56,12 @@ export interface CastOption {
   minLevel?: number;
   /** The spell makes no attack roll and forces no saving throw. */
   noAttackOrSave?: true;
+  /** The spell rolls damage dice. */
+  rollsDamage?: true;
+  /** The spell makes a spell attack roll. */
+  spellAttack?: true;
+  /** The spell's range is not Self. */
+  notSelf?: true;
   /** Only spells cast from the class that holds this feature. */
   ownClass?: true;
   group?: "metamagic";
@@ -191,6 +197,9 @@ const castOption = object({
   slot: optional(oneOf(true)),
   minLevel: optional(whole(1, 9)),
   noAttackOrSave: optional(oneOf(true)),
+  rollsDamage: optional(oneOf(true)),
+  spellAttack: optional(oneOf(true)),
+  notSelf: optional(oneOf(true)),
   ownClass: optional(oneOf(true)),
   group: optional(oneOf("metamagic")),
   change: optional(oneOf("twin", "level", "extend", "transmute", "secondTarget", "heightened", "careful", "sculpt")),

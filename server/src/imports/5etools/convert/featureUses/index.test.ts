@@ -368,8 +368,15 @@ test.each(["careful", "distant", "empowered", "extended", "heightened", "quicken
       const amount = name === "heightened" ? book === "xphb" ? 2 : 3 : name === "quickened" || name === "seeking" && book === "tce" ? 2 : 1;
       expect(use.cost).toEqual({ pool: "sorcery-points", ...name === "twinned" && book === "phb" ? { per: { level: 1 } } : { amount } });
       const change = new Map([["transmuted", "transmute"], ["extended", "extend"], ["twinned", "twin"], ["heightened", "heightened"], ["careful", "careful"]]).get(name);
-      expect(use.onCast).toEqual({ group: "metamagic", ...((name === "empowered" || name === "seeking") && { beside: true }),
-        ...(book === "xphb" && name === "quickened" && { takes: "bonus action" }), ...(book === "xphb" && change && { change }) });
+      expect(use.onCast).toEqual({
+        group: "metamagic",
+        ...((name === "empowered" || name === "seeking") && { beside: true }),
+        ...(name === "empowered" && { rollsDamage: true }),
+        ...(name === "seeking" && { spellAttack: true }),
+        ...(name === "distant" && { notSelf: true }),
+        ...(book === "xphb" && name === "quickened" && { takes: "bonus action" }),
+        ...(book === "xphb" && change && { change }),
+      });
       expect(use.note).toBeTruthy();
     }
   });

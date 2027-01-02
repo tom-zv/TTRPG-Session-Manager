@@ -130,7 +130,7 @@ type CastPopoverProps = {
 export function CastPopover(props: CastPopoverProps) {
   const { sheet } = usePcSheetAdapter();
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === props.sourceId && entry.id === props.spellId);
-  return spell?.spellId && castOptionsOf(sheet, spell, spell.level).some(row => row.rule.change || row.rule.school || row.rule.noAttackOrSave)
+  return spell?.spellId && castOptionsOf(sheet, spell, spell.level).some(row => row.rule.change || row.rule.school || row.rule.noAttackOrSave || row.rule.rollsDamage || row.rule.spellAttack || row.rule.notSelf)
     ? <WithSpell {...props} id={spell.spellId} /> : <CastChoicesPanel {...props} />;
 }
 

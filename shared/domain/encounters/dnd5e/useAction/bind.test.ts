@@ -729,3 +729,37 @@ test("Wizard cast options check school, slot, tests, level and class list in one
     source: { kind: "spell", sourceId: copy.sourceId, entryId: copy.id, spell: { id: hold.id, revision: 1 }, with: [{ featureId: wizFeat, option: wizOpt, use: "split" }] },
   }), { spell: hold })).toMatchObject({ ok: false, message: /Split Enchantment takes 1/ });
 });
+
+test("Empowered, Seeking and Distant hide only where the spell is known to gain nothing", () => {
+  const choice = (use: string, rule: CastOption) => ({ pick: { use }, name: use, amount: 1, payers: [], rule }) as unknown as CastChoice;
+  const all = [
+    choice("empowered", { group: "metamagic", beside: true, rollsDamage: true }),
+    choice("seeking", { group: "metamagic", beside: true, spellAttack: true }),
+    choice("distant", { group: "metamagic", notSelf: true }),
+  ];
+  const base: Spell = { id: 40, revision: 1, name: "Spell", source: "XPHB", origin: "imported", level: 1, school: "evocation", ritual: false, concentration: false,
+    castingTime: "1 action", castingUnit: "action", range: "60 feet", components: { v: true, s: true, m: false }, materialConsumed: false, duration: "Instantaneous",
+    description: "", classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], locallyEdited: false, cast: { steps: [] } };
+  const offered = (spell: Spell | null) => spellOptions(all, spell, spell?.level ?? 1, { quick: true }).map(row => row.pick.use);
+  const mageArmor: Spell = { ...base, name: "Mage Armor", range: "Touch" };
+  const mistyStep: Spell = { ...base, name: "Misty Step", range: "Self" };
+  const cone: Spell = { ...base, name: "Burning Hands", range: "Self (15-foot cone)", damageTypes: ["fire"], saves: ["dex"],
+    cast: { steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" }, results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], half: true, amount: { dice: { base: 3, sides: 6 } } }] }] } };
+  const fireball: Spell = { ...cone, name: "Fireball", range: "150 feet" };
+  const agathys: Spell = { ...base, name: "Armor of Agathys", range: "Self", damageTypes: ["cold"],
+    cast: { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["cold"], amount: { flat: { base: 5 } } }] }] } };
+  const fireBolt: Spell = { ...base, name: "Fire Bolt", range: "120 feet", attack: "ranged", damageTypes: ["fire"],
+    cast: { steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: { kind: "attack", reach: "ranged" }, results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], amount: { dice: { base: 1, sides: 10 } } }] }] } };
+  const bareHomebrew: Spell = { ...base, name: "Custom", source: "homebrew", origin: "homebrew", range: "" };
+  const modeledHomebrew: Spell = { ...bareHomebrew, range: "Self", cast: { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 1, sides: 8 } } }] }] } };
+
+  expect(offered(mageArmor)).toEqual(["distant"]);
+  expect(offered(mistyStep)).toEqual([]);
+  expect(offered(cone)).toEqual(["empowered"]);
+  expect(offered(fireball)).toEqual(["empowered", "distant"]);
+  expect(offered(agathys)).toEqual([]);
+  expect(offered(fireBolt)).toEqual(["empowered", "seeking", "distant"]);
+  expect(offered(null)).toEqual(["empowered", "seeking", "distant"]);
+  expect(offered(bareHomebrew)).toEqual(["empowered", "seeking", "distant"]);
+  expect(offered(modeledHomebrew)).toEqual([]);
+});

@@ -2,7 +2,7 @@ import type { PcCastTerms } from "../../../../DTO/pcCatalog/types.js";
 import type { EffectDuration } from "../../../../DTO/effects/types.js";
 import { TRANSMUTABLE, type PcCastingPayment, type PcCastOption, type PcClassId, type PcSpellView } from "../../../../DTO/pcSheets/types.js";
 import type { CastOption } from "../../../dnd5e/featureUse.js";
-import type { Spell } from "../../../dnd5e/spell.js";
+import { HOMEBREW_SPELL_SOURCE, type Spell } from "../../../dnd5e/spell.js";
 import { castAt } from "../../../dnd5e/spellEffect.js";
 import type { LastingRules, UseRules } from "../../../dnd5e/useRules.js";
 import { variantsOf, type WholeRules } from "./resolve.js";
@@ -26,6 +26,25 @@ function hasAttackOrSave(printed: Spell, rules: UseRules | null | undefined) {
   return !!printed.attack || !!printed.saves.length
     || !!rules?.steps.some(step => step.test?.kind === "attack" || step.test?.kind === "save")
     || !!rules?.effect?.saves?.length || !!rules?.effect?.variants?.some(part => part.rules.saves?.length);
+}
+
+const bareHomebrew = (printed: Spell, rules: UseRules | null | undefined) =>
+  (printed.origin === "homebrew" || printed.source === HOMEBREW_SPELL_SOURCE) && !rules?.steps.length;
+
+/** True only when the loaded spell is known to roll no damage dice (unlinked or unmodeled homebrew stays offered). */
+function lacksDamageRoll(printed: Spell, rules: UseRules | null | undefined) {
+  const stepDamage = rules?.steps.flatMap(step => step.results.filter(result => result.kind === "damage")) ?? [];
+  if (stepDamage.some(result => typeof result.amount !== "object" || !!result.amount.dice)) return false;
+  const effectDamage = [rules?.effect, ...rules?.effect?.variants?.map(part => part.rules) ?? []].some(part =>
+    part?.changes?.some(change => change.kind === "add" && change.to === "damage"));
+  if (effectDamage) return false;
+  return !(!stepDamage.length && (printed.damageTypes.length > 0 || bareHomebrew(printed, rules)));
+}
+
+/** True only when the loaded spell is known to make no spell attack roll. */
+function lacksSpellAttack(printed: Spell, rules: UseRules | null | undefined) {
+  if (printed.attack || rules?.steps.some(step => step.test?.kind === "attack")) return false;
+  return !(bareHomebrew(printed, rules) && !printed.saves.length);
 }
 
 /** Which row mark a cast option's change controls, if any. */
@@ -58,7 +77,7 @@ export interface SpellOptionContext {
   brief?: PcCastTerms["brief"];
   quick: boolean;
   payment?: PcCastingPayment;
-  spell?: Pick<PcSpellView, "name" | "level" | "magic">;
+  spell?: Pick<PcSpellView, "name" | "level" | "magic" | "details">;
   classId?: PcClassId;
 }
 
@@ -83,6 +102,7 @@ export function spellOptions(choices: CastChoice[], printed: Spell | null | unde
   const spellName = printed?.name ?? spell?.name;
   const school = (printed?.school ?? spell?.magic?.school)?.toLowerCase();
   const baseLevel = printed?.level ?? spell?.level ?? level;
+  const range = (printed?.range ?? spell?.details?.range ?? "").trim();
   return choices.flatMap((choice): CastChoice[] => {
     const { rule } = choice;
     if (rule.spells && (!spellName || !rule.spells.some(name => name.toLowerCase() === spellName.toLowerCase()))) return [];
@@ -91,6 +111,9 @@ export function spellOptions(choices: CastChoice[], printed: Spell | null | unde
     if (rule.slot && payment?.kind !== "slot") return [];
     if (rule.minLevel !== undefined && baseLevel < rule.minLevel) return [];
     if (rule.noAttackOrSave && (printed ? hasAttackOrSave(printed, rules) : !spell?.magic || !!spell.magic.attack || !!spell.magic.save)) return [];
+    if (rule.rollsDamage && printed && lacksDamageRoll(printed, rules)) return [];
+    if (rule.spellAttack && printed && lacksSpellAttack(printed, rules)) return [];
+    if (rule.notSelf && /^self\b/i.test(range)) return [];
     switch (rule.change) {
       case "careful":
       case "sculpt":
