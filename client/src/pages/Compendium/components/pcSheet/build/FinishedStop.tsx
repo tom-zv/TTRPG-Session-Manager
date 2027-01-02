@@ -50,7 +50,7 @@ import {
 import { ClassPicks, HeldPicks, StopPicksContext } from "./heldPicks.js";
 import { levelSummaryGains } from "./levelGains.js";
 import { asiFeatId, decisionsOn, type AnsweredChoice, type BuildStatus, type BuildStop, type OpenDecision } from "./buildStatus.js";
-import { isPcExchangeableSpell } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { isPcExchangeableSpell, isPcTrainingPick } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import styles from "./FinishedStop.module.css";
 
 type Finished = Extract<BuildStop, { kind: "recorded" }>;
@@ -226,13 +226,15 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     const { optionId, featureId, choice } = answer;
     // A spell picked from a list is exchanged here too. A pick from the spells already known gives no copy.
     const spell = choice !== undefined && isPcExchangeableSpell(choice);
+    // So is training that a feature or feat picked. A class's own skills are its first level's, beside its other proficiencies.
+    const training = featureId !== undefined && choice !== undefined && isPcTrainingPick(choice);
     // A weapon mastery award is changed in place like a linked pick (design §5): the rebuild path, no rest dialog.
     // So is the answer the class's casting follows (a Spellcaster Sidekick's role): the book picks it once, and a
     // wrong pick is put right here without losing the spells. A printed feature or its replacement is one saved answer
     // the player can change, too.
     const casts = choice && isPcBranchChoice(choice.key) && entry?.rules?.spellcasting?.abilityBranches
       ?.some(({ branch }) => `${PC_BRANCH_CHOICE}${branch.groupId}` === choice.key);
-    if (!optionId || !choice || (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog" && !casts && !answer.pair && !spell && !isPcMasteryChoice(choice))) return [];
+    if (!optionId || !choice || (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog" && !casts && !answer.pair && !spell && !training && !isPcMasteryChoice(choice))) return [];
     // A feature's or feat's answers are on the feature itself, edited as the Features tab edits them.
     const feature = previous.features.find(held => held.id === featureId);
     const item: AcquireItem | undefined = featureId !== undefined

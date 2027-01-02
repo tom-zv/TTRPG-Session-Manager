@@ -776,3 +776,45 @@ describe("a saved pick of training the character lacked", () => {
     expect(requested(swap(religious(saved)))).toEqual([]);
   });
 });
+
+// A pick that raises a skill to Expertise (Blessings of Knowledge) made its own Expertise, so once saved that is no reason to ask again.
+describe("a saved pick that gave Expertise", () => {
+  const value = (key: string, label: string) => ({ category: "skill" as const, value: `skill:${key}`, label, rank: "expertise" as const });
+  const [arcana, history, religion] = [value("arcana", "Arcana"), value("history", "History"), value("religion", "Religion")];
+  const option: PcCatalogOptionDetail = {
+    id: 1972, kind: "subclassFeature", name: "Blessings", source: "HB", origin: "imported", sections: [{ text: "Two skills." }], references: [], metadata: {}, level: 3,
+    choices: [{ kind: "skill", key: "skill-1", label: "Choose skills with Expertise", count: 2, values: [arcana, history, religion] }],
+  };
+  const featureId = "feature-blessings" as PcFeatureId;
+  const empty: PcBuild = atLevel(3, { features: [...build.features, {
+    id: featureId, name: option.name, category: "subclass", classId: runeguardClass, acquiredAtLevel: 3, paragraphs: [], choices: [], source: { name: option.name, catalogId: option.id },
+  }] });
+  const options = { options: new Map([...catalog.options, [option.id, option]]), failed: new Set<number>() };
+  const picked = (...chosen: (typeof arcana)[]) => [{ key: "skill-1", selections: chosen.map(pick => ({ key: pick.value, label: pick.label })) }];
+  const opened = (subject: PcBuild) => {
+    const { decisions, answered } = openDecisions(subject, runeguardTamsin.entity, options);
+    return { open: decisions.filter(row => "source" in row && row.source === option.name), answered: answered.filter(row => row.source === option.name) };
+  };
+  const change = (subject: PcBuild, ...chosen: (typeof arcana)[]) => previewAcquire(
+    { build: subject, entity: runeguardTamsin.entity, previous: subject }, [{ optionId: option.id, featureId, classId: runeguardClass, editing: true }],
+    { ticks: {}, choices: { [`${option.id}@${runeguardClass}@${featureId}`]: { "skill-1": { picks: picked(...chosen)[0].selections, dirty: true } } } }, options);
+  const take = (subject: PcBuild, ...chosen: (typeof arcana)[]) =>
+    acquireAsServer(subject, runeguardTamsin.entity, change(subject, ...chosen).requests, options.options);
+
+  test("is answered on its level with the chosen skills, and one of them can be changed", () => {
+    expect(opened(empty)).toMatchObject({ open: [{ stop: "level:3" }], answered: [] });
+    const saved = take(empty, arcana, history);
+    expect(saved.skills).toMatchObject({ arcana: { rank: "expertise" }, history: { rank: "expertise" } });
+    expect(opened(saved)).toMatchObject({ open: [], answered: [{ stop: "level:3", values: ["Arcana", "History"], featureId }] });
+
+    const next = change(saved, arcana, religion);
+    expect(next.invalid).toBe(false);
+    expect(next.requests.flatMap(request => request.keys)).toEqual([`${option.id}:skill:choice.skill-1.skill:religion`, `${option.id}:skill:choice.skill-1.skill:religion.expertise`]);
+  });
+
+  test("a new pick of a skill that is at Expertise already still counts for nothing", () => {
+    const expert: PcBuild = { ...empty, skills: { ...empty.skills, religion: { rank: "expertise" } } };
+    const saved = take(expert, arcana, history);
+    expect(change(saved, arcana, religion).requests.flatMap(request => request.keys)).toEqual([]);
+  });
+});

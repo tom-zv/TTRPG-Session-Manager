@@ -480,7 +480,10 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
      * A typed value's pick, by one rule for skill and proficiency choices (design §2, 02-R7, R11): only a real eligible
      * answer counts, judged before this answer with what the plan gave earlier, and compared by its stable key, never its
      * label. An answer already taken made its own value held, so only a new one is judged on what the character holds.
+     * In the client's preview a saved pick at Expertise gave that Expertise itself, also beside a pick that changes.
      */
+    const kept = (pick: PcFeatureChoiceSelection) => context.saved?.some(answer => answer.key === choice.key
+      && answer.selections.some(entry => entry.key === pick.key));
     const takeTyped = (pick: PcFeatureChoiceSelection, value: PcCatalogValue, typed: { category: PcTrainingCategory; key: string }) => {
       const identity = pcTrainingIdentity(typed.category, typed.key);
       const judged = !context.answered && !replayed;
@@ -488,7 +491,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       if (judged && value.eligibility === "untrained" && has) return false;
       // Expertise on a value the character lacks gives the proficiency first (design §2), unless it must be held already.
       if (value.eligibility === "proficient" && !has) return false;
-      if (judged && value.rank === "expertise" && pcHoldsExpertise(build, typed.category, typed.key)) return false;
+      if (judged && value.rank === "expertise" && !kept(pick) && pcHoldsExpertise(build, typed.category, typed.key)) return false;
       if (primary) {
         // A substitute is a different value than its primary, untrained, and fills one slot.
         if (identity === pcFixedIdentity(primary) || (judged && has) || substitutes.has(identity)) return false;

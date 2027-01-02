@@ -100,6 +100,10 @@ export const PC_PICKED_CHOICES = new Set<PcCatalogChoice["kind"]>(["skill", "pro
 /** A spell picked from a list, whose copy the answer gave: an exchange releases it and links the new one to the same grant. */
 export const isPcExchangeableSpell = (choice: PcCatalogChoice) => choice.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-");
 
+/** Training picked from a list, which the answer alone gave. A substitute hangs on what it replaces, and a mastery is no training. */
+export const isPcTrainingPick = (choice: PcCatalogChoice) => (choice.kind === "skill" || choice.kind === "proficiency" && !choice.substituteFor)
+  && !isPcMasteryChoice(choice);
+
 /**
  * Old fixed spells an owner holds that a newer catalog revision turned into single-pick spell choices:
  * - `spell.` marks without a choice matching `startsAs` choices (TCE Aberrant Mind and Clockwork Soul), and

@@ -6,7 +6,7 @@ import { pcManualClassPool } from "shared/domain/encounters/dnd5e/pcAcquire/pool
 import { isPcPrintedPairQuestion, PC_BRANCH_CHOICE, pcChoiceDefinition } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import type { PcOwedPart } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcAcquireChoices } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
-import { isPcExchangeableSpell, PC_PICKED_CHOICES, pcAnswerFills, pcFeatureChoiceAnswered, pcHeldPicks } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { isPcExchangeableSpell, isPcTrainingPick, PC_PICKED_CHOICES, pcAnswerFills, pcFeatureChoiceAnswered, pcHeldPicks } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTypedAnswer } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { asiFeatId, pcAvailableLevel, pcKeptFirstMaximum, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
@@ -637,14 +637,14 @@ export function openDecisions(
           ...(feature.classId !== undefined ? { classId: feature.classId } : {}) });
       }
     }
-    // A spell a feature or feat taken at a level picked is changed on that level, as a subclass's is.
+    // A spell or training that a feature or feat taken at a level picked is changed on that level, as a subclass's spell is.
     if (feature && !fromOrigin) {
       const classId = featureClass(build, feature);
       const asked = pcAcquireChoices(option, { build, classId: feature.classId, featureId: feature.id, characterLevel: total, options: catalog.options, selections: feature.choices });
       for (const choice of asked) {
         const stored = feature.choices.find(entry => entry.key === choice.key);
         const stop = featureStop(feature);
-        if (!stored || stop === "origin" || !isPcExchangeableSpell(choice) || reviewKeys.has(choice.key)
+        if (!stored || stop === "origin" || !(isPcExchangeableSpell(choice) || isPcTrainingPick(choice)) || reviewKeys.has(choice.key)
           || !pcFeatureChoiceAnswered(build, option, feature, choice)) continue;
         answered.push({ key: `${stop}:answered:${feature.id}:${choice.key}`, stop, label: choice.label, source: feature.name,
           values: stored.selections.map(selection => selection.label), optionId: option.id, featureId: feature.id, choice,
