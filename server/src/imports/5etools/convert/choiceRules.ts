@@ -1,4 +1,5 @@
 import type { SPELL_SCHOOLS } from "shared/domain/dnd5e/spell.js";
+import { PC_MYSTIC_ARCANUM_KEYS, pcMysticArcanumKey } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import type { PcCatalogImportRow } from "./pc-catalog-converter.js";
 
 /**
@@ -33,7 +34,7 @@ type Rule = Allowance & { on: string };
 const rule = (on: string, text: string, feature?: string): Rule => ({ on, text, ...(feature ? { feature } : {}) });
 const invocations = (name: string) => rule("EI",
   `When you gain ${name} level, you can replace one invocation with another you qualify for. Not one that another of yours requires.`);
-const mysticArcanum = [6, 7, 8, 9].map(level => rule(`mystic-arcanum-${level}`,
+const mysticArcanum = PC_MYSTIC_ARCANUM_KEYS.map(key => rule(key,
   "When you gain a Warlock level, you can replace one Mystic Arcanum spell with another Warlock spell of the same level."));
 /** XPHB p. 157 (and its WoW copy): each Mystic Arcanum slot can be exchanged for another Warlock spell of the same level. */
 const EXCHANGEABLE_MYSTIC_ARCANUM: ReadonlySet<string> = new Set(["class:warlock|xphb", "class:warlock|wow"]);
@@ -204,9 +205,10 @@ export function applyChoiceRules({ key, level: rowLevel, content }: PcCatalogImp
     const unlocks = content.metadata.spellcasting.fixedUnlocks;
     (content.metadata.spellGroups ??= []).push({ id: "mystic-arcanum", label: "Mystic Arcanum" });
     for (const { level, spellLevel, count } of unlocks) {
+      const arcanumKey = pcMysticArcanumKey(spellLevel);
       content.choices.push({
         kind: "spell",
-        key: `mystic-arcanum-${spellLevel}`,
+        key: arcanumKey,
         label: `Mystic Arcanum · Level ${spellLevel} spell`,
         count,
         level,
@@ -215,7 +217,7 @@ export function applyChoiceRules({ key, level: rowLevel, content }: PcCatalogImp
           groupId: "mystic-arcanum",
           levelBasis: "classLevel",
           withSlot: false,
-          terms: { kind: "limited", per: "group", bucketId: `mystic-arcanum-${spellLevel}`, recovery: "long", capacity: { kind: "fixed", uses: 1 } },
+          terms: { kind: "limited", per: "group", bucketId: arcanumKey, recovery: "long", capacity: { kind: "fixed", uses: 1 } },
         },
         filter: { levels: [spellLevel], classList: true },
       });

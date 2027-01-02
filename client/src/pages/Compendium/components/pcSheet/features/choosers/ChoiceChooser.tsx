@@ -75,7 +75,7 @@ export type ChoiceChooserProps = {
   owner?: {
     references: PcCatalogOptionDetail["references"]; metadata?: PcCatalogOptionDetail["metadata"]; choices?: PcCatalogChoice[]; spellPairs?: PcCatalogOptionDetail["spellPairs"];
     /** A school's book picks (design §6) and `classList` choices read the owning class's spell list. */
-    id?: number; kind?: PcCatalogOptionDetail["kind"]; source?: string; parent?: PcCatalogOptionDetail["parent"];
+    id?: number; kind?: PcCatalogOptionDetail["kind"]; source?: string; parent?: PcCatalogOptionDetail["parent"]; placement?: PcCatalogOptionDetail["placement"];
   };
   /** The class this choice is made for, where two classes can hold the same subclass. */
   classId?: PcClassId;
@@ -152,10 +152,12 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
   const catalog = usePcCatalogAdapter();
   const stopPicks = useContext(StopSpellPicksContext);
   const companion = definition.key === "branch.primal-companion" && owner?.source === "XPHB";
-  // Both the companion and a school’s book picks can come from a borrowed subclass.
+  // Both the companion, a school’s book picks and a non-class `classList` choice read the owning class.
   const holder = companion ? build?.classes.find(entry => entry.id === classId)
     : isPcBookChoice(definition) ? build?.classes.find(entry => owner?.id !== undefined
-      && entry.subclass?.catalogId === owner.id && (classId === undefined || entry.id === classId)) : undefined;
+      && entry.subclass?.catalogId === owner.id && (classId === undefined || entry.id === classId))
+    : definition.kind === "spell" && definition.filter.classList && owner?.kind !== "class"
+      ? build?.classes.find(entry => entry.id === classId) : undefined;
   const holderId = holder?.origin.catalogId;
   const holderClass = (catalog?.useDetails ?? noDetails)(holderId === undefined ? [] : [holderId]).options.get(holderId ?? -1);
   const printing = companion && (holder?.origin.applied?.find(mark => mark.startsWith(RANGER_MARK))
@@ -262,8 +264,10 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
         ...build ? pcSpellbookIds(build, caster) : [],
         ...caster && stopPicks.bookOf === caster.id ? stopPicks.ordinary : [],
       ]) : undefined;
-      const classListId = definition.filter.classList
-        ? (owner?.kind === "class" ? owner.id : build?.classes.find(entry => entry.id === classId)?.origin.catalogId)
+      const classHidden = definition.filter.classList
+        && (owner?.kind === "class" ? owner.placement?.hidden === true : holderClass?.placement?.hidden === true);
+      const classListId = definition.filter.classList && !classHidden
+        ? (owner?.kind === "class" ? owner.id : holderId)
         : undefined;
       const chooser = (listed?: ReadonlySet<number>) => (
         <SpellChooser

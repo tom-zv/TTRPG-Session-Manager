@@ -30,7 +30,7 @@ import { pcOtherGrants, sameBackground, withoutPcBackgroundCustom } from "./pcAc
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory, pcPickLabelIdentity } from "./pcTraining.js";
 import { pcClassPreparations } from "./pcClassPreparations.js";
 import { volumePage, wizardVolumeBuild, wizardVolumePlay } from "./pcWizard/volumes.js";
-import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.js";
+import { isPcMysticArcanumChoiceMark, pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.js";
 import { poolClasses, poolClassUses } from "./pcClassRules.js";
 import { deathKnight } from "./pcPaladin/traits.js";
 import { asiFeatId, asiFeatLevel, PC_OUTSIDE_PREFIX, pcLevelsCoveredBy, pcTotalLevel, pcUncoveredLevels } from "./pcLevels.js";
@@ -1805,7 +1805,7 @@ function settle(draft: Draft): ChangePlan {
     const lost = new Set(recorded.filter(record => !draft.build.levels?.some(next => next.level === record.level && next.classId === record.classId))
       .flatMap(record => record.spells));
     const marked = pcSpellMarks(before.classes.find(entry => entry.id === source.classId)?.origin)
-      .some(mark => mark.line === "fixed" || mark.line === "level" || Boolean(mark.choice));
+      .some(mark => mark.line === "fixed" || mark.line === "level" || isPcMysticArcanumChoiceMark(mark.choice));
     const spells = marked ? source.spells : source.spells.filter(spell => spell.spellId === undefined || !lost.has(spell.spellId));
     if (!source.featureId && goneWith(source.origin.catalogId, source.classId)) {
       if (!classList || spells.length === 0) return [];

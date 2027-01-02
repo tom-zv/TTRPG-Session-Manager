@@ -100,6 +100,15 @@ export function pcSpellKey(...parts: unknown[]): string {
   return hash.toString(36);
 }
 
+/** The four Mystic Arcanum choice and bucket keys (spell levels 6–9), shared by the converter and Undo marking. */
+export const PC_MYSTIC_ARCANUM_LEVELS = [6, 7, 8, 9] as const;
+export const pcMysticArcanumKey = (spellLevel: number): string => `mystic-arcanum-${spellLevel}`;
+export const PC_MYSTIC_ARCANUM_KEYS: readonly string[] = PC_MYSTIC_ARCANUM_LEVELS.map(pcMysticArcanumKey);
+const MYSTIC_ARCANUM_MARK_KEYS: ReadonlySet<string> = new Set(PC_MYSTIC_ARCANUM_KEYS.map(key => pcSpellKey(key)));
+
+/** Whether a parsed `pcSpellMarks` entry carries one of the four Mystic Arcanum choice keys. */
+export const isPcMysticArcanumChoiceMark = (choice: string): boolean => MYSTIC_ARCANUM_MARK_KEYS.has(choice);
+
 export const PC_SPELL_MARK = "spell.";
 // Only a class-level award needs to survive redaction to calculate eligibility. It contains
 // the local spell ID and class level alone, with no catalog, branch or choice identity.

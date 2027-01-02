@@ -1160,5 +1160,28 @@ describe("a spell choice's filters", () => {
       expect(await offered()).toEqual(["Fel Conduit"]);
       expect(calls.spellSearches.some(search => search.listOptionId === wowWarlock.id)).toBe(true);
     });
+
+    test("P8B-R6: a hidden owning class offers no exchange to the GM and never discloses hidden status", async () => {
+      const hiddenWarlock = catalogOption({
+        ...xphbWarlock,
+        placement: { campaignId: 1, hidden: true },
+      });
+      const build = { spellSources: [], classes: [
+        { id: "c-warlock" as PcClassId, level: 11, hitDie: 8, origin: { name: "Warlock", catalogId: hiddenWarlock.id }, rules: { spellcasting: { progression: "pact" } } },
+      ] } as unknown as PcBuild;
+      const { calls } = renderChooser(arcanumChoice, {
+        owner: hiddenWarlock, classId: "c-warlock" as PcClassId, build,
+        answers: [{ key: "mystic-arcanum-6", selections: [{ key: "pick-1", label: "Soul Anchor", spellId: 601 }] }],
+        catalog: {
+          gm: true,
+          spells: [listedWithoutTag, taggedNotListed],
+          spellLists: { [hiddenWarlock.id]: [601] },
+        },
+      });
+      expect(screen.getByText("No spell list is available for this class.")).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(calls.spellSearches).toEqual([]);
+      expect(document.body.textContent ?? "").not.toMatch(/hidden/i);
+    });
   });
 });

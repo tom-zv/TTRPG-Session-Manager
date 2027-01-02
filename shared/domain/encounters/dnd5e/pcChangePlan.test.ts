@@ -3334,3 +3334,42 @@ test("P8B-R2: Undo of level 11 after adopting a Mystic Arcanum leaves a hand-add
   expect(undo.build.spellSources[0].spells).toEqual([manual]);
   expect(undo.removes.filter(row => row.what === "spell")).toMatchObject([{ id: adopted.id }]);
 });
+
+test("P8B-R5: Undo of an older Bard's level 11 still drops its level spell when level 10 holds unrelated class choice marks", () => {
+  const BD = "bard" as PcClassId;
+  const bard = option(951, "class", "Bard", {
+    source: "PHB",
+    metadata: {
+      hitDie: { count: 1, faces: 8 },
+      spellcasting: { ability: "cha", progression: "full", preparation: "known" },
+    },
+    choices: [
+      { kind: "spell", key: "magical-secrets-10-1", label: "Magical Secrets 1", count: 1, level: 10, mode: "known", filter: { levels: [1, 2, 3, 4, 5] } },
+      { kind: "spell", key: "magical-secrets-10-2", label: "Magical Secrets 2", count: 1, level: 10, mode: "known", filter: { levels: [1, 2, 3, 4, 5] } },
+    ],
+  });
+  const fireball = { id: "bard-fireball" as PcSpellId, name: "Fireball", spellId: 301, level: 3, availability: "learned" as const };
+  const bless = { id: "bard-bless" as PcSpellId, name: "Bless", spellId: 101, level: 1, availability: "learned" as const };
+  const trueSeeing = { id: "bard-true-seeing" as PcSpellId, name: "True Seeing", spellId: 601, level: 6, availability: "learned" as const };
+  const origin = {
+    ...pcBuildOrigin(bard),
+    choices: [
+      { key: "magical-secrets-10-1", selections: [{ key: "pick-1", label: "Fireball", spellId: 301 }] },
+      { key: "magical-secrets-10-2", selections: [{ key: "pick-2", label: "Bless", spellId: 101 }] },
+    ],
+    // Only the two level-10 class choice marks; no fixed or level mark on the class origin.
+    applied: [
+      pcSpellMark(fireball.id, "bard", 10, "classLevel", "magical-secrets-10-1"),
+      pcSpellMark(bless.id, "bard", 10, "classLevel", "magical-secrets-10-2"),
+    ],
+  };
+  const levels: PcLevelRecord[] = Array.from({ length: 11 }, (_, index) => ({
+    level: index + 1, classId: BD, hp: { method: "average", value: 5 }, spells: index + 1 === 11 ? [601] : [],
+  }));
+  const build = withClasses([{ id: BD, origin, level: 11, hitDie: 8 }], {
+    levels,
+    spellSources: [{ id: "bard-src" as PcSpellSourceId, classId: BD, origin: pcCatalogOrigin(bard), spells: [fireball, bless, trueSeeing] }],
+  });
+  const undo = plan({ build, entity: ENTITY, play: initialPcPlayState() }, { kind: "removeLevels", fromLevel: 11 }, new Map([[bard.id, bard]]));
+  expect(undo.build.spellSources[0].spells).toEqual([fireball, bless]);
+});
