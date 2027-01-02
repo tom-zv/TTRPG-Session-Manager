@@ -129,7 +129,7 @@ const earlierPlace = (node: AcquireNode, choice: PcCatalogChoice, fromOrigin: bo
 function levelledBuild(build: PcBuild, state: LevelUpState): PcBuild {
   if (state.newClass) {
     const { id, origin, hitDie } = state.newClass;
-    const added: PcClass = { id, origin, ...(state.newClass.hero && { subclass: state.subclass }), level: 1, hitDie: hitDie ?? 8, ...(origin.catalogId === undefined ? { rules: state.classRules?.[id] ?? {} } : {}) };
+    const added: PcClass = { id, origin, ...(state.subclass ? { subclass: state.subclass } : {}), level: 1, hitDie: hitDie ?? 8, ...(origin.catalogId === undefined ? { rules: state.classRules?.[id] ?? {} } : {}) };
     // The first class is the starting class (a stale id on a build without classes is replaced).
     const startingClassId = build.classes.length === 0 ? id : build.startingClassId ?? build.classes[0].id;
     return { ...build, classes: [...build.classes, added], startingClassId };
@@ -267,7 +267,12 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
 
   // A subclass is offered once the class reaches the level its subclasses start at: the class says so
   // (a progression row that grants it, or its entry level); otherwise the lowest level among its subclasses.
-  const parentId = chosen?.subclass === undefined ? chosen?.origin.catalogId : undefined;
+  // A new class whose subclasses start at level 1 (PHB Sorcerer, Cleric, Warlock, Mystic) asks on level 1 too.
+  const subclassClass = hero ? undefined
+    : state.newClass ? { origin: state.newClass.origin, nextLevel: 1, held: false }
+    : chosen && chosen.subclass === undefined ? { origin: chosen.origin, nextLevel: chosen.level + 1, held: true }
+    : undefined;
+  const parentId = subclassClass?.origin.catalogId;
   const classDetail = (catalog?.useDetails ?? noDetails)(parentId === undefined ? [] : [parentId]).options.get(parentId ?? -1);
   const legacyHero = chosen && !chosen.subclass && holdsDemonHunter(chosen, classDetail);
   const declared = classDetail && pcSubclassLevel(classDetail.references, classDetail.metadata.subclassEntryLevel);
@@ -275,8 +280,9 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const lowestRow = subclasses?.data?.rows.reduce<number | undefined>((low, row) =>
     row.level === undefined ? low : Math.min(low ?? row.level, row.level), undefined);
   const subclassAt = declared ?? lowestRow;
-  const offersSubclass = chosen !== undefined && chosen.subclass === undefined && (!legacyHero || parentId !== undefined)
-    && (state.showSubclass === true || parentId === undefined || (subclassAt !== undefined && chosen.level + 1 >= subclassAt));
+  const offersSubclass = subclassClass !== undefined && (!legacyHero || parentId !== undefined)
+    && ((subclassClass.held && (state.showSubclass === true || parentId === undefined))
+      || (subclassAt !== undefined && subclassClass.nextLevel >= subclassAt));
   const openChoices = preview.nodes.flatMap(node => node.choices.map(choice => ({ node, choice })));
   /** Each open choice with its decision key (§3.8), when the plan has an open line for it. */
   const choiceRows = openChoices.map(({ node, choice }) => {
@@ -513,10 +519,10 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     <PcOptionPicker
       isOpen={picker !== null}
       presentation={inPlace ? "inline" : "modal"}
-      title={outsidePicker ? `Pick another ${outsidePicker.kind === "feat" ? "feat" : "option"}: ${outsidePicker.label}` : picker === "feat" ? "Choose a feat" : picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Take this level in another class"}
-      filter={outsidePicker ? { kind: outsidePicker.kind === "feat" ? "feat" : undefined } : picker === "feat" ? { kind: "feat" } : picker === "subclass" ? { kind: "subclass", parentId: chosen?.origin.catalogId } : { kind: "class" }}
+      title={outsidePicker ? `Pick another ${outsidePicker.kind === "feat" ? "feat" : "option"}: ${outsidePicker.label}` : picker === "feat" ? "Choose a feat" : picker === "subclass" ? `Choose ${subclassClass?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Take this level in another class"}
+      filter={outsidePicker ? { kind: outsidePicker.kind === "feat" ? "feat" : undefined } : picker === "feat" ? { kind: "feat" } : picker === "subclass" ? { kind: "subclass", parentId: subclassClass?.origin.catalogId } : { kind: "class" }}
       excludeIds={picker === "class" ? heldCatalogIds : undefined}
-      prerequisites={picker === "class" ? (firstLevel ? undefined : classPrerequisites) : picker === "subclass" ? { unmet: speciesShort, paladinLevel: chosen && chosen.level + 1 } : undefined}
+      prerequisites={picker === "class" ? (firstLevel ? undefined : classPrerequisites) : picker === "subclass" ? { unmet: speciesShort, paladinLevel: subclassClass?.nextLevel } : undefined}
       // Independent additions are judged on the pending build; class and subclass browsing stay unassigned.
       assignment={outsidePicker || picker === "feat" ? eligibilityDraft(preview.build, undefined,
         outsidePicker ? [outsideFeatureId(outsidePicker.outside)] : levelFeat ? [levelFeat.id] : []) : undefined}
@@ -772,7 +778,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
 
   if (offersSubclass) decisions.push({
     key: "subclass",
-    label: oath.trial ? "Oath trial" : chosen ? `Subclass · arrives at ${chosen.origin.name} ${chosen.level + 1}` : "Subclass",
+    label: oath.trial ? "Oath trial" : subclassClass ? `Subclass · arrives at ${subclassClass.origin.name} ${subclassAt ?? subclassClass.nextLevel}` : "Subclass",
     state: state.subclass ? "done" : "open",
     answer: state.subclass?.name ?? "Not chosen",
     ...oath.inProgress,
@@ -817,7 +823,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     return (!describeAnswer(choice, node.drafts[choice.key]).done || node.errors[choice.key]) && !(decision && state.outside?.[decision]);
   }).length;
   // The foot counts only what stays open after Confirm (p4a-R2): a subclass shown early or of a typed class does not.
-  const subclassDue = parentId !== undefined && chosen !== undefined && subclassAt !== undefined && chosen.level + 1 >= subclassAt;
+  const subclassDue = parentId !== undefined && subclassClass !== undefined && subclassAt !== undefined && subclassClass.nextLevel >= subclassAt;
   // A Spells row not chosen in full stays open too, as its row says (p4-U5).
   const spellsBlank = spellAsk !== undefined && !classSpellsAnswer(spellAsk, spellsTaken).done;
   const blank = (offersSubclass && subclassDue && !state.subclass && !oath.trial ? 1 : 0) + (ready && asi && !levelFeat ? 1 : 0) + (ready ? unanswered : 0) + (spellsBlank ? 1 : 0);

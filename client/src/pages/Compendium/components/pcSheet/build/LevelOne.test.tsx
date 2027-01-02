@@ -7,8 +7,8 @@ import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
-import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { boundNeris, newPc, reprojectSheet } from "../testSupport/fixtures.js";
+import { catalogOption, createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { boundNeris, newPc, reprojectSheet, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
@@ -353,4 +353,83 @@ test.each([
   }
   await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
   expect(recorder.saves[0].build.armor.selectedId).toBe(choice === "default" || armor === "first" ? "formula:monk" : undefined);
+});
+
+describe("SL-W4: a class whose subclass starts at level 1", () => {
+  const sorc = catalogOption({
+    id: 980, kind: "class", name: "Sorcerer", source: "PHB", origin: "imported",
+    metadata: { hitDie: { count: 1, faces: 6 }, savingThrows: ["con", "cha"], subclassEntryLevel: 1 },
+  });
+  const lunarFeature = catalogOption({ id: 982, kind: "subclassFeature", name: "Moon Gift", source: "DSotDQ", origin: "imported", level: 1 });
+  const lunar = catalogOption({
+    id: 981, kind: "subclass", name: "Lunar Sorcery", source: "DSotDQ", origin: "imported", level: 1,
+    parent: { id: sorc.id, kind: "class", name: sorc.name, source: sorc.source, origin: sorc.origin },
+    references: [{ relation: "progression", option: lunarFeature, level: 1 }],
+  });
+
+  test("offers the subclass on Level 1, labels it at level 1, and saves class and subclass together", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderLevelOne(classless(10), [sorc, lunar, lunarFeature, runeguard, runeSight]);
+    const stop = await openLevelOne(user, "Start at Origin");
+    await user.click(stop.getByRole("button", { name: "Choose a class…" }));
+    const classPicker = within(await stop.findByRole("region", { name: "Choose a class" }));
+    await user.click(await classPicker.findByRole("option", { name: /^Sorcerer\b/ }));
+    await user.click(await classPicker.findByRole("button", { name: "Select Sorcerer" }));
+
+    const row = await stop.findByRole("listitem", { name: "Subclass · arrives at Sorcerer 1" });
+    await user.click(within(row).getByRole("button", { name: "Choose…" }));
+    const subPicker = within(await stop.findByRole("region", { name: "Choose Sorcerer subclass" }));
+    await user.click(await subPicker.findByRole("option", { name: /^Lunar Sorcery\b/ }));
+    await user.click(await subPicker.findByRole("button", { name: "Select Lunar Sorcery" }));
+
+    await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.build.classes[0]).toMatchObject({
+      level: 1,
+      origin: expect.objectContaining({ name: "Sorcerer", catalogId: sorc.id }),
+      subclass: expect.objectContaining({ name: "Lunar Sorcery", catalogId: lunar.id }),
+    });
+    expect(save.acquire?.map(request => request.optionId)).toEqual(expect.arrayContaining([sorc.id, lunar.id]));
+  });
+
+  test("an existing level-1 Sorcerer without a subclass advancing to level 2 still labels the subclass as arriving at level 1", async () => {
+    const user = userEvent.setup();
+    const base = classless(8);
+    const classId = "sorc-1" as typeof base.build.classes[number]["id"];
+    const sheet = withGrantedLevel(reprojectSheet(base, {
+      build: {
+        ...base.build,
+        startingClassId: classId,
+        classes: [{ id: classId, origin: { name: "Sorcerer", catalogId: sorc.id, book: "PHB" }, level: 1, hitDie: 6 }],
+        levels: [{ level: 1, classId, hp: { method: "max", value: 6 }, spells: [] }],
+      },
+    }), 2);
+    renderLevelOne(sheet, [sorc, lunar, lunarFeature]);
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 2" }));
+    expect(await stop.findByRole("listitem", { name: "Subclass · arrives at Sorcerer 1" })).toBeVisible();
+  });
+
+  test("multiclassing into a level-1 subclass class offers the subclass on that stop", async () => {
+    const user = userEvent.setup();
+    const base = classless(12);
+    const rgId = "rg-1" as typeof base.build.classes[number]["id"];
+    const sheet = withGrantedLevel(reprojectSheet(base, {
+      build: {
+        ...base.build,
+        startingClassId: rgId,
+        classes: [{ id: rgId, origin: { name: "Runeguard", catalogId: runeguard.id }, level: 1, hitDie: 12 }],
+        levels: [{ level: 1, classId: rgId, hp: { method: "max", value: 12 }, spells: [] }],
+      },
+    }), 2);
+    renderLevelOne(sheet, [runeguard, runeSight, sorc, lunar, lunarFeature]);
+    await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 2" }));
+    await user.click(stop.getByRole("button", { name: "Change class…" }));
+    const classPicker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
+    await user.click(await classPicker.findByRole("option", { name: /^Sorcerer\b/ }));
+    await user.click(await classPicker.findByRole("button", { name: "Select Sorcerer" }));
+    expect(await stop.findByRole("listitem", { name: "Subclass · arrives at Sorcerer 1" })).toBeVisible();
+  });
 });
