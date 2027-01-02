@@ -29,10 +29,7 @@ type Switch = Exclude<keyof WizardCasting, "classId" | "restore" | "shape">;
 const switches: Record<Switch, string> = {
   createWard: "Create Arcane Ward",
   overchannel: "Overchannel · maximum damage this turn",
-  split: "Split Enchantment · effective level +1",
-  empower: "Empowered Transmutation · effective level +1",
   splinter: "Splintered Summons · two spirits with half HP",
-  thralls: "Undead Thralls · effective level +1",
   bead: "Arcane Abeyance · store for one hour",
   fastRitual: "Awakened Spellbook · no extra ritual time",
   fromMind: "Cast from Manifest Mind",
@@ -52,7 +49,6 @@ function SpellNotes({ sheet, entry, spell, choices }: Pick<Props, "sheet" | "spe
     {illusion && /^minor illusion$/i.test(spell.name) && <p>Bonus Action · sound and image together</p>}
     {has("phantasmal") && /^summon (beast|fey)$/i.test(spell.name) && choices.some(row => row.payment.kind === "freeUse") && <p>Free use · Illusion with half HP</p>}
     {has("potentCantrip") && !spell.level && damage && <p>Miss or successful save · half damage only</p>}
-    {has("sculpt") && magic.school === "evocation" && <p>Sculpt Spells · protect {1 + spell.level} at base level, one more per level above it</p>}
     {has("empoweredEvocation") && magic.school === "evocation" && own && damage && <p>One damage roll can add Intelligence ({modifier >= 0 && "+"}{modifier})</p>}
     {has("spellBreaker") && /^dispel magic$/i.test(spell.name) && <p>Bonus Action · Intelligence check {rollText(proficientCheck(sheet.calculated, "int"))} with proficiency</p>}
     {has("gravePower") && magic.damage.includes("necrotic") && <p>Ignore resistance to Necrotic damage.</p>}

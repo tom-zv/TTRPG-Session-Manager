@@ -108,11 +108,12 @@ const PARTED = "parted" as PcInventoryRowId;
 /**
  * Asks the sheet itself. For one marked before that is a rehearsal on a copy with every counter and item full, so whatever the use costs can be paid again. Nothing is written, so a copy that parts from its stack needs no ID of its own.
  */
-function askSheet(sheet: PcSheet, command: PcSheetCommand, marked = false) {
-  if (!marked) return previewPcSheetCommand(sheet, command, undefined, PARTED);
+function askSheet(sheet: PcSheet, command: PcSheetCommand, marked = false, spell?: Spell | null) {
+  const rules = spell !== undefined ? { spell, ...(spell && { printed: spell }) } : undefined;
+  if (!marked) return previewPcSheetCommand(sheet, command, rules, PARTED);
   const items = sheet.inventory.items.map(row => row.chargeRoll ? { ...row, copy: { ...row.copy, charges: { current: PC_LIMITS.charges, max: PC_LIMITS.charges } } }
     : row.copy?.charges ? { ...row, copy: { ...row.copy, charges: undefined } } : row);
-  return previewPcSheetCommand({ ...sheet, play: { ...sheet.play, spent: {} }, inventory: { ...sheet.inventory, items } }, command, undefined, PARTED);
+  return previewPcSheetCommand({ ...sheet, play: { ...sheet.play, spent: {} }, inventory: { ...sheet.inventory, items } }, command, rules, PARTED);
 }
 
 /** Why the sheet does not take a payment, in its own words. */
@@ -147,17 +148,17 @@ export function paymentOptions(sheet: PcSheet, spell: PcSpellView): PaymentOptio
 }
 
 /** What the payment takes from the sheet and the level it casts at. The sheet's own command decides both. */
-function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment, options?: Source<"spell">["with"]) {
+function pay(sheet: PcSheet, spell: PcSpellView, payment: UsePayment, options?: Source<"spell">["with"], printed?: Spell) {
   if (payment.kind !== "cast") return refuse("Choose what pays for this spell.");
   const { casting, hitDice, artificer, marked } = payment;
   // One marked before needs no focus in hand now.
   const command: PcSheetCommand = { ...castCommand(sheet, spell, casting), ...(options && { options }), ...(hitDice && { hitDice }), ...(artificer && !marked && { artificer }) };
-  const result = askSheet(sheet, command, marked);
+  const result = askSheet(sheet, command, marked, printed ?? null);
   if (result.ok && result.cast) return { ok: true, casting, options: result.cast.options, turnSlot: result.turnSlot, castLevel: result.cast.castLevel, command: marked ? null : command } as const;
   const pool = poolOf(sheet, casting);
   if (pool && !marked && pool.current < 1) {
     // The sheet's own words are about any counter. Here it is one person's slot.
-    const past = askSheet(sheet, command, true);
+    const past = askSheet(sheet, command, true, printed ?? null);
     return refuse(`${sheet.entity.name} has no ${casting.kind === "slot" && past.ok && past.cast ? `level ${past.cast.castLevel} slot` : `use of ${pool.label}`} left.`);
   }
   return refusedBy(result, "The sheet refuses this cast.");
@@ -185,10 +186,10 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment, rows }: U
   if (source.spell && (copy.spellId !== source.spell.id || spell?.id !== source.spell.id || spell.revision !== source.spell.revision)) {
     return refuse("This spell changed in the Compendium. Open it again.");
   }
-  const paid = pay(sheet, copy, payment, source.with);
+  const printed = source.spell && spell ? spell : undefined;
+  const paid = pay(sheet, copy, payment, source.with, printed);
   if (!paid.ok) return paid;
   const { casting, castLevel, command, turnSlot, options } = paid;
-  const printed = source.spell && spell ? spell : undefined;
   const timing = optionTerms(copy, { payment: casting, castLevel }, options, { printed });
   const effective = effectiveLevel(printed, castLevel, options);
   const terms = castTermsOf(copy, casting, timing), limit = options?.find(choice => choice.limit)?.limit;
@@ -197,7 +198,7 @@ function bindSpell(sheet: PcSheet, source: Source<"spell">, { payment, rows }: U
   const cast = onTerms(printed && spellUse(printed, effective), terms, !!copy.details?.concentration);
   return { ok: true, use: {
     ...(cast.brief && copy.spellId !== undefined && { briefSpellId: copy.spellId }),
-    name: copy.name, command, ...cast, rules: changedRules(cast.rules, options, sheet.calculated.abilities.cha.modifier, printed),
+    name: copy.name, command, ...cast, rules: changedRules(cast.rules, options, sheet.calculated.abilities.cha.modifier, printed, effective),
     ...(heightened.length && { heightened }),
     level: copy.level, castLevel: effective, ...(effective !== castLevel && { paidLevel: castLevel }), characterLevel: sheet.calculated.level, modifier: copy.abilityModifier ?? 0, dc: copy.dc, attack: copy.attack,
     ...(copy.attack !== undefined && { attackAdds: attackAddsOf(copy), attackOf: spellAttackId(copy.sourceId, copy.id) }),

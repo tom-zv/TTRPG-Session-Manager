@@ -68,6 +68,13 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
     expect(card.metadata.uses).toBeUndefined();
   });
 
+  test("Split Enchantment AU has no minimum of one while Empowered Transmutation AU has minimum one", () => {
+    const splitPool = byKey.get("subclassFeature:split enchantment|wizard|xphb|enchanter|au|6|au")!.content.metadata.resources?.[0];
+    const empowerPool = byKey.get("subclassFeature:empowered transmutation|wizard|xphb|transmuter|au|6|au")!.content.metadata.resources?.[0];
+    expect(splitPool?.capacity).toEqual({ kind: "formula", by: "proficiency", factor: 0, ability: "int" });
+    expect(empowerPool?.capacity).toEqual({ kind: "formula", by: "proficiency", factor: 0, ability: "int", minimum: 1 });
+  });
+
   test("Ethereal Step is over at the end of the current turn", () => {
     const card = byKey.get("subclassFeature:ethereal step|ranger|phb|horizon walker|xge|7|xge")!.content;
     expect(card.sections[0].text).toMatch(/Bonus Action.*end of (this|the current) turn.*manually/i);
@@ -379,4 +386,28 @@ test("Words of Creation gives either Power Word two targets at no further cost",
     const cast = changedRules({ steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: null, results: [] }] }, choices);
     expect(cast.steps[0].targets).toEqual({ who: "creatures", count: { base: 2 } });
   }
+});
+
+test("Wizard cast options emit the right onCast rules and Split Enchantment AU has no minimum of one", () => {
+  const check = (key: string) => {
+    const metadata: PcCatalogMetadata = {};
+    featureUseGrants(key, metadata);
+    return metadata.uses!;
+  };
+  for (const key of ["subclassFeature:sculpt spells|wizard|xphb|evoker|xphb|6|xphb", "subclassFeature:sculpt spells|wizard|phb|evocation|phb|2|phb"]) {
+    expect(check(key)).toMatchObject([{ key: "sculpt", name: "Sculpt Spells", onCast: { school: "evocation", change: "sculpt" }, steps: [] }]);
+    expect(check(key)[0].cost).toBeUndefined();
+  }
+  expect(check("subclassFeature:split enchantment|wizard|xphb|enchanter|au|6|au")).toMatchObject([
+    { key: "split", name: "Split Enchantment", onCast: { school: "enchantment", slot: true, change: "twin" }, cost: { pool: "split-enchantment", amount: 1 }, steps: [] },
+  ]);
+  expect(check("subclassFeature:split enchantment|wizard|phb|enchantment|phb|10|phb")).toMatchObject([
+    { key: "split", name: "Split Enchantment", onCast: { school: "enchantment", minLevel: 1, change: "secondTarget" }, steps: [] },
+  ]);
+  expect(check("subclassFeature:empowered transmutation|wizard|xphb|transmuter|au|6|au")).toMatchObject([
+    { key: "empower", name: "Empowered Transmutation", onCast: { school: "transmutation", slot: true, noAttackOrSave: true, change: "level" }, cost: { pool: "empowered-transmutation", amount: 1 }, steps: [] },
+  ]);
+  expect(check("subclassFeature:undead thralls|wizard|xphb|necromancer|au|6|au")).toMatchObject([
+    { key: "thralls", name: "Undead Thralls", onCast: { spells: ["Animate Dead"], change: "level" }, steps: [] },
+  ]);
 });

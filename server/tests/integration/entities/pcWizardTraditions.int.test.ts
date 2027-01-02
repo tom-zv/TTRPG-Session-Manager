@@ -6,6 +6,7 @@ import { reviewed } from "../../fixtures/lifecycle.js";
 import { wizardEncounter } from "../../support/wizardEncounter.js";
 import { payForReaction } from "src/api/pcSheets/pcReactionUse.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import { castOptionsOf } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
 import { concentrationWarning } from "shared/domain/encounters/dnd5e/pcConcentration.js";
 import { wardPool, wizardPool, type WizardCounter } from "shared/domain/encounters/dnd5e/pcWizard/pools.js";
 import { ID } from "../../support/pcAcquireSetup.js";
@@ -150,8 +151,23 @@ describe.skipIf(!hasWizard)("the revised Wizard traditions through the authentic
     expect(remaining(sheet, "charm")).toBe(0);
     sheet = await made.cast(sheet, "Shield", 1);
     expect(remaining(sheet, "charm")).toBe(0);
-    sheet = await made.cast(sheet, "Charm Person", 1, { split: true });
+    const charm = sheet.calculated.spells.find(row => row.name === "Charm Person" && row.prepared)!;
+    const [split] = castOptionsOf(sheet, charm, 1).filter(row => row.pick.use === "split");
+    expect(split).toBeDefined();
+    // Old WizardCasting switch is gone; non-slot cast refuses Split Enchantment.
+    await made.command({ kind: "cast", expected: expected(sheet), sourceId, spellId: charm.id,
+      payment: { kind: "slot", poolId: "slot:1" }, wizard: { classId: ID, split: true } }).expect(400);
+    await made.command({ kind: "cast", expected: expected(sheet), sourceId, spellId: charm.id,
+      payment: { kind: "atWill" }, options: [split.pick] }).expect(409);
+    sheet = await made.run(sheet, { kind: "cast", sourceId, spellId: charm.id,
+      payment: { kind: "slot", poolId: "slot:1" }, options: [split.pick] });
     expect([sheet.play.spent["slot:1"], remaining(sheet, "charm"), remaining(sheet, "split")]).toEqual([2, 1, 2]);
+    // Exhausting Split Enchantment refuses the next tick with nothing paid.
+    sheet = await spend(made, await spend(made, sheet, "split"), "split");
+    expect(remaining(sheet, "split")).toBe(0);
+    await made.command({ kind: "cast", expected: expected(sheet), sourceId, spellId: charm.id,
+      payment: { kind: "slot", poolId: "slot:1" }, options: [split.pick] }).expect(409);
+    expect([sheet.play.spent["slot:1"], remaining(sheet, "split")]).toEqual([2, 0]);
   });
 
   test("Necromancer loses a level of exhaustion with Arcane Recovery and raises more dead for free", async () => {
@@ -162,8 +178,10 @@ describe.skipIf(!hasWizard)("the revised Wizard traditions through the authentic
     sheet = await made.run(sheet, recovery);
     expect(sheet.play.exhaustion).toBe(1);
     const animate = sheet.calculated.spells.find(row => row.name === "Animate Dead" && row.freeUsePoolId)!;
+    const [thralls] = castOptionsOf(sheet, animate, 3).filter(row => row.pick.use === "thralls");
+    expect(thralls).toBeDefined();
     sheet = await made.run(sheet, { kind: "cast", sourceId, spellId: animate.id, payment: { kind: "freeUse", poolId: animate.freeUsePoolId },
-      wizard: { classId: ID, thralls: true } });
+      options: [thralls.pick] });
     expect(sheet.play.spent[animate.freeUsePoolId!]).toBe(1);
   });
 
@@ -245,7 +263,12 @@ describe.skipIf(!hasWizard)("the revised Wizard traditions through the authentic
     const made = await wizardWorld(["Alter Self", "Polymorph", "Shield"], ["Transmuter", "AU"]);
     const beasts = await wizardBeasts();
     let sheet = await made.prepare(await made.start(10, ["Shield"]), "Shield");
-    sheet = await made.cast(sheet, "Alter Self", 2, { empower: true });
+    const alter = sheet.calculated.spells.find(row => row.name === "Alter Self" && row.prepared)!;
+    const [empower] = castOptionsOf(sheet, alter, 2).filter(row => row.pick.use === "empower");
+    expect(empower).toBeDefined();
+    sheet = await made.run(sheet, { kind: "cast", sourceId, spellId: alter.id,
+      payment: { kind: "slot", poolId: "slot:2" }, options: [empower.pick] });
+    expect(remaining(sheet, "empoweredTransmutation")).toBe(2);
     const polymorph = sheet.calculated.spells.find(row => row.name === "Polymorph" && row.freeUsePoolId)!;
     sheet = await made.run(sheet, { kind: "cast", sourceId, spellId: polymorph.id, payment: { kind: "freeUse", poolId: polymorph.freeUsePoolId },
       wizard: { classId: ID, shape: { beastId: beasts.Wolf } } });

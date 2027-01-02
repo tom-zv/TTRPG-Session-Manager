@@ -328,7 +328,7 @@ async function tryAll(app: Awaited<ReturnType<typeof importedClass>>, uses: read
             // The sheetCast and pcWinterWalker tables exercise payment and replay.
             if (typeof held.use.onCast === "object" && held.use.cost) {
               const choice = castOptionsOf(sheet, { name: "Light" }, 0).find(row => row.pick.featureId === held.feature.id && row.pick.use === held.use.key);
-              expect(choice?.payers[0]?.label).toBe("Sorcery Points");
+              expect(choice?.payers[0]?.label).toBe(held.use.onCast.group === "metamagic" ? "Sorcery Points" : held.use.name);
             }
             expect(offeredUses(sheet).some(main => main.use === held.use)).toBe(false);
             continue;

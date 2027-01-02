@@ -10,8 +10,8 @@ export function wizardChecks(checks: PcValidationChecks) {
   const simply = (kind: WizardAction["kind"]) => object({ kind: choices(kind) });
   const yes = optional(confirmed);
   const cast = object<WizardCasting>({
-    classId: checks.id, createWard: yes, restore: optional(slot), overchannel: yes, split: yes, empower: yes,
-    splinter: yes, thralls: yes, shape: optional(object({ beastId: catalogId, keepTemp: yes })), bead: yes, fastRitual: yes, fromMind: yes,
+    classId: checks.id, createWard: yes, restore: optional(slot), overchannel: yes,
+    splinter: yes, shape: optional(object({ beastId: catalogId, keepTemp: yes })), bead: yes, fastRitual: yes, fromMind: yes,
   });
   const spells = list(spell);
   const costs = { payment: choices("purse", "paid"), quill: optional(confirmed) };

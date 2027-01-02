@@ -28,7 +28,37 @@ const SONG_OF_DEFENSE: FeatureUse[] = [{
   key: "song-of-defense", name: "Song of Defense", timing: "reaction", ...anySlot(), steps: [], note: "As you take damage in your Bladesong: it is lower by 5 for each level of the slot.",
 }];
 
+const SCULPT: FeatureUse[] = [{
+  key: "sculpt", name: "Sculpt Spells", steps: [],
+  onCast: { school: "evocation", change: "sculpt" },
+  note: "Protect up to 1 plus the spell’s level of other visible creatures. They succeed on the save and take no damage where a success halves.",
+}];
+
 export const wizard: ClassUses = {
+  "subclassFeature:sculpt spells|wizard|xphb|evoker|xphb|6|xphb": SCULPT,
+  "subclassFeature:sculpt spells|wizard|phb|evocation|phb|2|phb": SCULPT,
+  "subclassFeature:split enchantment|wizard|xphb|enchanter|au|6|au": [{
+    key: "split", name: "Split Enchantment", steps: [],
+    onCast: { school: "enchantment", slot: true, change: "twin" },
+    cost: { pool: "split-enchantment", amount: 1 },
+    note: "For a slotted Enchantment that gains a creature from a higher slot. Resolve one level higher for the same slot.",
+  }],
+  "subclassFeature:split enchantment|wizard|phb|enchantment|phb|10|phb": [{
+    key: "split", name: "Split Enchantment", steps: [],
+    onCast: { school: "enchantment", minLevel: 1, change: "secondTarget" },
+    note: "Choose a second creature in range for a single-target Enchantment of level 1 or higher.",
+  }],
+  "subclassFeature:empowered transmutation|wizard|xphb|transmuter|au|6|au": [{
+    key: "empower", name: "Empowered Transmutation", steps: [],
+    onCast: { school: "transmutation", slot: true, noAttackOrSave: true, change: "level" },
+    cost: { pool: "empowered-transmutation", amount: 1 },
+    note: "For a slotted Transmutation with no attack roll or saving throw. Resolve one level higher for the same slot.",
+  }],
+  "subclassFeature:undead thralls|wizard|xphb|necromancer|au|6|au": [{
+    key: "thralls", name: "Undead Thralls", steps: [],
+    onCast: { spells: ["Animate Dead"], change: "level" },
+    note: "Resolve Animate Dead one level higher for the same slot or free cast.",
+  }],
   "subclassFeature:song of defense|wizard|phb|bladesinging|tce|10|tce": SONG_OF_DEFENSE,
   "subclassFeature:song of defense|wizard|xphb|bladesinger|frhof|10|frhof": SONG_OF_DEFENSE,
   "subclassFeature:chronal shift|wizard|phb|chronurgy|egw|2|egw": [

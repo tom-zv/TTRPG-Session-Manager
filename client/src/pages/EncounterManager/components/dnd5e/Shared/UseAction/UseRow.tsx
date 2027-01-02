@@ -115,7 +115,9 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
     <div className={s.targetLine}>
       <div className={s.identity}><strong>{name}{!test && rows.length > 1 && ` × ${rows.length}`}</strong>
         {attack && isGm && member && <span>AC <ArmorValue ac={member.ac} card={member.armorCard} />{sentAc !== undefined && sentAc !== member.ac && ` now, ${sentAc} when sent`}</span>}
-        {save && <span>{row.mark === "careful" && outcome === "resisted" ? "Careful · Saved" : save.detail}</span>}
+        {save && <span>{row.mark === "careful" && outcome === "resisted"
+          ? `${(rules.marks?.find(entry => entry.mark === "careful")?.name ?? "Careful").replace(/ Spell$/, "").replace(/^Sculpt Spells$/, "Sculpted")} · Saved`
+          : save.detail}</span>}
         {row.rolled && <span>{row.rolled.text}</span>}
         {save?.card && <small>{rollNotes(save.card, !save.dice)}</small>}
         {!save && !row.rolled && !outcome && dice && (dice.dice?.length || attack && form.attackAt(row.step) === undefined) ? <span>{attackText(dice.bonus, { dice: [...dice.dice ?? []] })}</span> : null}

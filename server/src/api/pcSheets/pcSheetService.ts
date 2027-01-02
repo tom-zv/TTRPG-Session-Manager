@@ -27,9 +27,10 @@ import {
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { catalogCasting, namedReactions, untimedSpells, type PcCastingLookup } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import type { EncounterReactions } from "shared/DTO/pcSheets/reactions.js";
-import { fetchAllSpells } from "src/api/compendium/spells/spellModel.js";
+import type { Spell } from "shared/domain/dnd5e/spell.js";
+import { fetchAllSpells, fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { walkerSpell } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
-import { spellDbToSummary } from "src/api/compendium/spells/spellTransformer.js";
+import { spellDbToDomain, spellDbToSummary } from "src/api/compendium/spells/spellTransformer.js";
 import { isPcBuildOriginRef, parsePcOriginRef, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcPsionicKeptSpell } from "shared/domain/encounters/dnd5e/pcPsionicSorcery.js";
 import { pcReconcileSpellGrants, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
@@ -831,13 +832,20 @@ export async function commandOnLockedSheet(
     && input.calculated.spells.some(spell => spell.sourceId === chosen.sourceId && spell.id === chosen.spellId && !spell.details?.castingTime))) {
     catalog ??= await readCastingCatalog(connection, viewer);
   }
+  let castSpell: Spell | null | undefined;
+  if (chosen.kind === "cast" && chosen.options?.length) {
+    const entry = input.calculated.spells.find(spell => spell.sourceId === chosen.sourceId && spell.id === chosen.spellId);
+    const found = entry?.spellId !== undefined ? await fetchSpellById(connection, entry.spellId, viewer) : null;
+    castSpell = found ? spellDbToDomain(found.spell, found.tags, viewer) : null;
+  }
   const rangerGrant = chosen.kind === "cast"
     ? input.calculated.spells.find(spell => spell.sourceId === chosen.sourceId && spell.id === chosen.spellId)?.rangerGrant : undefined;
   const outcome = applyPcSheetCommand(input, chosen, {
     rangerGrant, printingChanged: await printingChanged(connection, viewer.campaignId, input, chosen),
     wizardLive: live?.wizardLive, wizardPick, wizardBeast, druidLive: live?.druidLive, markLive: live?.markLive, artificerLive: live?.artificerLive,
     druidBeasts, companionBeasts, itemRules, startingGear, artificer, ...cauldron, newRowId: newInventoryRowId, splitRowId, asOf,
-    rollDie: sides => randomInt(1, sides + 1), castRules: { catalog },
+    rollDie: sides => randomInt(1, sides + 1),
+    castRules: { catalog, ...(castSpell !== undefined && { spell: castSpell, ...(castSpell && { printed: castSpell }) }) },
   });
   if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
   // A mark ends on its board in one operation with the payment. Paid from anywhere else, it would run on.

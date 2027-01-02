@@ -6,7 +6,7 @@ import { canChangeStone, stoneBenefits } from "shared/domain/encounters/dnd5e/pc
 import { ShapeShifter } from "./ShapeShifter.js";
 import { wizardSlots } from "shared/domain/encounters/dnd5e/pcWizard/pools.js";
 import { activeWizardForm } from "shared/domain/encounters/dnd5e/pcWizard/shape.js";
-import { Check, Group, slotText, type WizardPanel } from "./controls.js";
+import { Check, Group, slotText, usesLeft, type WizardPanel } from "./controls.js";
 import styles from "./Wizard.module.css";
 
 const labels: Record<StoneBenefit, string> = {
@@ -101,7 +101,7 @@ export function Transmuter({ panel }: { panel: WizardPanel }) {
     {has("alteration") && <Group title="Wondrous Alteration">
       <p>Alter Self also gives · Aquatic Adaptation, Dash underwater as a Bonus Action · Change Appearance, Advantage on Charisma (Deception) · Natural Weapons, 2d6 damage and Advantage on Constitution saves for concentration.</p>
     </Group>}
-    {has("empoweredTransmutation") && <p>Empowered Transmutation · {pool("empoweredTransmutation")?.current} left. Add a level when casting with a slot and no attack roll or saving throw.</p>}
+    {has("empoweredTransmutation") && <p>Empowered Transmutation{usesLeft(pool("empoweredTransmutation"))}. Tick when casting a Transmutation with a slot and no attack roll or saving throw for +1 effective level.</p>}
     {has("shapeShifter") && <ShapeShifter panel={panel} />}
   </>;
 }

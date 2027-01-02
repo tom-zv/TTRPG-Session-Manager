@@ -1,6 +1,6 @@
 import { castOptionsOf, type CastChoice } from "./castOptions.js";
 import { variantsOf } from "./resolve.js";
-import { extended, spellOptions } from "./spellOptions.js";
+import { changedRules, effectiveLevel, extended, spellOptions } from "./spellOptions.js";
 import type { ActionUse } from "../../../dnd5e/actionUse.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogFeatureValue } from "../../../../DTO/pcCatalog/types.js";
@@ -557,7 +557,7 @@ test("a higher effect level, longer clock and one substituted type last for ever
   })) } };
   const known = { id: 8, revision: 3 };
   copy.spellId = known.id;
-  const printed = { ...known, name: copy.name, level: 2, damageTypes: ["fire", "cold"], cast: {
+  const printed = { ...known, name: copy.name, level: 2, duration: "8 hours", damageTypes: ["fire", "cold"], cast: {
     effect: { reminders: [{ context: "active", text: "More fire next turn." }], duration: { kind: "minutes", count: 480, anchor: "source", boundary: "start" } },
     steps: [{ targets: { who: "creatures", count: { base: 1, perLevel: 1 } }, test: null,
       when: ["cast", "enters"], results: [{ kind: "damage", on: "always", amount: { dice: { base: 2, sides: 6, perLevel: 1 } }, damageTypes: ["fire", "cold"] }] }],
@@ -573,7 +573,7 @@ test("a higher effect level, longer clock and one substituted type last for ever
   });
   const bound = bindUse(sheet, cast, { spell: printed });
   if (!bound.ok || !bound.use.command) throw new Error(JSON.stringify(bound));
-  expect(previewPcSheetCommand(sheet, bound.use.command)).toMatchObject({ ok: true, cast: { castLevel: 2 }, change: { play: { spent: { points: 3, "slot:2": 1 } } } });
+  expect(previewPcSheetCommand(sheet, bound.use.command, { spell: printed })).toMatchObject({ ok: true, cast: { castLevel: 2 }, change: { play: { spent: { points: 3, "slot:2": 1 } } } });
   const active = activeUse(bound.use);
   expect(active).toMatchObject({ castLevel: 3, paidLevel: 2, rules: { effect: { duration: { count: 960 } } } });
   expect(active?.rules.effect?.reminders?.map(line => line.text)).toEqual(["More fire next turn.", "Transmuted: fire → acid"]);
@@ -623,4 +623,109 @@ test("target options distinguish initial, later, repeating and caster-only saves
   const recurring = { cast: { steps: [{ ...save, test: null, results: [{ kind: "effect", on: "always" }] }],
     effect: { duration: { kind: "manual" }, saves: [{ ability: "wis", anchor: "target", boundary: "end", dc: { kind: "sourceDC" }, onSuccess: "endRecipient", onFailure: "continue" }] } } } as Spell;
   expect(spellOptions([careful, heightened], recurring, 1, { quick: true })).toMatchObject([careful, heightened]);
+});
+
+test("Wizard cast options check school, slot, tests, level and class list in one place and resolve marks and effective level", () => {
+  const sheet = pcCastingFixture("shadow");
+  const grant = sheet.build.spellSources[0].spells[0];
+  delete grant.binding;
+  grant.withSlot = true;
+  grant.freeUsePoolId = "free-cast" as never;
+  const wizClass = { ...sheet.build.classes[0], id: "wiz" as never, origin: { name: "Wizard" } };
+  sheet.build.classes.push(wizClass);
+  sheet.build.pools.push(
+    { id: "split-pool" as never, label: "Split Enchantment", resourceKey: "split-enchantment", capacity: 1, source: { name: "Tradition", catalogId: 21 }, recovery: [{ on: "long", kind: "all" }] },
+    { id: "emp-pool" as never, label: "Empowered Transmutation", resourceKey: "empowered-transmutation", capacity: 1, source: { name: "Tradition", catalogId: 21 }, recovery: [{ on: "long", kind: "all" }] },
+    { id: "free-cast" as never, label: "Free Cast", capacity: 1, source: { name: "Feat" }, recovery: [{ on: "long", kind: "all" }] },
+  );
+  sheet.build.features.push({ id: "wiz-feat" as never, name: "Tradition", category: "subclass", classId: wizClass.id, poolIds: ["split-pool" as never, "emp-pool" as never], source: { name: "Tradition", catalogId: 21 }, choices: [], paragraphs: [] });
+  grant.spellId = 32;
+  grant.level = 2;
+  sheet.calculated = calculatePcSheetPreview(sheet);
+  const [copy] = sheet.calculated.spells;
+  const sorcFeat = sheet.build.features[0].id, wizFeat = "wiz-feat" as never;
+  const sorcOpt = { id: 20, revision: 1 }, wizOpt = { id: 21, revision: 1 };
+  sheet.featureCatalog = {
+    20: { kind: "optionalFeature", revision: 1, origin: "imported", uses: [
+      { key: "careful", name: "Careful Spell", onCast: { group: "metamagic", change: "careful" }, steps: [], cost: { pool: "sorcery-points", amount: 1 } },
+      { key: "twin", name: "Twinned Spell", onCast: { group: "metamagic", change: "twin" }, steps: [], cost: { pool: "sorcery-points", amount: 1 } },
+    ] },
+    21: { kind: "subclassFeature", revision: 1, origin: "imported", uses: [
+      { key: "sculpt", name: "Sculpt Spells", onCast: { school: "evocation", change: "sculpt" }, steps: [] },
+      { key: "split", name: "Split Enchantment", onCast: { school: "enchantment", slot: true, change: "twin" }, steps: [], cost: { pool: "split-enchantment", amount: 1 } },
+      { key: "split-phb", name: "Split Enchantment (2014)", onCast: { school: "enchantment", minLevel: 1, change: "secondTarget" }, steps: [] },
+      { key: "empower", name: "Empowered Transmutation", onCast: { school: "transmutation", slot: true, noAttackOrSave: true, change: "level" }, steps: [], cost: { pool: "empowered-transmutation", amount: 1 } },
+      { key: "thralls", name: "Undead Thralls", onCast: { spells: ["Animate Dead"], change: "level" }, steps: [] },
+      { key: "own-only", name: "Wizard Only", onCast: { ownClass: true, change: "level" }, steps: [] },
+    ] },
+  };
+  const slot2 = { kind: "slot", poolId: "slot:2" as never } as const, free = { kind: "freeUse", poolId: "free-cast" as never } as const, ritual = { kind: "ritual" } as const;
+  const fireball: Spell = { id: 30, revision: 1, name: "Fireball", source: "XPHB", level: 3, school: "evocation", ritual: false, concentration: false,
+    castingTime: "1 action", castingUnit: "action", range: "150 feet", components: { v: true, s: true, m: true }, materialConsumed: false, duration: "Instantaneous",
+    description: "", classes: [], damageTypes: ["fire"], saves: ["dex"], conditions: [], aliases: [], locallyEdited: false,
+    cast: { steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" }, results: [{ on: "landed", kind: "damage", damageTypes: ["fire"], half: true, amount: { dice: { base: 8, sides: 6, perLevel: 1 } } }] }] } };
+  const cantrip: Spell = { ...fireball, id: 31, name: "Acid Splash", level: 0 };
+  const hold: Spell = { ...fireball, id: 32, name: "Hold Person", level: 2, school: "enchantment", saves: ["wis"], damageTypes: [],
+    cast: { steps: [{ targets: { who: "creatures", count: { base: 1, perLevel: 1 }, creatureTypes: ["humanoid"] }, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }], effect: { duration: { kind: "manual" } } } };
+  const friends: Spell = { ...hold, id: 33, name: "Friends", level: 0, cast: { steps: [{ targets: { who: "creatures", count: { base: 1 } }, test: { kind: "save", ability: "wis" }, results: [{ on: "landed", kind: "effect" }] }] } };
+  const fly: Spell = { ...fireball, id: 34, name: "Fly", level: 3, school: "transmutation", saves: [], damageTypes: [],
+    cast: { steps: [{ targets: { who: "creatures", count: { base: 1, perLevel: 1 } }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } } };
+  const disintegrate: Spell = { ...fireball, id: 35, name: "Disintegrate", level: 6, school: "transmutation", saves: ["dex"], damageTypes: ["force"] };
+  const animate: Spell = { ...fireball, id: 36, name: "Animate Dead", level: 3, school: "necromancy", saves: [], damageTypes: [],
+    cast: { steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] }], effect: { duration: { kind: "manual" } } } };
+
+  const offer = (spell: Spell, level: number, payment: typeof slot2 | typeof free | typeof ritual | { kind: "atWill" }, classId = sheet.build.classes[0].id) =>
+    spellOptions(castOptionsOf(sheet, spell, level), spell, level, { quick: true, payment, classId }).map(row => row.pick.use);
+
+  // Sculpt Spells is offered on Evocation spells from another class's spell list (not narrowed by ownClass), and on cantrips with a save.
+  expect(offer(fireball, 3, slot2)).toEqual(["careful", "sculpt"]);
+  expect(offer(cantrip, 0, { kind: "atWill" })).toEqual(["careful", "sculpt"]);
+  // ownClass narrows only when requested.
+  expect(offer(fireball, 3, slot2, wizClass.id)).toEqual(["careful", "sculpt", "own-only"]);
+  // Split Enchantment (AU 6) needs a slot; ritual and free casts do not offer it. PHB 10 needs level 1+ and 1 target.
+  expect(offer(hold, 2, slot2)).toEqual(["careful", "twin", "split", "split-phb"]);
+  expect(offer(hold, 3, slot2)).toEqual(["careful", "twin", "split"]);
+  expect(offer(hold, 2, free)).toEqual(["careful", "twin", "split-phb"]);
+  expect(offer(hold, 2, ritual)).toEqual(["careful", "twin", "split-phb"]);
+  expect(offer(friends, 0, { kind: "atWill" })).toEqual(["careful"]);
+  // Empowered Transmutation needs a slot and no attack/save.
+  expect(offer(fly, 3, slot2)).toEqual(["twin", "empower"]);
+  expect(offer(fly, 3, free)).toEqual(["twin"]);
+  expect(offer(disintegrate, 6, slot2)).toEqual(["careful"]);
+  // Undead Thralls works on Animate Dead with both free cast and slot.
+  expect(offer(animate, 3, free)).toEqual(["thralls"]);
+  expect(offer(animate, 3, slot2)).toEqual(["thralls"]);
+
+  // Sculpt limit is 1 + cast level (1 for a cantrip); Careful + Sculpt merge into one row mark with summed limit.
+  const choices = castOptionsOf(sheet, fireball, 3);
+  const pickOf = (use: string) => choices.find(row => row.pick.use === use)!;
+  expect(changedRules(fireball.cast, [pickOf("sculpt")], 2, fireball, 3).marks).toEqual([{ mark: "careful", name: "Sculpt Spells", limit: 4 }]);
+  expect(changedRules(cantrip.cast, [pickOf("sculpt")], 2, cantrip, 0).marks).toEqual([{ mark: "careful", name: "Sculpt Spells", limit: 1 }]);
+  expect(changedRules(fireball.cast, [pickOf("careful"), pickOf("sculpt")], 2, fireball, 3).marks).toEqual([{ mark: "careful", name: "Protected", limit: 6 }]);
+
+  // Twinned + Split Enchantment stack to +2 effective level while paidLevel stays 2.
+  const both = [{ featureId: sorcFeat, option: sorcOpt, use: "twin" }, { featureId: wizFeat, option: wizOpt, use: "split" }];
+  const castBoth = intent(sheet, { kind: "cast", casting: slot2 }, { source: { kind: "spell", sourceId: copy.sourceId, entryId: copy.id, spell: { id: hold.id, revision: 1 }, with: both } });
+  const boundBoth = bindUse(sheet, castBoth, { spell: hold });
+  expect(boundBoth).toMatchObject({ ok: true, use: { castLevel: 4, paidLevel: 2 } });
+  expect(effectiveLevel(hold, 2, [pickOf("twin"), pickOf("split")])).toBe(4);
+
+  // PHB Split Enchantment adds a second target on a single-target Enchantment.
+  const boundPhb = bindUse(sheet, intent(sheet, { kind: "cast", casting: slot2 }, {
+    source: { kind: "spell", sourceId: copy.sourceId, entryId: copy.id, spell: { id: hold.id, revision: 1 }, with: [{ featureId: wizFeat, option: wizOpt, use: "split-phb" }] },
+  }), { spell: hold });
+  expect(boundPhb).toMatchObject({ ok: true, use: { castLevel: 2, rules: { steps: [{ targets: { who: "creatures", count: { base: 2, perLevel: 1 } } }] } } });
+
+  // Server/binder refuses an ineligible tick (free cast for Split AU, wrong school for Sculpt) and counter at 0 with nothing paid.
+  expect(bindUse(sheet, intent(sheet, { kind: "cast", casting: free }, {
+    source: { kind: "spell", sourceId: copy.sourceId, entryId: copy.id, spell: { id: hold.id, revision: 1 }, with: [{ featureId: wizFeat, option: wizOpt, use: "split" }] },
+  }), { spell: hold })).toMatchObject({ ok: false, message: /Split Enchantment cannot be used/ });
+  expect(bindUse(sheet, intent(sheet, { kind: "cast", casting: slot2 }, {
+    source: { kind: "spell", sourceId: copy.sourceId, entryId: copy.id, spell: { id: hold.id, revision: 1 }, with: [{ featureId: wizFeat, option: wizOpt, use: "sculpt" }] },
+  }), { spell: hold })).toMatchObject({ ok: false, message: /Sculpt Spells cannot be used/ });
+  sheet.play.spent["split-pool" as never] = 1;
+  sheet.calculated = calculatePcSheetPreview(sheet);
+  expect(bindUse(sheet, intent(sheet, { kind: "cast", casting: slot2 }, {
+    source: { kind: "spell", sourceId: copy.sourceId, entryId: copy.id, spell: { id: hold.id, revision: 1 }, with: [{ featureId: wizFeat, option: wizOpt, use: "split" }] },
+  }), { spell: hold })).toMatchObject({ ok: false, message: /Split Enchantment takes 1/ });
 });

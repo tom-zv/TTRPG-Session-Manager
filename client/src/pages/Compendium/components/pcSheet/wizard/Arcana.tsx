@@ -27,7 +27,7 @@ export function Enchanter({ panel }: { panel: WizardPanel }) {
       <p>Magic action · visible creature within 10 ft. that can see or hear you · Wisdom DC {dc}.</p>
       <p>On failure, Charmed and Incapacitated with Speed 0. Ends on damage, leaving range, loss of both sight and hearing, or after 1 minute.</p>
     </Group>
-    {has("split") && <p>Split Enchantment{usesLeft(pool("split"))}. Choose an extra target when casting an eligible spell with a slot.</p>}
+    {has("split") && <p>Split Enchantment{usesLeft(pool("split"))}. Tick when casting a qualifying Enchantment with a slot for +1 effective level.</p>}
     {has("charm") && <Group title={"Instinctive Charm · Reaction" + usesLeft(pool("charm"))}>
       <p>Visible attacker within 30 ft. · Wisdom DC {dc}. On failure, the attack misses you. Choose another target in reach if possible and reuse the attack roll.</p>
       {!pool("charm")?.current && <p>Restored by a slotted Enchantment or a Long Rest.</p>}

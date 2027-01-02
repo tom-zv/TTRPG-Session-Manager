@@ -44,7 +44,7 @@ export const PC = 3, GOBLIN = 4, ORC = 5;
 
 const creatures = (base: number, perLevel?: number) => ({ who: "creatures", count: { base, ...(perLevel && { perLevel }) } }) as const;
 /** One spell for each shape a cast can have. The last has no data in the Compendium. */
-const CASTS: Record<string, { level: number; concentration?: true; castingTime?: string; cast?: SpellCast }> = {
+const CASTS: Record<string, { level: number; school?: Spell["school"]; ritual?: true; concentration?: true; castingTime?: string; cast?: SpellCast }> = {
   "Cure Wounds": { level: 1, cast: { steps: [{ targets: creatures(1), test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 2, sides: 8, perLevel: 2 }, modifier: true } }] }] } },
   "Misty Step": { level: 2, cast: { steps: [], note: "Only to a free space." } },
   Fireball: { level: 3, cast: { steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" },
@@ -93,12 +93,16 @@ const CASTS: Record<string, { level: number; concentration?: true; castingTime?:
   ], effect: { duration: { kind: "manual" } } } },
   Aid: { level: 2, cast: { steps: [{ targets: creatures(3), test: null, results: [{ on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" }, changes: [{ kind: "add", to: "hpMax", amount: { by: "slot", steps: [[2, 5], [3, 10]] }, current: true }] } } },
+  "Acid Splash": { level: 0, school: "evocation", cast: { steps: [{ targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" },
+    results: [{ on: "landed", kind: "damage", damageTypes: ["acid"], amount: { dice: { base: 1, sides: 6, perLevel: 1 } } }] }] } },
+  "Hold Person": { level: 2, school: "enchantment", ritual: true, concentration: true, cast: { steps: [{ targets: { ...creatures(1, 1), creatureTypes: ["humanoid"] }, test: { kind: "save", ability: "wis" },
+    results: [{ on: "landed", kind: "effect" }] }], effect: { duration: { kind: "manual" }, conditions: [{ name: "paralyzed" }] } } },
 };
 const NAMES = Object.keys(CASTS);
 export const idOf = (name: string) => NAMES.indexOf(name) + 1;
 const spellOf = (name: string): Spell => {
-  const { level, concentration = false, castingTime = "1 action", cast = { steps: [] } } = CASTS[name];
-  return { id: idOf(name), name, source: "TEST", level, school: "evocation", ritual: false, concentration, castingTime, castingUnit: castingTime.slice(2) as Spell["castingUnit"],
+  const { level, school = "evocation", ritual = false, concentration = false, castingTime = "1 action", cast = { steps: [] } } = CASTS[name];
+  return { id: idOf(name), name, source: "TEST", level, school, ritual, concentration, castingTime, castingUnit: castingTime.slice(2) as Spell["castingUnit"],
     components: { v: true, s: true, m: false }, classes: [], damageTypes: [], saves: [], aliases: [], range: "60 feet", materialConsumed: false,
     duration: "Instantaneous", description: "Text.", conditions: [], cast, revision: table.revision, locallyEdited: false };
 };

@@ -870,7 +870,7 @@ test("a feature that takes concentration ends what its user held, and is given u
   expect(await names()).toEqual([["courage", true]]);
 });
 
-function optionOn(t: Table, cast: UseActionRequest, use: "careful" | "heightened" | "subtle") {
+function optionOn(t: Table, cast: UseActionRequest, use: "careful" | "heightened" | "subtle" | "sculpt" | "split") {
   const held = t.use(use).intent.source;
   if (held.kind !== "feature" || cast.intent.source.kind !== "spell") throw new Error("Expected a cast and a feature");
   cast.intent.source.with = [{ featureId: held.featureId, option: held.option, use }];
@@ -965,4 +965,63 @@ test("an area remembers the Heightened creature without applying the area to it 
   await t.propose({ kind: "send", revision: 0, turn: null, ...later }).expect(409);
   const player = await t.join(t.sam);
   expect(player.state.effects?.applications[0].active).not.toHaveProperty("heightened");
+});
+
+test("Sculpt Spells spares two allies on Fireball with no price, works on a save cantrip, and refuses another school", async () => {
+  const t = await useTable();
+  const read = async () => [await t.left("slot:3"), await t.left("breath"), ...await Promise.all([ORIN, LIN, CAPTAIN].map(async id => (await t.member(id)).currentHp))];
+  const before = await read();
+  const burst = t.cast("burst", { rows: [t.row(ORIN, "resisted", { mark: "careful" }), t.row(CAPTAIN, "resisted", { mark: "careful" }), t.row(LIN, "resisted")],
+    totals: [{ step: 0, result: 0, amount: 9 }] }, { saveDc: 11, defenses: t.plain([0, LIN]) });
+  optionOn(t, burst, "sculpt");
+  const operation = await t.accept(burst, t.table);
+  const after = [1, 4, before[2], before[3] - 4, before[4]];
+  expect(await read()).toEqual(after);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await read()).toEqual(before);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await read()).toEqual(after);
+
+  // Evocation cantrip with a save protects one target at no slot cost.
+  const cantrip = t.cast("splash", { payment: { kind: "cast", casting: { kind: "atWill" } },
+    rows: [t.row(ORIN, "resisted", { mark: "careful" }), t.row(CAPTAIN, "landed")], totals: [{ step: 0, result: 0, amount: 4 }] },
+  { saveDc: 11, defenses: t.plain([0, CAPTAIN]) });
+  optionOn(t, cantrip, "sculpt");
+  const cantripOp = await t.accept(cantrip, t.table);
+  expect([(await t.member(ORIN)).currentHp, (await t.member(CAPTAIN)).currentHp]).toEqual([after[2], after[4] - 4]);
+  expect(await t.undo(cantripOp, true)).toBe(true);
+
+  // Sculpt Spells is refused on an Enchantment spell.
+  const wrongSchool = t.cast("charm", { rows: [t.row(ORIN, "resisted", { mark: "careful" })], effect: { kind: "own" } }, { saveDc: 11 });
+  optionOn(t, wrongSchool, "sculpt");
+  expect(await t.apply(wrongSchool, t.table)).toMatchObject({ success: false, error: /Sculpt Spells cannot be used/ });
+});
+
+test("Split Enchantment takes two targets on a level 2 slot, reverses slot, use and effects, and refuses at zero or wrong cast", async () => {
+  const t = await useTable();
+  const read = async () => [await t.left("slot:2"), await t.left("breath"),
+    ((await t.stored()).effects?.applications ?? []).flatMap(app => app.recipients.map(row => row.instanceId))];
+  const before = await read();
+  const cast = t.cast("charm", { rows: [t.row(CAPTAIN, "landed"), t.row(ORIN, "landed")], effect: { kind: "own" }, spends: await taking(t, "action") }, { saveDc: 11 });
+  optionOn(t, cast, "split");
+  const operation = await t.accept(cast, t.table);
+  const after = [2, 3, [CAPTAIN, ORIN]];
+  expect(await read()).toEqual(after);
+  expect((await t.entry(operation, t.gm))?.summary).toMatch(/Split Enchantment.*level 2/i);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await read()).toEqual(before);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await read()).toEqual(after);
+
+  // Wrong school is refused with nothing paid.
+  const wrongSchool = t.cast("burst", { rows: [t.row(CAPTAIN, "landed")], totals: [{ step: 0, result: 0, amount: 9 }] }, { saveDc: 11, defenses: t.plain([0, CAPTAIN]) });
+  optionOn(t, wrongSchool, "split");
+  expect(await t.apply(wrongSchool, t.table)).toMatchObject({ success: false, error: /Split Enchantment cannot be used/ });
+
+  // Counter at 0 is refused with nothing paid (slot untouched).
+  await t.command({ kind: "spendPool", poolId: "breath", amount: 3 } as never);
+  const empty = t.cast("charm", { rows: [t.row(CAPTAIN, "landed")], effect: { kind: "own" } }, { saveDc: 11 });
+  optionOn(t, empty, "split");
+  expect(await t.apply(empty, t.table)).toMatchObject({ success: false, error: /Split Enchantment takes 1/ });
+  expect([await t.left("slot:2"), await t.left("breath")]).toEqual([2, 0]);
 });

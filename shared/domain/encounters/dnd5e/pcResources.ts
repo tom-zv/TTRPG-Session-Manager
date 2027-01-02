@@ -1,4 +1,5 @@
-import { castOptionsOf, selectedOptions, type SelectedOption } from "./useAction/castOptions.js";
+import { castOptionsOf, sameChoice, selectedOptions, type SelectedOption } from "./useAction/castOptions.js";
+import { spellOptions } from "./useAction/spellOptions.js";
 import { tirelessHp } from "./pcRanger.js";
 import { payHaunt, planWinterCast } from "./pcWinterWalker.js";
 import { planStartingGear, type StartingCatalog } from "./startingGear/award.js";
@@ -34,7 +35,7 @@ import { pcResolveSpellRecall } from "./pcSpellRecall.js";
 import type { TurnKind } from "./combat/turnSpends.js";
 import { withLentSpell } from "./pcLentSpell.js";
 import { castTiming, endsConcentration } from "./pcConcentration.js";
-import { itemCastSpell, replacesConcentration, type PcCastRules } from "./pcCastingTime.js";
+import { canQuicken, castTermsOf, chosenCasting, itemCastSpell, replacesConcentration, type PcCastRules } from "./pcCastingTime.js";
 import { fixedDamageTypes, inactiveEtherealnessPools } from "./pcItemEffects.js";
 import { closeWizardChoices, dedicatedWizardCastIssue, wizardCast, wizardSlotPayment } from "./pcWizard/cast.js";
 import { applyDamage } from "./entity.js";
@@ -816,10 +817,22 @@ function planSettleMaxHp(sheet: PcSheet): Plan {
 }
 
 /** Begin with the spell's payment. A spell and several options may all draw on the same counter. */
-function withCastOptions(sheet: PcSheet, command: Extract<PcSheetCommand, { kind: "cast" }>, plan: Plan): Plan {
+function withCastOptions(sheet: PcSheet, command: Extract<PcSheetCommand, { kind: "cast" }>, plan: Plan, options: PcCommandOptions): Plan {
   if ("ok" in plan || !plan.cast || !command.options?.length) return plan;
   const spell = sheet.calculated.spells.find(row => row.sourceId === command.sourceId && row.id === command.spellId)!;
-  const choices = selectedOptions(castOptionsOf(sheet, spell, plan.cast.castLevel), command.options);
+  const base = castOptionsOf(sheet, spell, plan.cast.castLevel);
+  const held = selectedOptions(base, command.options);
+  if (!held.selected) return conflict("eligibility", held.message, "build");
+  const castRules = chosenCasting(spell, command, options.castRules);
+  const classId = sheet.build.spellSources.find(row => row.id === spell.sourceId)?.classId;
+  const offered = spellOptions(base, castRules?.spell, plan.cast.castLevel, {
+    brief: castTermsOf(spell, command.payment, castRules)?.brief,
+    quick: canQuicken(spell, { payment: command.payment, castLevel: plan.cast.castLevel }, castRules),
+    payment: command.payment, spell, classId,
+  });
+  const ineligible = held.selected.find(row => !offered.some(choice => sameChoice(choice.pick, row.pick)));
+  if (ineligible) return conflict("eligibility", `${ineligible.name} cannot be used with this cast.`, "play");
+  const choices = selectedOptions(offered, command.options);
   if (!choices.selected) return conflict("eligibility", choices.message, "build");
   let play = plan.change.play;
   for (const { payer, name, amount } of choices.selected) {
@@ -987,7 +1000,7 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
     case "cast": {
       const cast = withCastingTools(sheet, command.artificer, withHomunculus(sheet, planSpell(sheet, command)), preview);
       const winter = withWinter(sheet, command, withCauldron(sheet, command, options, cast), { board: options.markLive, preview });
-      return withCastOptions(sheet, command, winter);
+      return withCastOptions(sheet, command, winter, options);
     }
     case "castItem":
       return planItemCast(sheet, command, options);

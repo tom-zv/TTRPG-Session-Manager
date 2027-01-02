@@ -18,11 +18,6 @@ export function divinationSlots(sheet: PcSheet, rank = 6) {
   return wizardSlots(sheet).filter(row => row.spent > 0 && row.slotLevel! < Math.min(rank, 6));
 }
 
-/** The labels come from the server's imported printing. A bonus target and a spirit with its own block
- * are narrower than all Enchantments and Conjurations respectively. */
-const additionalTarget = (spell: PcSpell) => spell.details?.higherLevels?.some(line =>
-  /(?:target|affect) (?:one|an) additional (?:willing )?(?:creature|humanoid|beast)/i.test(line));
-
 export function wizardCastChoices(sheet: PcSheet, entry: PcClass, spell: PcSpellView, payment: Cast["payment"]) {
   const own = spell.sourceId === wizardSource(sheet.build, entry)?.id;
   const rank = slotRank(sheet, payment);
@@ -35,10 +30,7 @@ export function wizardCastChoices(sheet: PcSheet, entry: PcClass, spell: PcSpell
     createWard: abjuration && held("ward") && !wardPool(sheet, entry),
     restore: restore.length > 0,
     overchannel: !!rank && rank <= 5 && own && damage && held("overchannel"),
-    split: !!rank && school === "enchantment" && !!additionalTarget(spell) && held("split"),
-    empower: !!rank && school === "transmutation" && !spell.magic?.attack && !spell.magic?.save && held("empoweredTransmutation"),
     splinter: !!rank && summonsSpirit(spell) && held("splinter"),
-    thralls: !!spell.magic && /^animate dead$/i.test(spell.name) && held("thralls"),
     shape: !sheet.play.druid?.shape && !!spell.magic && /^polymorph$/i.test(spell.name) && held("shapeShifter"),
     bead: !!rank && rank <= 4 && held("abeyance"),
     fastRitual: own && payment.kind === "ritual" && held("awakened"),
@@ -48,7 +40,7 @@ export function wizardCastChoices(sheet: PcSheet, entry: PcClass, spell: PcSpell
 }
 
 export const castCounter = {
-  createWard: "ward", split: "split", empower: "empoweredTransmutation", shape: "shapeShifter", bead: "abeyance",
+  createWard: "ward", shape: "shapeShifter", bead: "abeyance",
   splinter: "splinter", fastRitual: "awakened", fromMind: "castFromMind",
 } as const satisfies Partial<Record<keyof WizardCasting, WizardCounter>>;
 
@@ -117,7 +109,6 @@ export function wizardCast(sheet: PcSheet, wizard: WizardCasting | undefined, pl
   if (!wizards.length) return plan;
   if (lostWizardSpell(sheet, spell)) return insufficient("One with the Word temporarily prevents casting this spell from any source.");
   let play = plan.change.play ?? sheet.play;
-  let castLevel = plan.cast.castLevel;
   if (activeWizardForm(sheet.build, play) && !canCastTransmuted(spell)) {
     return insufficient("While shape-shifted, cast only Transmutations without costly or consumed components.");
   }
@@ -140,7 +131,6 @@ export function wizardCast(sheet: PcSheet, wizard: WizardCasting | undefined, pl
         if (!slot) return insufficient("Recover an expended lower-level slot of level 5 or less.");
         play = wizardSpend(play, slot, -1);
       }
-      if (choices.split || choices.empower || choices.thralls) castLevel++;
       if (choices.overchannel) state.overchannel = (state.overchannel ?? 0) + 1;
       if (choices.shape) {
         const found = services.wizardBeast;
@@ -157,7 +147,7 @@ export function wizardCast(sheet: PcSheet, wizard: WizardCasting | undefined, pl
     play = withWizard(play, state);
   }
   return {
-    ...plan, cast: { ...plan.cast, castLevel },
+    ...plan,
     change: { ...plan.change, ...(play !== sheet.play && { play }) },
   };
 }

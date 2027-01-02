@@ -88,7 +88,7 @@ export function Evoker({ panel }: { panel: WizardPanel }) {
       <p>A cantrip that misses or is saved against still deals half damage. Its other effects don’t apply.</p>
     </Group>
     {has("empoweredEvocation") && <p>Empowered Evocation · {signed(intelligence)} to one damage roll of a Wizard Evocation.</p>}
-    {has("sculpt") && <p>Sculpt Spells · protect 1 + spell level visible creatures. They save automatically and take no damage in place of half.</p>}
+    {has("sculpt") && <p>Sculpt Spells · tick when casting an Evocation spell to protect 1 + spell level visible creatures.</p>}
     {has("overchannel") && <Group title={"Overchannel · " + used + " used since Long Rest"}>
       <p>Choose Overchannel when casting a damaging {entry.origin.name} spell with a level 1–5 slot. Maximize damage this turn.</p>
       <p>{used ? "Next use · " + (used + 1) + "d12 Necrotic damage to you per slot level." : "First use has no backlash."}</p>

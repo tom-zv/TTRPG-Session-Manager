@@ -26,10 +26,7 @@ export interface WizardCasting {
   createWard?: true;
   restore?: PcPoolId;
   overchannel?: true;
-  split?: true;
-  empower?: true;
   splinter?: true;
-  thralls?: true;
   shape?: { beastId: number; keepTemp?: true };
   bead?: true;
   fastRitual?: true;

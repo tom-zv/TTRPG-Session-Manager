@@ -1,6 +1,7 @@
 import type { PcCastTerms } from "../../../../DTO/pcCatalog/types.js";
 import type { EffectDuration } from "../../../../DTO/effects/types.js";
-import { TRANSMUTABLE, type PcCastOption } from "../../../../DTO/pcSheets/types.js";
+import { TRANSMUTABLE, type PcCastingPayment, type PcCastOption, type PcClassId, type PcSpellView } from "../../../../DTO/pcSheets/types.js";
+import type { CastOption } from "../../../dnd5e/featureUse.js";
 import type { Spell } from "../../../dnd5e/spell.js";
 import { castAt } from "../../../dnd5e/spellEffect.js";
 import type { LastingRules, UseRules } from "../../../dnd5e/useRules.js";
@@ -10,6 +11,26 @@ import type { CastChoice, SelectedOption } from "./castOptions.js";
 
 const gainsCreature = (rules: UseRules) => rules.steps.some(({ targets }) =>
   targets.who === "creatures" && !targets.repeat && !!targets.count?.perLevel);
+
+/** Whether the cast's own steps target only one creature at this cast level. */
+function oneCreature(rules: UseRules, baseLevel: number, castLevel: number) {
+  const castSteps = rules.steps.filter(({ when }) => !when || when.includes("cast"));
+  if (!castSteps.length) return false;
+  return castSteps.every(({ targets }) => {
+    if (targets.who !== "creatures" || targets.repeat || !targets.count) return false;
+    return targets.count.base + (targets.count.perLevel ?? 0) * Math.max(0, castLevel - baseLevel) === 1;
+  });
+}
+
+function hasAttackOrSave(printed: Spell, rules: UseRules | null | undefined) {
+  return !!printed.attack || !!printed.saves.length
+    || !!rules?.steps.some(step => step.test?.kind === "attack" || step.test?.kind === "save")
+    || !!rules?.effect?.saves?.length || !!rules?.effect?.variants?.some(part => part.rules.saves?.length);
+}
+
+/** Which row mark a cast option's change controls, if any. */
+export const markForChange = (change?: CastOption["change"]): TargetMark | undefined =>
+  change === "heightened" ? "heightened" : change === "careful" || change === "sculpt" ? "careful" : undefined;
 
 /** A recurring save belongs to the creature receiving the effect, even when the initial step has no test. */
 function hasSaveTarget({ steps, effect }: UseRules) {
@@ -33,12 +54,20 @@ export function extended(duration: EffectDuration): EffectDuration {
   return { ...duration, count: Math.min(1440 * minute, duration.count * 2) };
 }
 
+export interface SpellOptionContext {
+  brief?: PcCastTerms["brief"];
+  quick: boolean;
+  payment?: PcCastingPayment;
+  spell?: Pick<PcSpellView, "name" | "level" | "magic">;
+  classId?: PcClassId;
+}
+
 /**
- * Only offer what the spell can use. A spell can name a type in a later step alone. An instantaneous spell has no duration
- * to extend, whatever it leaves behind. `quick`: whether a shorter casting time would change this cast.
+ * Only offer what the spell and payment can use. Shared across the encounter form, sheet cast dialog and server.
+ * A spell can name a type in a later step alone. An instantaneous spell has no duration to extend, whatever it leaves behind.
  */
-export function spellOptions(choices: CastChoice[], printed: Spell | null | undefined, level: number, { brief, quick }: { brief?: PcCastTerms["brief"]; quick: boolean }) {
-  if (!choices.some(({ rule }) => rule.change || rule.takes)) return choices;
+export function spellOptions(choices: CastChoice[], printed: Spell | null | undefined, level: number, { brief, quick, payment, spell, classId }: SpellOptionContext) {
+  if (!choices.length) return choices;
   const rules = printed && castAt(printed, level).rules;
   const types = new Set([...(printed?.damageTypes ?? []), ...rules?.steps.flatMap(step =>
     step.results.flatMap(result => result.kind === "damage" ? result.damageTypes : [])) ?? []].map(type => type.toLowerCase()));
@@ -51,11 +80,22 @@ export function spellOptions(choices: CastChoice[], printed: Spell | null | unde
     }
   }
   const eligible = TRANSMUTABLE.filter(type => types.has(type));
+  const spellName = printed?.name ?? spell?.name;
+  const school = (printed?.school ?? spell?.magic?.school)?.toLowerCase();
+  const baseLevel = printed?.level ?? spell?.level ?? level;
   return choices.flatMap((choice): CastChoice[] => {
-    switch (choice.rule.change) {
+    const { rule } = choice;
+    if (rule.spells && (!spellName || !rule.spells.some(name => name.toLowerCase() === spellName.toLowerCase()))) return [];
+    if (rule.ownClass && (!choice.classId || !classId || choice.classId !== classId)) return [];
+    if (rule.school && school !== rule.school) return [];
+    if (rule.slot && payment?.kind !== "slot") return [];
+    if (rule.minLevel !== undefined && baseLevel < rule.minLevel) return [];
+    if (rule.noAttackOrSave && (printed ? hasAttackOrSave(printed, rules) : !spell?.magic || !!spell.magic.attack || !!spell.magic.save)) return [];
+    switch (rule.change) {
       case "careful":
+      case "sculpt":
       case "heightened": {
-        const mark = choice.rule.change;
+        const mark: TargetMark = rule.change === "heightened" ? "heightened" : "careful";
         if (!rules || canChooseTarget(rules, mark)) return [choice];
         // A printed save can be missing from the steps. A save explicitly on the caster alone does not qualify.
         const modeled = hasSaveTarget(rules);
@@ -68,18 +108,23 @@ export function spellOptions(choices: CastChoice[], printed: Spell | null | unde
         return [{ ...choice, note: [choice.note, note].filter(Boolean).join(" ") }];
       }
       case "twin": return rules && gainsCreature(rules) ? [choice] : [];
+      case "level": return [choice];
+      case "secondTarget": return rules ? oneCreature(rules, printed!.level, level) ? [choice] : [] : rule.spells ? [choice] : [];
       case "extend": {
         const duration = rules?.effect?.duration;
         return brief || /\b\d+ (minutes?|hours?)\b/i.test(printed?.duration ?? "") && (!duration || extended(duration) !== duration) ? [choice] : [];
       }
       case "transmute": return eligible.length ? [{ ...choice, types: eligible }] : [];
-      default: return choice.rule.takes && !quick ? [] : [choice];
+      default: return rule.takes && !quick ? [] : [choice];
     }
   });
 }
 
-export const effectiveLevel = (spell: Spell | undefined, level: number, options: SelectedOption[] = []) =>
-  spell && options.some(row => row.rule.change === "twin") && gainsCreature(spell.cast) ? level + 1 : level;
+export function effectiveLevel(spell: Spell | undefined, level: number, options: SelectedOption[] = []) {
+  const extra = options.filter(({ rule: { change } }) =>
+    change === "level" || change === "twin" && !!spell && gainsCreature(spell.cast)).length;
+  return level + extra;
+}
 
 function changeEffect<T extends LastingRules>(effect: T, extend: boolean, swap: PcCastOption["swap"], lines: string[]): T {
   const { changes, duration } = effect;
@@ -95,19 +140,30 @@ const replace = (types: string[], { from, to }: NonNullable<PcCastOption["swap"]
   [...new Set(types.map(type => type.toLowerCase() === from ? to : type))];
 
 /** Apply once, before the steps are resolved or frozen for a later use. Never mutate a catalog spell. */
-export function changedRules(rules: UseRules, options: SelectedOption[] = [], charisma = 0, printed?: Spell): WholeRules {
+export function changedRules(rules: UseRules, options: SelectedOption[] = [], charisma = 0, printed?: Spell, castLevel = 0): WholeRules {
   if (!options.length) return rules;
   const has = (change: CastChoice["rule"]["change"]) => options.some(row => row.rule.change === change);
   const swap = options.find(row => row.rule.change === "transmute")?.pick.swap;
   const extend = has("extend"), second = has("secondTarget");
   const { effect } = rules;
   // A sheet copy without Compendium data has no steps. Keep the paid option's note even there.
-  const marks = options.flatMap(({ name, rule: { change } }): NonNullable<WholeRules["marks"]> =>
-    (change === "heightened" || change === "careful") && (!printed && !rules.steps.length || canChooseTarget(rules, change))
-      ? [{ name, mark: change, limit: change === "heightened" ? 1 : Math.max(1, charisma) }] : []);
+  const canMarkNow = (mark: TargetMark) => !printed && !rules.steps.length || canChooseTarget(rules, mark);
+  const rawMarks = options.flatMap(({ name, rule: { change } }): NonNullable<WholeRules["marks"]> => {
+    const mark = markForChange(change);
+    if (!mark || !canMarkNow(mark)) return [];
+    const limit = change === "heightened" ? 1 : change === "sculpt" ? 1 + castLevel : Math.max(1, charisma);
+    return [{ name, mark, limit }];
+  });
+  // Careful and Sculpt share one protection mark on a target row. Combine their limits into one control when both are ticked.
+  const protect = rawMarks.filter(row => row.mark === "careful");
+  const marks: NonNullable<WholeRules["marks"]> = [
+    ...rawMarks.filter(row => row.mark !== "careful"),
+    ...(protect.length === 1 ? protect : protect.length > 1 ? [{ mark: "careful" as const, name: "Protected", limit: protect.reduce((sum, row) => sum + row.limit, 0) }] : []),
+  ];
   const steps = rules.steps.map(step => {
     const { targets } = step;
-    return { ...step, ...(second && targets.who === "creatures" && targets.count && { targets: {
+    const atCast = !step.when || step.when.includes("cast");
+    return { ...step, ...(second && atCast && targets.who === "creatures" && targets.count && { targets: {
       ...targets, count: { ...targets.count, base: targets.count.base + 1 },
     } }), ...(swap && { results: step.results.map(result => result.kind === "damage"
       ? { ...result, damageTypes: replace(result.damageTypes, swap) } : result) }) };

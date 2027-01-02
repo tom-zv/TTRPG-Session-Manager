@@ -1441,6 +1441,90 @@ test("a spell without rules keeps the option and warns that nobody is marked", a
   expect(form.getByText("Heightened Spell: no targets marked.")).toBeVisible();
 });
 
+test("Sculpt Spells protects two targets on Fireball with no half damage and works on an Evocation cantrip with a save", async () => {
+  table.sheet = trained([
+    { key: "sculpt", name: "Sculpt Spells", onCast: { school: "evocation", change: "sculpt" }, steps: [] },
+  ]);
+  const player = open("phone"), form = await useSpell(player.user, "Fireball");
+  await player.user.click(form.getByRole("checkbox", { name: /Sculpt Spells/ }));
+  await choose(player.user, form, "Goblin", "Orc");
+  await player.user.click(form.getByRole("checkbox", { name: "Sculpt Spells for Goblin" }));
+  await player.user.click(form.getByRole("checkbox", { name: "Sculpt Spells for Orc" }));
+  expect(form.queryByText(/Saved/)).toBeNull();
+  await type(player.user, form.getByRole("textbox", { name: "Fire damage" }), "29");
+  await send(player.user, form);
+  const intent = await sentIntent();
+  expect(intent.rows).toEqual([{ step: 0, target: copy(GOBLIN), mark: "careful" }, { step: 0, target: copy(ORC), mark: "careful" }]);
+  player.view.unmount();
+  table.proposals = [fireball({}, intent)];
+  const { user } = open("gm"), gm = await review(user);
+  expect(gm.getByRole("group", { name: "Goblin" })).toHaveTextContent("Sculpted · Saved");
+  expect(gm.getByRole("group", { name: "Orc" })).toHaveTextContent("Sculpted · Saved");
+  await user.click(gm.getByRole("button", { name: "All failed" }));
+  expect(mark(gm, "Goblin", "Saved")).toHaveAttribute("aria-pressed", "true");
+  expect(mark(gm, "Orc", "Saved")).toHaveAttribute("aria-pressed", "true");
+  await send(user, gm);
+  await waitFor(() => expect(used()).toHaveLength(1));
+  expect(used()[0].defenses).toBeUndefined();
+
+  // Cantrip with a save protects 1 + 0 = 1 creature.
+  const cantrip = open("gm"), cForm = await useSpell(cantrip.user, "Acid Splash", "gm");
+  await cantrip.user.click(cForm.getByRole("checkbox", { name: /Sculpt Spells/ }));
+  await choose(cantrip.user, cForm, "Goblin", "Orc");
+  await cantrip.user.click(cForm.getByRole("checkbox", { name: "Sculpt Spells for Goblin" }));
+  await cantrip.user.click(cForm.getByRole("checkbox", { name: "Sculpt Spells for Orc" }));
+  expect(cForm.getByText("Sculpt Spells: 2 chosen, normally up to 1.")).toBeVisible();
+});
+
+test("Careful and Sculpt together show one protection toggle per row and keep the mark until both are unticked", async () => {
+  table.sheet = trained([
+    { key: "careful", name: "Careful Spell", onCast: { group: "metamagic", change: "careful" }, cost: { pool: "breath", amount: 1 }, steps: [] },
+    { key: "sculpt", name: "Sculpt Spells", onCast: { school: "evocation", change: "sculpt" }, steps: [] },
+  ]);
+  const { user } = open("gm"), form = await useSpell(user, "Fireball", "gm");
+  const ticks = within(form.getByRole("group", { name: "Cast options" }));
+  await user.click(ticks.getByRole("checkbox", { name: /Careful Spell/ }));
+  await user.click(ticks.getByRole("checkbox", { name: /Sculpt Spells/ }));
+  await choose(user, form, "Goblin");
+  const row = within(form.getByRole("group", { name: "Goblin" }));
+  expect(row.getAllByRole("checkbox")).toHaveLength(1);
+  await user.click(row.getByRole("checkbox", { name: "Protected for Goblin" }));
+  expect(row.getByText("Protected · Saved")).toBeVisible();
+  // Unticking Careful leaves Sculpt Spells active and keeps the mark on the row.
+  await user.click(ticks.getByRole("checkbox", { name: /Careful Spell/ }));
+  expect(row.getByRole("checkbox", { name: "Sculpt Spells for Goblin" })).toBeChecked();
+  expect(row.getByText("Sculpted · Saved")).toBeVisible();
+  // Unticking Sculpt clears the mark.
+  await user.click(ticks.getByRole("checkbox", { name: /Sculpt Spells/ }));
+  expect(row.queryByRole("checkbox")).toBeNull();
+});
+
+test("Split Enchantment raises Hold Person at level 2 to two targets on a level 2 slot and hides on a ritual", async () => {
+  const splitUse: FeatureUse = { key: "split", name: "Split Enchantment", onCast: { school: "enchantment", slot: true, change: "twin" }, cost: { pool: "breath", amount: 1 }, steps: [] };
+  const base = trained([splitUse]);
+  const withRitual = reprojectSheet(base, {
+    build: { ...base.build, spellSources: [{ ...base.build.spellSources[0], ritualFromSpellbook: true, spells: base.build.spellSources[0].spells.map(row =>
+      row.name === "Hold Person" ? { ...row, ritual: true } : row) }] },
+  });
+  table.sheet = { ...withRitual, featureCatalog: base.featureCatalog };
+  const { user } = open("phone"), form = await useSpell(user, "Hold Person");
+  expect(form.getByText("0 of 1")).toBeVisible();
+  await user.click(form.getByRole("checkbox", { name: /Split Enchantment/ }));
+  expect(form.getByText("0 of 2")).toBeVisible();
+  expect(form.getByText("Level 2 slot · 1 Breath · Action")).toBeVisible();
+  // Switching to ritual removes Split Enchantment from the offered ticks.
+  await user.click(form.getByRole("checkbox", { name: /Split Enchantment/ }));
+  await user.selectOptions(form.getByRole("combobox", { name: "Pay with" }), form.getByRole("option", { name: /Ritual/ }));
+  expect(form.queryByRole("checkbox", { name: /Split Enchantment/ })).toBeNull();
+});
+
+test("Split Enchantment is disabled when its counter is at zero", async () => {
+  table.sheet = trained([{ key: "split", name: "Split Enchantment", onCast: { school: "enchantment", slot: true, change: "twin" }, cost: { pool: "breath", amount: 1 }, steps: [] }], 2);
+  const { user } = open("phone"), form = await useSpell(user, "Hold Person");
+  expect(form.getByRole("checkbox", { name: /Split Enchantment/ })).toBeDisabled();
+  expect(form.getByText("Needs 1 · 0 left")).toBeVisible();
+});
+
 test.each(["Careful", "Heightened"])("an unassigned %s Spell warns but still sends", async option => {
   table.sheet = targeting();
   const { user } = open("phone"), form = await useSpell(user, "Fireball");

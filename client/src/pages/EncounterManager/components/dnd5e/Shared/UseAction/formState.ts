@@ -1,5 +1,5 @@
 import { canQuicken } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
-import { spellOptions } from "shared/domain/encounters/dnd5e/useAction/spellOptions.js";
+import { markForChange, spellOptions } from "shared/domain/encounters/dnd5e/useAction/spellOptions.js";
 import { castOptionsOf, sameChoice } from "shared/domain/encounters/dnd5e/useAction/castOptions.js";
 import { useEffect, useRef, useState } from "react";
 import type { ProposalCommand } from "shared/DTO/actionProposals.js";
@@ -224,6 +224,7 @@ export function useForm(props: FormProps) {
   const castOptions = sheet && spell && payment.kind === "cast" ? {
     choices: spellOptions(castOptionsOf(sheet, spell, paidLevel ?? spell.level), props.records.spell, paidLevel ?? spell.level, {
       brief: bound?.brief, quick: canQuicken(spell, { payment: payment.casting, castLevel: paidLevel ?? spell.level }, { printed: props.records.spell ?? undefined }),
+      payment: payment.casting, spell, classId: sheet.build.spellSources.find(row => row.id === spell.sourceId)?.classId,
     }), picks: stored.options ?? [], spell, payment: payment.casting, marked: payment.marked,
   } : undefined;
   const quickWarning = turnMember && isSpell && !later && bound?.command
@@ -409,7 +410,7 @@ export function useForm(props: FormProps) {
     const clear = <T extends { damageType?: string }>(values: Record<string, T>) =>
       Object.fromEntries(Object.entries(values).map(([key, entry]) => [key, { ...entry, damageType: undefined }]));
     const swapped = !sameJson(swap(before) ?? null, swap(options) ?? null);
-    const selected = castOptions?.choices.filter(choice => options.some(pick => sameChoice(choice.pick, pick))).map(choice => choice.rule.change);
+    const selected = castOptions?.choices.filter(choice => options.some(pick => sameChoice(choice.pick, pick))).map(choice => markForChange(choice.rule.change));
     const rows = use.rows.flatMap(row => {
       if (row.step === rules.markStep && !selected?.includes("heightened")) return [];
       const removed = row.mark && !selected?.includes(row.mark);

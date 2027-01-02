@@ -130,7 +130,7 @@ type CastPopoverProps = {
 export function CastPopover(props: CastPopoverProps) {
   const { sheet } = usePcSheetAdapter();
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === props.sourceId && entry.id === props.spellId);
-  return spell?.spellId && castOptionsOf(sheet, spell, spell.level).some(row => row.rule.change)
+  return spell?.spellId && castOptionsOf(sheet, spell, spell.level).some(row => row.rule.change || row.rule.school || row.rule.noAttackOrSave)
     ? <WithSpell {...props} id={spell.spellId} /> : <CastChoicesPanel {...props} />;
 }
 
@@ -209,14 +209,16 @@ function CastChoicesPanel({ anchor, sourceId, spellId, entryKey, onClose, printe
   const reinforcements = !desk && spell.rangerGrant === "reinforcements";
   const chosen: CastChoices = { ...(growth && { plantGrowth }), ...(reinforcements && feyMinute && { feyMinute }),
     ...(quarry?.off && { noQuarry: true as const }) };
-  const base = chosenCasting(spell, chosen, { catalog });
+  const base = chosenCasting(spell, chosen, { catalog, ...(printed !== undefined && { spell: printed, ...(printed && { printed }) }) });
   const available = pcCastChoices(sheet, sourceId, spellId, base, { ...chosen, ...(winter?.preview && { winter: winter.preview }) });
   const paymentChoice = available.find(row => paymentKey(row.payment) === method) ?? available[0];
-  const level = paymentChoice?.castLevel ?? spell.level;
-  const ticks = spellOptions(castOptionsOf(sheet, spell, level), printed, level, {
-    brief: paymentChoice && castTermsOf(spell, paymentChoice.payment, base)?.brief, quick: !paymentChoice || canQuicken(spell, paymentChoice, base),
+  const ticksFor = (choice: PcCastChoice) => spellOptions(castOptionsOf(sheet, spell, choice.castLevel), printed, choice.castLevel, {
+    brief: castTermsOf(spell, choice.payment, base)?.brief, quick: canQuicken(spell, choice, base),
+    payment: choice.payment, spell, classId: source?.classId,
   });
-  const options = ticks.length && paymentChoice ? [paymentChoice] : available;
+  const anyTicks = available.some(choice => ticksFor(choice).length > 0);
+  const ticks = paymentChoice ? ticksFor(paymentChoice) : [];
+  const options = anyTicks && paymentChoice ? [paymentChoice] : available;
   const { selected } = selectedOptions(ticks, picks);
   const rules = paymentChoice ? optionTerms(spell, paymentChoice, selected, base) : base;
   const terms = paymentChoice && castTermsOf(spell, paymentChoice.payment, rules);
@@ -353,7 +355,7 @@ function CastChoicesPanel({ anchor, sourceId, spellId, entryKey, onClose, printe
             {forms.map((name, index) => <option key={name} value={index}>{name}</option>)}
           </select>
         </label>}
-        {paymentChoice && (ticks.length > 0 || picks.length > 0) && <>
+        {paymentChoice && (anyTicks || picks.length > 0) && <>
           {available.length > 1 && <label className={styles.mode}>Pay with
             <select value={paymentKey(paymentChoice.payment)} onChange={event => { chooseMethod(event.target.value); setExcepted(undefined); }}>
               {available.map(row => <option key={paymentKey(row.payment)} value={paymentKey(row.payment)}>{[choiceLabel(row), row.remaining].filter(Boolean).join(" · ")}</option>)}
@@ -386,7 +388,7 @@ function CastChoicesPanel({ anchor, sourceId, spellId, entryKey, onClose, printe
                 onKeyDown={ignoreHeldEnter}
                 onClick={() => void cast(option)}
               >
-                <span>{[ticks.length > 0 && "Cast", choiceLabel(option), selected && optionCost(selected), castNeedsConcentration(spell, option, rules) && reminder,
+                <span>{[anyTicks && "Cast", choiceLabel(option), selected && optionCost(selected), castNeedsConcentration(spell, option, rules) && reminder,
                   markBoard?.marked && !quarry && castNeedsConcentration(spell, option, rules) && "Ends " + markBoard.ends].filter(Boolean).join(" · ")}</span>{" "}
                 {option.remaining && <span className={styles.remaining}>{option.remaining}</span>}
               </button>

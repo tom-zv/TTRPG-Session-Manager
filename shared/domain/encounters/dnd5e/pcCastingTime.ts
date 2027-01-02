@@ -1,4 +1,5 @@
 import type { CastChoice } from "./useAction/castOptions.js";
+import type { Spell as CompendiumSpell } from "../../dnd5e/spell.js";
 import type { PcItemSpell, PcSheet, PcSheetCommand, PcSpell, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
 import type { PcCastTerms } from "shared/DTO/pcCatalog/types.js";
 import type { WizardScroll } from "shared/DTO/pcSheets/wizard.js";
@@ -12,6 +13,8 @@ export interface PcCastRules extends Pick<PcCastTerms, "takes" | "brief"> {
   catalog?: PcCastingLookup;
   /** The current visible printing, after resolving a linked cast on the locked sheet. */
   printed?: { castingTime?: string; concentration?: boolean };
+  /** The full Compendium spell when loaded, for checking cast option rules. */
+  spell?: CompendiumSpell | null;
   /** Only a verified choice of the longer casting time, e.g. Plant Growth. */
   longCast?: boolean;
   /** A verified use of Awakened Spellbook (TCE p79) removes the extra ten minutes only. */

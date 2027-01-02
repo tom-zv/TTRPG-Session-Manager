@@ -72,9 +72,12 @@ const SPELLS = {
     { when: ["targetTurnStart"], targets: some, test: null, results: [{ on: "always", kind: "damage", damageTypes: ["poison"], amount: { dice: { base: 1, sides: 6 } } }] },
   ], effect: { duration: { kind: "manual" }, conditions: [{ name: "poisoned" }] } } },
   spark: { level: 0, cast: { steps: [] } },
+  splash: { level: 0, school: "evocation", cast: { steps: [{ targets: area, test: save("dex"), results: [{ on: "landed", kind: "damage", damageTypes: ["acid"], amount: { dice: { base: 1, sides: 6, perLevel: 1 } } }] }] } },
+  charm: { level: 2, school: "enchantment", concentration: true, cast: { steps: [{ targets: { who: "creatures", count: { base: 1, perLevel: 1 } }, test: save("wis"), results: [{ on: "landed", kind: "effect" }] }],
+    effect: { duration: { kind: "manual" }, conditions: [{ name: "paralyzed" }] } } },
   swift: { level: 1, castingTime: "1 bonus action", cast: { steps: [{ targets: some, test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 2, sides: 4 } } }] }] } },
   ward: { level: 1, castingTime: "1 reaction", cast: { steps: [] } },
-} satisfies Record<string, { level: number; concentration?: true; castingTime?: string; cast: SpellCast }>;
+} satisfies Record<string, { level: number; school?: Spell["school"]; concentration?: true; castingTime?: string; cast: SpellCast }>;
 export type SpellName = keyof typeof SPELLS;
 
 const hits: UseStep["results"] = [{ on: "always", kind: "damage", damageTypes: ["radiant"], amount: { dice: { base: 1, sides: 4 } } }, { on: "always", kind: "effect" }];
@@ -83,6 +86,8 @@ const USES = {
   quick: { name: "Quickened Spell", onCast: { group: "metamagic", takes: "bonus action" }, limit: "turn", cost: { pool: "breath", amount: 2 }, steps: [] },
   heightened: { name: "Heightened Spell", onCast: { group: "metamagic", change: "heightened" }, cost: { pool: "breath", amount: 2 }, steps: [] },
   careful: { name: "Careful Spell", onCast: { group: "metamagic", change: "careful" }, cost: { pool: "breath", amount: 1 }, steps: [] },
+  sculpt: { name: "Sculpt Spells", onCast: { school: "evocation", change: "sculpt" }, steps: [] },
+  split: { name: "Split Enchantment", onCast: { school: "enchantment", slot: true, change: "twin" }, cost: { pool: "breath", amount: 1 }, steps: [] },
   subtle: { name: "Subtle Spell", onCast: { group: "metamagic" }, cost: { pool: "breath", amount: 1 }, steps: [] },
   mend: { name: "Second Wind", timing: "bonus action", cost: { pool: "breath", amount: 1 },
     steps: [{ targets: { who: "self" }, test: null, results: [{ on: "always", kind: "heal", amount: { printed: true } }] }] },
@@ -123,7 +128,8 @@ export async function useTable() {
   const inputOf = (name: SpellName) => {
     const { cast, level, ...row } = SPELLS[name];
     const castingTime = "castingTime" in row ? row.castingTime : "1 action";
-    return { name, source: "IRONVALE", level, school: "evocation", ritual: false, concentration: "concentration" in row, castingTime,
+    const school = "school" in row ? row.school : "evocation";
+    return { name, source: "IRONVALE", level, school, ritual: false, concentration: "concentration" in row, castingTime,
       castingUnit: castingTime.slice(2), range: "60 feet", components: { v: true, s: true, m: false }, materialConsumed: false, duration: "Instantaneous",
       description: "Text.", classes: [], damageTypes: [], saves: [], conditions: [], aliases: [], cast };
   };

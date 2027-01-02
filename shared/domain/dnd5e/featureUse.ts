@@ -2,6 +2,7 @@ import type { PcCastTerms, PcCatalogBranch, PcSlotPrice } from "../../DTO/pcCata
 import type { PcTiming } from "../../DTO/pcSheets/types.js";
 import { at, list, object, oneOf, optional, when, whole, type Check } from "../shapeChecks.js";
 import type { WriteValidation } from "../writeValidation.js";
+import { SPELL_SCHOOLS, type SpellSchool } from "./spell.js";
 import { ADDED_NUMBERS, rulesFormat, type AddedNumber, type Amount, type LastingEffect, type UseRules } from "./useRules.js";
 
 /**
@@ -48,8 +49,17 @@ export interface FeatureUse extends UseRules {
 /** An option of a spell, chosen and paid for when casting it. */
 export interface CastOption {
   spells?: string[];
+  school?: SpellSchool;
+  /** Paid with a spell slot (Spellcasting or Pact Magic). */
+  slot?: true;
+  /** Spell level must be at least this (1 excludes cantrips). */
+  minLevel?: number;
+  /** The spell makes no attack roll and forces no saving throw. */
+  noAttackOrSave?: true;
+  /** Only spells cast from the class that holds this feature. */
+  ownClass?: true;
   group?: "metamagic";
-  change?: "twin" | "extend" | "transmute" | "secondTarget" | "heightened" | "careful";
+  change?: "twin" | "level" | "extend" | "transmute" | "secondTarget" | "heightened" | "careful" | "sculpt";
   beside?: true;
   takes?: "bonus action";
   /** The spell lasts a minute and needs no Concentration. */
@@ -176,8 +186,14 @@ const castAlone: Check = (value, path) => {
 };
 
 const castOption = object({
-  spells: optional(list(useText(FEATURE_USE_LIMITS.name), 1)), group: optional(oneOf("metamagic")),
-  change: optional(oneOf("twin", "extend", "transmute", "secondTarget", "heightened", "careful")),
+  spells: optional(list(useText(FEATURE_USE_LIMITS.name), 1)),
+  school: optional(oneOf(...SPELL_SCHOOLS)),
+  slot: optional(oneOf(true)),
+  minLevel: optional(whole(1, 9)),
+  noAttackOrSave: optional(oneOf(true)),
+  ownClass: optional(oneOf(true)),
+  group: optional(oneOf("metamagic")),
+  change: optional(oneOf("twin", "level", "extend", "transmute", "secondTarget", "heightened", "careful", "sculpt")),
   beside: optional(oneOf(true)), takes: optional(oneOf("bonus action")),
   brief: optional(oneOf("minute")), adds: optional(useText(FEATURE_USE_LIMITS.note)),
 });

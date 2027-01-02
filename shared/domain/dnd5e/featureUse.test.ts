@@ -162,4 +162,7 @@ test("only a cast may charge by spell level and it has no separate steps or timi
   expect(paths({ ...choice, onCast: undefined })).toContain("uses.0.cost.per.level");
   expect(paths({ ...choice, timing: "action", steps: heal.steps })).toEqual(expect.arrayContaining(["uses.0.timing", "uses.0.steps"]));
   expect(paths({ ...choice, onCast: { takes: "reaction" } })).toContain("uses.0.onCast.takes");
+  expect(paths({ key: "sculpt", name: "Sculpt Spells", steps: [], onCast: { school: "evocation", change: "sculpt" } })).toEqual([]);
+  expect(paths({ key: "split", name: "Split Enchantment", steps: [], onCast: { school: "enchantment", slot: true, minLevel: 1, noAttackOrSave: true, ownClass: true, change: "level" } })).toEqual([]);
+  expect(paths({ key: "bad", name: "Bad", steps: [], onCast: { school: "mythic", minLevel: 0 } })).toEqual(["uses.0.onCast.school", "uses.0.onCast.minLevel"]);
 });
