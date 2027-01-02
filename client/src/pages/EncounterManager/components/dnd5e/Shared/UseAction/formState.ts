@@ -28,7 +28,7 @@ import { creatureQuestion, printedKinds } from "shared/domain/encounters/dnd5e/c
 import { sheetNumber, spellAttackId } from "shared/domain/encounters/dnd5e/pcHits.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { reachesNow } from "shared/domain/encounters/dnd5e/useAction/later.js";
-import { allows, appliesDirectly, effectAt, extraAt, gets, isConditional, isDerived, isFriend, ownSteps, partOf, playerMaySend, resolveUse, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { allows, appliesDirectly, effectAt, extraAt, gets, isConditional, isDerived, isFriend, ownSteps, partOf, playerMaySend, resolveUse, startsWith, stepsOf, variantsOf, type OpenAnswer, type ResolvedRow } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { GIVEN_RANGES, type GivenNumbers, type UseActionRequest, type UseExtra, type UseIntent, type UseMember, type UseOutcome, type UsePayment, type UseSource } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { useDamagePreview } from "../../../../api/dnd5e/encounters/query/useDamagePreview.js";
 import { useSendProposal } from "../../../../api/dnd5e/encounters/query/useProposals.js";
@@ -435,11 +435,12 @@ export function useForm(props: FormProps) {
     edit({ ...patch, active: place });
     if (place === undefined) targets.replace([]);
   };
-  /** The same for a step or added result that is opened. With nobody of its own it starts with those already chosen, unless a condition says whom it is for. */
+  /** The same for a step or added result that is opened. With nobody of its own it starts with those already chosen, where they can be meant again. */
   const activate = (place: number, patch: Partial<ActionDraft> = {}) => {
     const next = { ...use, ...patch };
     if (targetsOf(next, place).length) return moveTo(place, patch);
-    const ids = place >= 0 && isConditional(rules.steps[place]) ? [] : (use.active === undefined ? targets.ids : targetsOf(use, use.active)).filter(id => raisesAt(next, place) || !memberOf(id)?.inGrave);
+    const step = rules.steps[place], earlier = use.active === undefined ? undefined : rules.steps[use.active];
+    const ids = step && (earlier ? !startsWith(step, earlier) : isConditional(step)) ? [] : (use.active === undefined ? targets.ids : targetsOf(use, use.active)).filter(id => raisesAt(next, place) || !memberOf(id)?.inGrave);
     moveTo(place, { ...patch, ...(place < 0 ? { added: next.added.map((group, index) => addedSlot(index) === place ? { ...group, targets: ids } : group) }
       : { rows: [...next.rows, ...ids.map(target => ({ step: place, target }))] }) });
   };

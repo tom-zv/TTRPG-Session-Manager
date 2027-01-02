@@ -33,6 +33,14 @@
   }
 }
 
+/* Two rows of it. More of them scroll, so the board or the sheet below keeps its room. */
+@media (max-width: 820px) {
+  .requests {
+    max-height: 96px;
+    overflow: auto;
+  }
+}
+
 @media (min-width: 821px) and (max-height: 500px) {
   .requests {
     max-height: 56px;

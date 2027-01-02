@@ -150,6 +150,11 @@ export const gets = (result: UseResult, outcome?: UseOutcome, own?: boolean, mar
 /** Whether everything in a step takes more than the outcome. Whom it is for then follows from nothing on the board. */
 export const isConditional = ({ results }: UseStep) => results.length > 0 && results.every(result => result.if !== undefined);
 
+const restores = ({ results }: UseStep) => results.some(result => result.kind === "heal" || result.kind === "tempHp");
+const harms = (step: UseStep) => !restores(step) && (!!step.test || step.results.some(result => result.kind === "damage"));
+/** Whether a step can start with those an earlier one names. A heal is not for whoever was just hurt, nor harm for whoever was just helped. */
+export const startsWith = (step: UseStep, earlier: UseStep) => !isConditional(step) && (harms(step) ? harms(earlier) : !restores(step) || !harms(earlier));
+
 /** The steps a use fills in: those of the cast, or those of one later moment. */
 export const stepsOf = ({ steps }: UseRules, source: UseSource) =>
   steps.flatMap(({ when = ["cast"] }, index) => when.includes(source.kind === "laterStep" ? source.moment : "cast") ? [index] : []);

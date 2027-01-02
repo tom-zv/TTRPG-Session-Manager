@@ -772,6 +772,24 @@ test("the form says how long each part lasts that is really left, and whoever ga
   expect(grant.getAllByRole("checkbox").map(box => box.getAttribute("aria-checked"))).toEqual(["false", "false", "false"]);
 });
 
+const hurt: FeatureUse["steps"][number] = { targets: one, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "damage", damageTypes: ["cold"], amount: { dice: { base: 1, sides: 6 } } }] };
+const mend: typeof hurt = { targets: one, test: null, results: [{ on: "always", kind: "heal", amount: { dice: { base: 1, sides: 6 } } }] };
+const bear: typeof hurt = { targets: one, test: null, results: [{ on: "always", kind: "effect" }] };
+
+test.each([
+  ["a heal after harm", hurt, mend, 1, false], ["harm after a heal", mend, hurt, 0, false],
+  ["harm after an effect given to somebody", bear, hurt, 0, false], ["an effect after harm", hurt, bear, 1, true],
+] as const)("%s: the second list starts with the first one's target only where it can be meant again", async (_case, first, second, plain, carried) => {
+  table.sheet = withDc([{ key: "sway", name: "Sway", steps: [first, second], effect: { duration: { kind: "manual" } } }]);
+  const { user } = open("gm");
+  const form = await useSpell(user, "Sway", "gm");
+  const lists = ["Target", "Constitution save"].map(name => within(form.getByRole("region", { name })));
+  const [from, to] = plain ? [lists[1], lists[0]] : lists;
+  await choose(user, from, "Goblin");
+  await user.click(to.getByRole("button", { name: "Choose" }));
+  expect(to.getAllByRole("checkbox").filter(box => box.getAttribute("aria-checked") === "true")).toHaveLength(carried ? 1 : 0);
+});
+
 const claw = { name: "Claw", description: "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (2d6) Slashing damage. Constitution Saving Throw: DC 10.", actionType: "action", use: { steps: [
   { targets: { who: "creatures", count: { base: 1 } }, test: { kind: "attack", reach: "melee" }, results: [] },
   { targets: { who: "creatures", count: null }, test: { kind: "save", ability: "con" }, results: [{ on: "landed", kind: "effect", if: "it isn't an Undead" }] },
