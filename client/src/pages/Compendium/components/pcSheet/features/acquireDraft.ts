@@ -3,7 +3,7 @@ import type {
   PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcArmorId, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition, PcPoolId, PcSheet, PcSkill, PcSpell, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { pcSpellMarks, pcSpellKey } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { pcSpellMarks, pcSpellKey, pcStartingSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import {
   isPcBuildOriginRef, isPcOriginKind, isPcOriginText, parsePcOriginRef, pcAcquireOwner, pcFamilyPickIds, pcOriginAt, pcPickDetail, pcOwningClassId, pcWithOriginAnswers, pcPickedFrom, pcPickedLine,
   pcTrainingOwnerIds, pcTrainingOwners,
@@ -504,13 +504,10 @@ function planAcquire(
     const missingDefaults = new Set<string>();
     const heldChoices = feature?.choices ?? (owner && isPcBuildOriginRef(owner) ? pcOriginAt(build, owner)?.choices : undefined) ?? [];
     const canDefault = base.defaults !== false && (!taken || base.previous !== undefined);
-    const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
     for (const choice of canDefault ? first : []) {
       if (choice.kind !== "spell" || !choice.startsAs || !base.cantrips || typed[choice.key]
         || heldChoices.some(entry => entry.key === choice.key) || (taken && earlierQuestions.has(choice.key))) continue;
-      const { name, source } = choice.startsAs;
-      const spell = base.cantrips.find(entry => sameText(entry.name, name) && sameText(entry.source ?? "", source))
-        ?? (source.trim().toLowerCase() === "phb" ? base.cantrips.find(entry => sameText(entry.name, name) && sameText(entry.source ?? "", "xphb")) : undefined);
+      const spell = pcStartingSpell(choice, base.cantrips);
       if (spell) typed[choice.key] = { picks: [{ key: `new-spell-${spell.id}`, label: spell.name, spellId: spell.id }], dirty: true, fallback: true };
       else missingDefaults.add(choice.key);
     }

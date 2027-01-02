@@ -267,7 +267,8 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
           label={definition.label}
           count={definition.count}
           query={{ levels: definition.filter.levels, classes: definition.filter.classes, sources: definition.filter.sources, damageTypes: definition.filter.damageTypes }}
-          fits={spell => spellFitsFilter(definition.filter, spell) && !named.has(spell.name.toLowerCase())
+          starting={definition.startsAs ? definition : undefined}
+          fits={(spell, isStarting) => (isStarting || spellFitsFilter(definition.filter, spell)) && !named.has(spell.name.toLowerCase())
             && (known?.has(spell.id) ?? true) && (book?.has(spell.id) ?? true) && (listed?.has(spell.id) ?? true)}
           picks={draft.picks}
           onChange={setPicks}

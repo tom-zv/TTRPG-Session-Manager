@@ -27,6 +27,43 @@ export type PcBookChoice = Extract<PcCatalogChoice, { kind: "spell" }> & { desti
 export const isPcBookChoice = (choice: PcCatalogChoice | undefined): choice is PcBookChoice =>
   choice?.kind === "spell" && choice.destination === "book" && choice.level !== undefined;
 
+export type PcStartingSpellCandidate = {
+  name: string;
+  source?: string;
+  level?: number;
+  importKey?: string | null;
+};
+
+/**
+ * Whether `candidate` matches a spell choice's `startsAs` target by name, level and book:
+ * exact book match, or `PHB` -> `XPHB` fallback when `allowXphbFallback` is true.
+ */
+export function pcSpellMatchesStartsAs(
+  choice: Extract<PcCatalogChoice, { kind: "spell" }>,
+  candidate: PcStartingSpellCandidate,
+  allowXphbFallback = true,
+): boolean {
+  const { startsAs, filter } = choice;
+  if (!startsAs || (candidate.level !== undefined && filter.levels?.length && !filter.levels.includes(candidate.level))) return false;
+  const lower = (value: string) => value.trim().toLowerCase();
+  if (lower(startsAs.name) !== lower(candidate.name)) return false;
+  const source = lower(candidate.source ?? "");
+  if (lower(startsAs.source) === source) return true;
+  if (!allowXphbFallback || lower(startsAs.source) !== "phb" || source !== "xphb") return false;
+  return candidate.importKey === undefined || candidate.importKey === null
+    || lower(candidate.importKey) === `${lower(startsAs.name)}|xphb`;
+}
+
+/** Picks the single spell matching `choice.startsAs` from `candidates`: exact book first, else PHB -> XPHB. */
+export function pcStartingSpell<T extends PcStartingSpellCandidate>(
+  choice: Extract<PcCatalogChoice, { kind: "spell" }>,
+  candidates: readonly T[],
+): T | undefined {
+  if (!choice.startsAs) return undefined;
+  return candidates.find(candidate => pcSpellMatchesStartsAs(choice, candidate, false))
+    ?? candidates.find(candidate => pcSpellMatchesStartsAs(choice, candidate, true));
+}
+
 /** A late answer uses the class's own slots at the award, even on a multiclass character. */
 export function pcBookRankFits(entry: PcClass, choice: PcBookChoice, rank: number): boolean {
   const casting = classCasting({ ...entry, level: choice.level });

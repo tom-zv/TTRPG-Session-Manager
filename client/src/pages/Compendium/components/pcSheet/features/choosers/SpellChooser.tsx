@@ -1,6 +1,8 @@
 import { useState } from "react";
+import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { formatSpellComponents } from "shared/domain/dnd5e/spell.js";
+import { pcStartingSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { capitalize } from "src/utils/text.js";
 import { SpellCard } from "../../../spells/SpellCard.js";
 import { usePcCatalogAdapter, type PcSpellSearch } from "../../catalogAdapter.js";
@@ -49,7 +51,9 @@ type SpellChooserProps = {
   /** Which spells are offered, as the spell lookup takes them (levels, classes, sources, damage types, a class's list). */
   query: Omit<PcSpellSearch, "q" | "limit">;
   /** The save's own predicate, when it is narrower than the lookup. */
-  fits?: (spell: SpellSummary) => boolean;
+  fits?: (spell: SpellSummary, isStarting?: boolean) => boolean;
+  /** The spell choice whose `startsAs` spell is offered alongside filter matches by the server's rule. */
+  starting?: Extract<PcCatalogChoice, { kind: "spell" }>;
   picks: Pick[];
   onChange: (picks: Pick[]) => void;
   /** Spells the character already holds, by ID: not offered again. */
@@ -69,21 +73,28 @@ type SpellChooserProps = {
  * pressing school, Ritual and Concentration; the name filter comes last. A pick the character already
  * holds stays listed, and is sent back as stored.
  */
-export function SpellChooser({ label, named, count, query, fits, picks, onChange, exclude = [], occupied = [], taken, none = "No spells match.", disabled = false }: SpellChooserProps) {
+export function SpellChooser({ label, named, count, query, fits, starting, picks, onChange, exclude = [], occupied = [], taken, none = "No spells match.", disabled = false }: SpellChooserProps) {
   const catalog = usePcCatalogAdapter();
   const [schools, setSchools] = useState<ReadonlySet<string>>(new Set());
   const [flags, setFlags] = useState<ReadonlySet<string>>(new Set());
   const result = catalog?.useSpellSearch({ ...query, q: "", limit: ALL_SPELLS }, { enabled: !!catalog });
+  const startingResult = catalog?.useSpellSearch(
+    { q: starting?.startsAs?.name ?? "", levels: starting?.filter.levels, limit: 25 },
+    { enabled: !!catalog && !!starting?.startsAs },
+  );
   if (!catalog || !result) return <p className={styles.muted}>Spell lookup is not available here.</p>;
 
   const held = new Set(exclude);
+  const baseSpells = result.data ?? [];
+  const startingSpell = starting ? pcStartingSpell(starting, startingResult?.data ?? []) : undefined;
+  const allSpells = startingSpell && !baseSpells.some(row => row.id === startingSpell.id) ? [startingSpell, ...baseSpells] : baseSpells;
   // Either printing may be chosen. On a multi-pick list only one can occupy a place. At one, pressing
   // the other printing replaces the selection. A saved pair remains visible and removable.
   const reserved = new Set([...occupied, ...count > 1 ? picks.flatMap(pick => pick.spellId ?? []) : []]);
-  const already = new Set((result.data ?? []).filter(row => row.origin === "imported" && reserved.has(row.id))
+  const already = new Set(allSpells.filter(row => row.origin === "imported" && reserved.has(row.id))
     .map(row => row.name.trim().toLowerCase()));
-  const found = (result.data ?? []).filter(spell => !held.has(spell.id) && (fits?.(spell) ?? true));
-  const displayName = spellPrintingName(result.data ?? []);
+  const found = allSpells.filter(spell => !held.has(spell.id) && (fits?.(spell, startingSpell?.id === spell.id) ?? true));
+  const displayName = spellPrintingName(allSpells);
   const names = new Map<string, string>();
   const levels = new Set(found.map(spell => spell.level));
   const bySchool = levels.size <= 1;

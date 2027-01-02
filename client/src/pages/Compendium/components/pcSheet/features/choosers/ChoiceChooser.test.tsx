@@ -1035,4 +1035,72 @@ describe("a spell choice's filters", () => {
     renderChooser(choice({ ownList: true }), { build, catalog: { spells, spellLists: { 31: [204], 32: [202], 33: [205] } } });
     expect(await offered()).toEqual(["Alarm", "Fog Cloud"]);
   });
+
+  describe("a choice with startsAs (SL-R1)", () => {
+    const armsPhb = spellSummary(401, "Arms of Hadar", 1, ["Warlock"], { school: "conjuration", source: "PHB" });
+    const armsXphb = spellSummary(402, "Arms of Hadar", 1, ["Warlock"], { school: "conjuration", source: "XPHB" });
+    const charm = spellSummary(403, "Charm Person", 1, ["Sorcerer", "Warlock", "Wizard"], { school: "enchantment", source: "XPHB" });
+    const sleep = spellSummary(404, "Sleep", 1, ["Sorcerer", "Wizard"], { school: "enchantment", source: "XPHB" });
+    const calm = spellSummary(405, "Calm Emotions", 2, ["Bard", "Cleric"], { school: "enchantment", source: "XPHB" });
+    const detect = spellSummary(406, "Detect Thoughts", 2, ["Sorcerer", "Wizard"], { school: "divination", source: "XPHB" });
+    const suggestion = spellSummary(407, "Suggestion", 2, ["Sorcerer", "Warlock", "Wizard"], { school: "enchantment", source: "XPHB" });
+    const presti = spellSummary(408, "Prestidigitation", 0, ["Wizard"], { school: "transmutation", source: "XPHB" });
+    const mageHand = spellSummary(409, "Mage Hand", 0, ["Wizard"], { school: "conjuration", source: "XPHB" });
+    const armsQuestion: PcCatalogChoice = {
+      kind: "spell", key: "spells-1-known-1-1", label: "Psionic Spells · Level 1 spell", count: 1, level: 3, mode: "known",
+      startsAs: { name: "Arms of Hadar", source: "PHB" },
+      filter: { levels: [1], classes: ["Sorcerer", "Warlock", "Wizard"], schools: ["divination", "enchantment"] },
+    };
+    const calmQuestion: PcCatalogChoice = {
+      kind: "spell", key: "spells-1-known-3-1", label: "Psionic Spells · Level 2 spell", count: 1, level: 3, mode: "known",
+      startsAs: { name: "Calm Emotions", source: "PHB" },
+      filter: { levels: [2], classes: ["Sorcerer", "Warlock", "Wizard"], schools: ["divination", "enchantment"] },
+    };
+    const detectQuestion: PcCatalogChoice = {
+      ...calmQuestion, key: "spells-1-known-3-2", startsAs: { name: "Detect Thoughts", source: "PHB" },
+    };
+    const cantripQuestion: PcCatalogChoice = {
+      kind: "spell", key: "cantrip", label: "High Elf Cantrip", count: 1, mode: "known",
+      startsAs: { name: "Prestidigitation", source: "XPHB" },
+      filter: { levels: [0], classes: ["Wizard"] },
+    };
+
+    test("offers Arms of Hadar (XPHB fallback when PHB absent) after an exchange to Charm Person, and lets the player put it back", async () => {
+      const user = userEvent.setup();
+      const answers: PcFeatureChoice[] = [{ key: armsQuestion.key, selections: [{ key: "pick-1", label: "Charm Person", spellId: 403 }] }];
+      const { saved } = renderChooser(armsQuestion, { answers, catalog: { spells: [armsXphb, charm, sleep] } });
+      expect(await offered()).toEqual(["Arms of Hadar", "Charm Person", "Sleep"]);
+      await user.click(screen.getByRole("button", { name: "Remove Charm Person" }));
+      await user.click(screen.getByRole("checkbox", { name: "Arms of Hadar" }));
+      expect(saved(answers).choices[0].selections).toMatchObject([{ spellId: 402, label: "Arms of Hadar" }]);
+    });
+
+    test("prefers the exact PHB printing over XPHB when both are imported", async () => {
+      const user = userEvent.setup();
+      const { saved } = renderChooser(armsQuestion, { catalog: { spells: [armsPhb, armsXphb, sleep] } });
+      expect(await offered()).toEqual(["Arms of Hadar (2014 PHB)", "Sleep"]);
+      await user.click(screen.getByRole("checkbox", { name: "Arms of Hadar (2014 PHB)" }));
+      expect(saved().choices[0].selections).toMatchObject([{ spellId: 401, label: "Arms of Hadar" }]);
+    });
+
+    test("offers an off-list startsAs spell (Calm Emotions) when deleted before import, and excludes it when already held elsewhere", async () => {
+      renderChooser(calmQuestion, { catalog: { spells: [calm, detect, suggestion] } });
+      expect(await offered()).toEqual(["Calm Emotions", "Detect Thoughts", "Suggestion"]);
+    });
+
+    test("does not offer startsAs when the character already holds that spell elsewhere", async () => {
+      renderChooser(armsQuestion, { heldSpells: [402], catalog: { spells: [armsXphb, charm, sleep] } });
+      expect(await offered()).toEqual(["Charm Person", "Sleep"]);
+    });
+
+    test("lists a startsAs spell only once when it also fits the filter, including a lineage cantrip", async () => {
+      renderChooser(detectQuestion, { catalog: { spells: [detect, suggestion] } });
+      expect(await offered()).toEqual(["Detect Thoughts", "Suggestion"]);
+    });
+
+    test("lineage starting cantrip stands once in its chooser", async () => {
+      renderChooser(cantripQuestion, { catalog: { spells: [presti, mageHand] } });
+      expect(await offered()).toEqual(["Mage Hand", "Prestidigitation"]);
+    });
+  });
 });

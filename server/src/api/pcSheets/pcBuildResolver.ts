@@ -67,7 +67,7 @@ import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcSpellListOwners } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import { pcCoveredPreparations, pcPreparationGrant } from "shared/domain/encounters/dnd5e/pcClassPreparations.js";
 import { mysticPreparations } from "shared/domain/encounters/dnd5e/pcMonk/mysticSpells.js";
-import { PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcOccupiedSpellPlaces, pcSpellMark, pcSpellMarks, pcSpellPlaces, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcOccupiedSpellPlaces, pcSpellMark, pcSpellMarks, pcSpellMatchesStartsAs, pcSpellPlaces, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcMasteryAnswer, isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds, pcWithMasteryMarks } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { kenseiIssue } from "shared/domain/encounters/dnd5e/pcMonk/kensei.js";
@@ -77,7 +77,6 @@ import { isPcMissingLine, pcRemovedByHand, pcReviewLines, pcReviewOptionIds } fr
 import { playerOptionRecord } from "src/api/compendium/pcCatalog/playerOptionRecord.js";
 import { findAssignablePcOption, readPcCatalogOption, readPcGrantLinks, readPcPrintings, readVisiblePcOptionIds } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { repeatedPrinting } from "./spellPrintings.js";
-import { spellKey } from "shared/domain/dnd5e/spell.js";
 import { fetchListOptionIds, fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { expandedSpellIds } from "src/api/compendium/spells/spellService.js";
 import { pcSlotOwners, pcSlotTableChange, pcWithSlotTable } from "shared/domain/encounters/dnd5e/pcAcquire/slotTables.js";
@@ -113,16 +112,12 @@ export function spellFits(filter: Extract<PcCatalogChoice, { kind: "spell" }>["f
   return true;
 }
 
-/** Whether a spell is the printed starting answer of a choice (which may lie outside its exchange filter). */
-function spellFitsChoice(choice: Extract<PcCatalogChoice, { kind: "spell" }>, found: SpellWithTags): boolean {
+/** Whether a spell fits a choice's filter or matches its printed starting answer (`allowXphbFallback` governs PHB -> XPHB). */
+function spellFitsChoice(choice: Extract<PcCatalogChoice, { kind: "spell" }>, found: SpellWithTags, allowXphbFallback = true): boolean {
   if (spellFits(choice.filter, found)) return true;
-  const { startsAs, filter } = choice;
-  if (!startsAs || (filter.levels?.length && !filter.levels.includes(found.spell.level))) return false;
-  const lower = (value: string) => value.trim().toLowerCase();
-  if (lower(startsAs.name) !== lower(found.spell.name)) return false;
-  if (lower(startsAs.source) === lower(found.spell.source)) return true;
-  return lower(startsAs.source) === "phb" && lower(found.spell.source) === "xphb"
-    && (found.spell.import_key === null || found.spell.import_key === spellKey(startsAs.name.trim(), "XPHB"));
+  return pcSpellMatchesStartsAs(choice, {
+    name: found.spell.name, source: found.spell.source, level: found.spell.level, importKey: found.spell.import_key,
+  }, allowXphbFallback);
 }
 
 /**
@@ -977,7 +972,7 @@ export class BuildResolver {
           const found = selection.spellId === undefined || selection.catalogId !== undefined || selection.weight !== undefined ? null
             : await fetchSpellById(this.connection, selection.spellId, { isGm: false, campaignId: this.viewer.campaignId });
           const caster = build && pcSpellbookClass(build, owner, classId);
-          if (!found || !spellFitsChoice(definition, found) || (build && !await this.fitsCharacter(definition.filter, found, build, caster))) {
+          if (!found || !await this.spellFitsChoice(definition, found) || (build && !await this.fitsCharacter(definition.filter, found, build, caster))) {
             throw issue(`selections.${s}.spellId`, "The spell is not available.");
           }
           if (isPcBookChoice(definition)) {
@@ -1504,6 +1499,15 @@ export class BuildResolver {
     return fetchSpellById(this.connection, id, { isGm: false, campaignId: this.viewer.campaignId });
   }
 
+  /** Accepts `startsAs` in its exact book, or in XPHB only when the exact PHB printing is not visible in this campaign. */
+  private async spellFitsChoice(choice: Extract<PcCatalogChoice, { kind: "spell" }>, found: SpellWithTags): Promise<boolean> {
+    if (spellFitsChoice(choice, found, false)) return true;
+    if (!choice.startsAs || !spellFitsChoice(choice, found, true)) return false;
+    const lookup = await this.spellLookup([choice.startsAs]);
+    const exact = resolveSpell(lookup, choice.startsAs);
+    return !(exact && await this.spell(exact.id));
+  }
+
   /** A refreshed owner's plan with its fitted answers, read against the current catalog; undefined when `ref` is no such owner. */
   private refreshedLines(state: { build: PcBuild; entity: PcAcquireEntity }, ref: PcOriginRef, option: PcCatalogOptionDetail): PcAcquireLine[] | undefined {
     const owner = pcTrainingOwners(state.build).find(entry => entry.ref === ref);
@@ -1849,7 +1853,7 @@ export class BuildResolver {
           continue;
         }
         const choice = option.choices.find(choice => choice.key === spell.choice);
-        if (!found || (choice?.kind === "spell" && (!spellFitsChoice(choice, found) || !await this.fitsCharacter(choice.filter, found, context.build, pcSpellbookClass(context.build, option, ownerFeature(context.build, owner)?.classId ?? classId))
+        if (!found || (choice?.kind === "spell" && (!await this.spellFitsChoice(choice, found) || !await this.fitsCharacter(choice.filter, found, context.build, pcSpellbookClass(context.build, option, ownerFeature(context.build, owner)?.classId ?? classId))
           || pcSiblingNamedSpells(await this.said(option), choice).has(found.spell.name.toLowerCase())))) {
           throw issue(at, "The spell is not available.");
         }
