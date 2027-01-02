@@ -132,8 +132,8 @@ const noCast = (level: string, mode: "prepared" | undefined, quantity: string, s
   level, ...(mode ? { mode } : {}), ...(ability ? { ability } : {}), bucket: "daily", quantity, spells: [spell], withSlot: false,
 });
 /**
- * PHB pp. 110-111: "once using a warlock spell slot. You can't do so again until you finish a long rest." Upstream has only
- * the use, which keeps its daily grant and so its pool.
+ * PHB pp. 110-111: one cast per Long Rest, which takes a Pact Magic slot too. Upstream has only the use, which keeps its
+ * daily grant and so its pool.
  */
 const pactCast = (spell: string): SpellPaymentRule[] => [
   { level: "_", bucket: "daily", quantity: "1e", spells: [spell], terms: { kind: "pactSlot" }, withSlot: false },

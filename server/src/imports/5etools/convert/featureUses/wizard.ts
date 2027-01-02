@@ -92,7 +92,7 @@ export const wizard: ClassUses = {
     steps: [{ targets: { who: "creatures", count: null, creatureTypes: ["undead"] }, test: null, results: [gains("tempHp", LEVEL)] }],
   }, {
     key: "extinguish", name: "Extinguish Undead", timing: "reaction", ...anySlot(5), steps: [],
-    note: "As an Undead you see but do not control drops to 0: d6s equal to half its unspent Hit Dice, rounded up, in Necrotic damage to everyone within 10 feet. Dexterity save for half, or no Reactions as well. One you control costs nothing.",
+    note: "Spellbook in hand, as an Undead you see but do not control drops to 0. Within 10 feet: a d6 Necrotic for every two unspent Hit Dice, rounded up, at least one. Dexterity save: half, or all and no Reactions until its next turn starts. One you control takes no slot and no Reaction: not this use.",
   }],
   "subclassFeature:grim harvest|wizard|phb|necromancy|phb|2|phb": [{
     key: "grim-harvest", name: "Grim Harvest", limit: "turn", note: "When your spell of level 1 or higher kills, but not for a Construct or an Undead. You regain twice the spell's level, or three times for a Necromancy spell.",
