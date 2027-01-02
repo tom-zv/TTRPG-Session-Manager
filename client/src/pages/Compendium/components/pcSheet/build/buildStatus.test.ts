@@ -812,6 +812,20 @@ describe("a saved pick that gave Expertise", () => {
     expect(next.requests.flatMap(request => request.keys)).toEqual([`${option.id}:skill:choice.skill-1.skill:religion`, `${option.id}:skill:choice.skill-1.skill:religion.expertise`]);
   });
 
+  test("a skill a later level asks for is answered on that level, and the question of a package on none", () => {
+    const later: PcCatalogOptionDetail = {
+      ...option, metadata: { groups: [{ id: "study", label: "Choose a study", alternatives: [{ id: "plain", label: "Plain" }, { id: "deep", label: "Deep" }] }] },
+      choices: [{ kind: "skill", key: "skill-10", label: "Choose a skill", count: 1, level: 10, values: [religion] }],
+    };
+    const held: PcBuild = atLevel(10, { features: [...build.features, {
+      id: featureId, name: option.name, category: "subclass", classId: runeguardClass, acquiredAtLevel: 3, paragraphs: [],
+      choices: [{ key: "branch.study", selections: [{ key: "plain", label: "Plain" }] }, { key: "skill-10", selections: [{ key: religion.value, label: "Religion" }] }],
+      source: { name: option.name, catalogId: option.id },
+    }], skills: { ...build.skills, religion: { rank: "expertise" } } });
+    const { answered } = openDecisions(held, runeguardTamsin.entity, { ...options, options: new Map([...options.options, [option.id, later]]) });
+    expect(answered.filter(row => row.source === option.name)).toMatchObject([{ stop: "level:10", values: ["Religion"] }]);
+  });
+
   test("a new pick of a skill that is at Expertise already still counts for nothing", () => {
     const expert: PcBuild = { ...empty, skills: { ...empty.skills, religion: { rank: "expertise" } } };
     const saved = take(expert, arcana, history);

@@ -643,7 +643,7 @@ export function openDecisions(
       const asked = pcAcquireChoices(option, { build, classId: feature.classId, featureId: feature.id, characterLevel: total, options: catalog.options, selections: feature.choices });
       for (const choice of asked) {
         const stored = feature.choices.find(entry => entry.key === choice.key);
-        const stop = featureStop(feature);
+        const stop = featureStop(feature, choice.level);
         if (!stored || stop === "origin" || !(isPcExchangeableSpell(choice) || isPcTrainingPick(choice)) || reviewKeys.has(choice.key)
           || !pcFeatureChoiceAnswered(build, option, feature, choice)) continue;
         answered.push({ key: `${stop}:answered:${feature.id}:${choice.key}`, stop, label: choice.label, source: feature.name,

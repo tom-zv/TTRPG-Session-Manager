@@ -5,7 +5,7 @@ import { classCasting, hasArcaneRecovery } from "../pcClassRules.js";
 import { isPcMasteryChoice } from "../pcMastery.js";
 import { PC_LIMITS } from "../pcSheet.js";
 import { isPcTrainingCategory, pcHoldsTraining, pcTypedAnswer, pcTypedTraining } from "../pcTraining.js";
-import { inSelected, isCastingAbilityChoice, PC_BRANCH_CHOICE, pcSelectedBranches } from "./branches.js";
+import { inSelected, isCastingAbilityChoice, isPcBranchChoice, PC_BRANCH_CHOICE, pcSelectedBranches } from "./branches.js";
 import { abilityOf, CLASS_KINDS, ownerFeature, owningClass, type PcAcquireContext, pcCatalogOrigin, pcOriginAt, pcTrainingOwners, same, selectionsOf, updateOwnerOrigin } from "./origins.js";
 
 // ─── Class rules ──────────────────────────────────────────────────────────────
@@ -100,9 +100,12 @@ export const PC_PICKED_CHOICES = new Set<PcCatalogChoice["kind"]>(["skill", "pro
 /** A spell picked from a list, whose copy the answer gave: an exchange releases it and links the new one to the same grant. */
 export const isPcExchangeableSpell = (choice: PcCatalogChoice) => choice.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-");
 
-/** Training picked from a list, which the answer alone gave. A substitute hangs on what it replaces, and a mastery is no training. */
+/**
+ * Training picked from a list, which the answer alone gave. A substitute hangs on what it replaces, and a mastery is no
+ * training. Nor is the question of a package, which can ask more once it is answered.
+ */
 export const isPcTrainingPick = (choice: PcCatalogChoice) => (choice.kind === "skill" || choice.kind === "proficiency" && !choice.substituteFor)
-  && !isPcMasteryChoice(choice);
+  && !isPcMasteryChoice(choice) && !isPcBranchChoice(choice.key);
 
 /**
  * Old fixed spells an owner holds that a newer catalog revision turned into single-pick spell choices:
