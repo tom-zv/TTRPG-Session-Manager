@@ -132,6 +132,7 @@ export const barbarian: ClassUses = {
       { context: "end", text: "Ends if it is out of the Barbarian's sight or more than 60 feet away now." }] },
   }],
   "subclassFeature:bear|barbarian|phb|totem warrior|phb|3|phb": [whileRaging("bear", "Bear Totem", defend({ resist: allBut("psychic") }))],
+  "subclassFeature:elk|barbarian|phb|totem warrior|phb|3|scag": [whileRaging("elk-pace", "Elk Totem: speed", change(pace(15, "walk")), "Not in Heavy armor.")],
   "subclassFeature:elk|barbarian|phb|totem warrior|phb|14|scag": [{
     key: "elk", name: "Elk Totem", timing: "bonus action", note: "While you rage, as you move through the space of a Large or smaller creature.",
     steps: [saves("str", one, { kind: "damage", damageTypes: ["bludgeoning"], amount: { printed: true } }, effect)], effect: { duration: manual, ...impose("prone") },

@@ -75,7 +75,7 @@
   border-bottom: 1px solid var(--enc-line);
 }
 
-.heading h3 { flex: 1; margin: 0; font-size: var(--fs-md); color: var(--pewter-text); }
+.heading h3 { flex: 1; margin: 0; overflow-wrap: break-word; font-size: var(--fs-md); color: var(--pewter-text); }
 .heading h3 span { color: var(--enc-muted); font-weight: 400; }
 .heading h3 span[data-over] { color: var(--enc-gold); }
 .heading select { flex: 1; }
@@ -191,6 +191,9 @@
   .head h2 { font-size: var(--fs-lg); }
   .head, .foot, .line, .choice, .recipient, .amount, .cost, .alert, .leaves, .bulk, .targets { padding-inline: 12px; }
   .heading { padding-left: 12px; }
+  /* A type beside its total needs the whole line. */
+  .amount:has(> select) { flex-wrap: wrap; }
+  .amount:has(> select) > .identity { flex-basis: 100%; }
   .step > :is(.tick, .choices, .hint), .scroll > :is(.hint, .warn) { padding-inline: 12px; }
   .surface .add { margin-inline: 4px; }
   .marks button { min-width: 42px; padding-inline: 6px; }

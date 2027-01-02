@@ -86,7 +86,7 @@ const FLURRY = "After a hit of the Flurry of Blows. One effect for each hit.";
 const topple: FeatureUse = { key: "topple", name: "Topple", note: FLURRY, steps: [save(one, "dex", falls)], effect: prone };
 /** They are set off later, from the effect. */
 const quiveringPalm = (price: ReturnType<typeof focus>, setOff: UseResult, note: string): FeatureUse => ({
-  key: "palm", name: "Quivering Palm", ...price, note,
+  key: "palm", name: "Quivering Palm", ...price, single: "quivering-palm", note,
   steps: [always(one, leaves), { ...save({ who: "affected" }, "con", setOff), when: ["action"] }],
   effect: { duration: manual, ...remind("Vibrations for as many days as the Monk has levels, on one creature at a time and set off from the same plane. End this once they were set off, or without harm at any time.") },
 });

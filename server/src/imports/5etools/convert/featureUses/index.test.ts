@@ -20,7 +20,7 @@ import { keptOff } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { answeredEffect, diceOf, plainAmount } from "shared/domain/encounters/dnd5e/useAction/amounts.js";
 import { rollNumber, withCalls } from "shared/domain/dnd5e/rollNumbers.js";
 import { isRollChange, validStatChanges } from "shared/domain/dnd5e/statChange.js";
-import { resolveUse } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
+import { resolveUse, variantsOf } from "shared/domain/encounters/dnd5e/useAction/resolve.js";
 import { FEATURE_USE_KEYS, featureUseGrants } from "./index.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "../pc-catalog-converter.js";
 import { createSourceFilter } from "../source-filter.js";
@@ -83,6 +83,19 @@ describe.skipIf(!existsSync(join(data, "class/index.json")))("the reviewed uses 
       limit: "turn", steps: [{ test: { kind: "save", ability: "dex" }, results: [{ on: "landed", kind: "effect" }] }], effect: { conditions: [{ name: "prone" }] },
     }]);
     expect(uses("optionalFeature:grasping shot|au")).toMatchObject([{ single: "grasping-shot" }]);
+  });
+
+  test("the Elk totem's speed is chosen with the Rage, and one creature at a time is under Quivering Palm", () => {
+    const uses = (key: string) => byKey.get(key)!.content.metadata.uses;
+    expect(uses("subclassFeature:elk|barbarian|phb|totem warrior|phb|3|scag"))
+      .toMatchObject([{ with: "rage", effect: { changes: [{ to: "speed", amount: 15, only: { modes: ["walk"] } }] } }]);
+    for (const book of ["phb", "xphb"]) expect(uses(`subclassFeature:quivering palm|monk|${book}|open hand|${book}|17|${book}`)).toMatchObject([{ single: "quivering-palm" }]);
+  });
+
+  test.each(["phb|stars|tce", "xphb|stars|xphb"])("Twinkling Constellations asks which form it takes, with the later Resistance in each (%s)", book => {
+    const [twinkle] = byKey.get(`subclassFeature:full of stars|druid|${book}|14|${book.split("|")[2]}`)!.content.metadata.uses!.filter(use => use.replaces === "twinkle");
+    expect(variantsOf(twinkle)).toMatchObject({ asked: true, itself: false });
+    for (const { rules } of twinkle.effect!.variants!) expect(rules.changes).toContainEqual(expect.objectContaining({ kind: "defense", mode: "resist", value: "slashing" }));
   });
 
   test("Ethereal Step is over at the end of the current turn", () => {
