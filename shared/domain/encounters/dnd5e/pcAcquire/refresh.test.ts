@@ -492,6 +492,10 @@ describe("catalog vitals are marks on their accepted owner (catalog-vitals 02)",
       });
       expect(afterPlan.lines.filter(line => !line.alreadyPresent)).toEqual([]);
       expect(validatePcBuild(refreshed)).toEqual([]);
+
+      // Psionic Sorcery moving from hardcoded suggestions to the dynamic mark flags no unlisted spells.
+      const psionicUpdated = option(922, "subclassFeature", "Psionic Sorcery", { revision: 2, metadata: { psionicSorcery: true } });
+      expect(pcUnlistedSpells(before, `subclass:${SORC}`, psionicUpdated)).toEqual([]);
     });
   });
 });

@@ -31,6 +31,7 @@ import { fetchAllSpells } from "src/api/compendium/spells/spellModel.js";
 import { walkerSpell } from "shared/domain/encounters/dnd5e/pcCastingTime.js";
 import { spellDbToSummary } from "src/api/compendium/spells/spellTransformer.js";
 import { isPcBuildOriginRef, parsePcOriginRef, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcPsionicKeptSpell } from "shared/domain/encounters/dnd5e/pcPsionicSorcery.js";
 import { pcReconcileSpellGrants, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { pcAcquireEntity as acquireEntity, pcReconcileTraits } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
 import { pcCountedScore, pcReleaseSavedIncreases, pcScoreDecrease, pcTypedScores } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
@@ -677,6 +678,7 @@ async function refreshOrigin(
     for (const mark of pcSpellMarks(held)) {
       const spell = previous.get(mark.id);
       if (!spell || kept.has(mark.id) || taken?.spellIds.has(mark.id)) continue;
+      if (option?.metadata.psionicSorcery && pcPsionicKeptSpell(saved.sheet.calculated.spells, spell)) continue;
       if (mark.choice && dropped.some(answer => pcSpellKey(answer.key) === mark.choice
         && answer.selections.some(pick => pick.spellId === spell.spellId))) continue;
       issues.push({ field: "spellSources.spells", message: spell.name });

@@ -77,6 +77,7 @@ export function refreshPcOrigin(
 export function pcUnlistedSpells(
   build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, heldFeats?: ReadonlyMap<number, PcCatalogOptionDetail>,
 ): PcSpell[] {
+  if (option.metadata.psionicSorcery) return [];
   const listed = new Set([option, ...heldFeats?.values() ?? []].flatMap(({ metadata, choices }) => [
     ...(metadata.spellSuggestions ?? []).map(({ name }) => name.trim().toLowerCase()),
     ...choices.flatMap(choice => choice.kind === "spell" && choice.startsAs ? [choice.startsAs.name.trim().toLowerCase()] : []),

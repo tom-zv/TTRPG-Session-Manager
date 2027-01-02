@@ -12,6 +12,7 @@ import { pcUnlistedSpells, refreshPcOrigin } from "shared/domain/encounters/dnd5
 import { isPcMissingLine, pcReviewLines, pcReviewOptionIds, pcUntickedLines } from "shared/domain/encounters/dnd5e/pcAcquire/turnedDown.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheetPreview } from "shared/domain/encounters/dnd5e/pcResources.js";
+import { pcPsionicKeptSpell } from "shared/domain/encounters/dnd5e/pcPsionicSorcery.js";
 import { pcJackOfAllTrades } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -140,14 +141,15 @@ function ownerAttacks(attacks: readonly PcCalculatedAttack[]): Map<string, strin
  * What the server took besides what the review showed (`expected`, the sheet as the review worked it out) and what its reply
  * names. A dropped answer names its picks ("… was removed: Dwarvish, Elvish."), so the training of one is not said twice.
  */
-function goneUnsaid(before: PcSheet, expected: PcBuild, after: PcSheet, messages: readonly string[]): string[] {
+function goneUnsaid(before: PcSheet, expected: PcBuild, after: PcSheet, messages: readonly string[], psionicSorcery?: boolean): string[] {
   const plain = (name: string) => name.replace(/ (?:language|expertise|proficiency(?: and expertise)?|[+−-]\d+)$/, "").trim().toLowerCase();
   const shown = new Set(pcLostBenefits(before, { build: expected, entity: before.entity }));
   const said = new Set(messages.flatMap(message => [message, ...message.replace(/\.$/, "").split(": ").at(-1)!.split(", ")]).map(plain));
-  return pcLostBenefits(before, after).filter(name => !shown.has(name) && !said.has(plain(name)));
+  return pcLostBenefits(before, after).filter(name => !shown.has(name) && !said.has(plain(name))
+    && !(psionicSorcery && pcPsionicKeptSpell(after.calculated.spells, { name })));
 }
 
-function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Difference[] {
+function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef, option?: PcCatalogOptionDetail): Difference[] {
   const before = sheet.build;
   const changes: Difference[] = [];
   const add = (label: string, was: string | undefined, now: string | undefined) => {
@@ -199,8 +201,13 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
   for (const feature of before.features) {
     if (!after.features.some(entry => entry.id === feature.id)) add(feature.name, "On the sheet", "Removed");
   }
+  const afterCalculated = calculatePcSheetPreview({ ...sheet, build: after });
   const spells = new Set(after.spellSources.flatMap(source => source.spells.map(spell => spell.id)));
-  for (const spell of before.spellSources.flatMap(source => source.spells)) if (!spells.has(spell.id)) add(spell.name, "On the sheet", "Removed");
+  for (const spell of before.spellSources.flatMap(source => source.spells)) {
+    if (!spells.has(spell.id) && !(option?.metadata.psionicSorcery && pcPsionicKeptSpell(afterCalculated.spells, spell))) {
+      add(spell.name, "On the sheet", "Removed");
+    }
+  }
   for (const { name } of pcLostCounters(before, after)) add(name, "On the sheet", "Removed");
   // What the sheet calculates from the owner's effects (initiative, Jack of All Trades, speeds; 08-R7; attacks per action;
   // bonuses to saves and skills).
@@ -336,7 +343,9 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
   const [unanswered, setUnanswered] = useState<{ sheet: PcSheet; name: string; unkept: LostRule[] }>();
   const landed = unanswered && sheet.revisions.build > unanswered.sheet.revisions.build && !driftedOrigins(sheet).some(entry => entry.ref === drift.ref);
   const done = answered ?? (landed ? {
-    name: unanswered.name, dropped: [], taken: [], gone: pcLostBenefits(unanswered.sheet, sheet), unkept: unanswered.unkept, before: unanswered.sheet.build,
+    name: unanswered.name, dropped: [], taken: [],
+    gone: pcLostBenefits(unanswered.sheet, sheet).filter(name => !(option?.metadata.psionicSorcery && pcPsionicKeptSpell(sheet.calculated.spells, { name }))),
+    unkept: unanswered.unkept, before: unanswered.sheet.build,
   } : undefined);
 
   const keepNow = async (rules: LostRule[], before: PcBuild, expected: number, build: PcBuild) => {
@@ -410,7 +419,7 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
   if (!update) return <div id={id} className={styles.review} role="status">This entry no longer links the option.</div>;
 
   const { refreshed, unlisted, extra } = update;
-  const changes = differences(sheet, refreshed, drift.ref);
+  const changes = differences(sheet, refreshed, drift.ref, option);
   // Picks the update turns into outright grants: the feature stays, the answer goes (the server reports the same).
   const regranted = pcPicksNowGranted(sheet.build, drift.ref, option);
   const lost = lostRules(sheet.entity, sheet.build, refreshed);
@@ -432,7 +441,7 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
     const issues = outcome.sheet.refreshIssues ?? [];
     const taken = issues.filter(issue => issue.field === PC_REPLACED_FIELD).map(issue => issue.message);
     const dropped = issues.filter(issue => issue.field !== PC_REPLACED_FIELD).map(issue => issue.message);
-    const gone = goneUnsaid(sheet, refreshed, outcome.sheet, issues.map(issue => issue.message));
+    const gone = goneUnsaid(sheet, refreshed, outcome.sheet, issues.map(issue => issue.message), !!option.metadata.psionicSorcery);
     if (issues.length > 0 || gone.length > 0 || unkept.length > 0) setDone({ name: option.name, dropped, taken, gone, unkept, before });
     else onClose();
   };

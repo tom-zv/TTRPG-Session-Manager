@@ -2827,4 +2827,184 @@ describe.skipIf(!existsSync(pinnedData))('older Sorcerer subclass spells can be 
     expect(psUpdated.calculated.spells.find(s => s.name === 'Calm Emotions')?.psionicPoolId).toBe(pointsPool.id);
     expect(psUpdated.calculated.spells.find(s => s.name === 'Mind Sliver')?.psionicPoolId).toBeUndefined();
   });
+
+  test('SL-R1: exchanging Arms of Hadar by mistake lets the player put it back, and a pre-import deleted Calm Emotions is offered and restored after Update', async () => {
+    const { app, ids, options, klass, subclass, pick } = await setupSorcerer('XPHB', 'Aberrant Mind', ABERRANT_SPELLS);
+    const catalog: Catalog = { options: new Map(options.map(entry => [entry.id, entry])), failed: new Set() };
+    const spellChoices = subclass.choices.filter(choice => choice.kind === 'spell');
+    const answersFor = (level: number, swap?: Record<string, string>) => spellChoices
+      .filter(choice => (choice.level ?? 1) <= level)
+      .map(choice => pick(choice.key, swap?.[choice.key] ?? choice.startsAs!.name));
+
+    const start = await app.read();
+    const { build, acquire } = app.levelTo(start, klass, 5);
+    build.classes[0].subclass = pcBuildOrigin(subclass);
+    let sheet = await app.saved([...acquire, app.asks({ ...start, build: previewClassRules(build, klass) }, subclass, answersFor(5))], { build });
+
+    const { previewAcquire, acquireItemId } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      previewAcquire: PreviewAcquire; acquireItemId: (item: object) => string;
+    };
+    const item = { optionId: subclass.id, classId: ID };
+    const key1 = 'spells-1-known-1-1';
+    // Exchange Arms of Hadar -> Charm Person by mistake, save and reload.
+    const wrong = previewAcquire({ build: sheet.build, previous: sheet.build, entity: sheet.entity }, [item], {
+      ticks: {}, choices: { [acquireItemId(item)]: { [key1]: { picks: pick(key1, 'Charm Person').selections, dirty: true } } },
+    }, catalog);
+    await app.saved(wrong.requests);
+    sheet = await app.read();
+    expect(sheet.build.classes[0].subclass!.choices!.find(a => a.key === key1)?.selections[0].spellId).toBe(ids.get('Charm Person'));
+
+    // Put Arms of Hadar back on the same finished-level question, save and reload.
+    const restored = previewAcquire({ build: sheet.build, previous: sheet.build, entity: sheet.entity }, [item], {
+      ticks: {}, choices: { [acquireItemId(item)]: { [key1]: { picks: pick(key1, 'Arms of Hadar').selections, dirty: true } } },
+    }, catalog);
+    await app.saved(restored.requests);
+    const reloaded = await app.read();
+    expect(reloaded.build.classes[0].subclass!.choices!.find(a => a.key === key1)?.selections[0].spellId).toBe(ids.get('Arms of Hadar'));
+    expect(reloaded.calculated.spells.some(s => s.name === 'Arms of Hadar')).toBe(true);
+    expect(reloaded.calculated.spells.some(s => s.name === 'Charm Person')).toBe(false);
+  });
+
+  test('SL-R1: a pre-import character whose Calm Emotions was deleted by hand gets an open choice after Update that accepts Calm Emotions back', async () => {
+    const { previewAcquire, acquireItemId } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      previewAcquire: PreviewAcquire; acquireItemId: (item: object) => string;
+    };
+    const grant = { groupId: 'spells-1', levelBasis: 'classLevel' as const };
+    const oldKey = 'subclass:aberrant mind|sorcerer|phb|tce';
+    const earlier = {
+      [oldKey]: {
+        choices: [],
+        metadata: {
+          spellGroups: [{ id: 'spells-1', label: 'Spell package 1' }],
+          spellSuggestions: [
+            { name: 'mind sliver', source: 'TCE', level: 1, mode: 'known' as const, spellGrant: grant },
+            { name: 'arms of Hadar', source: 'PHB', level: 1, mode: 'known' as const, spellGrant: grant },
+            { name: 'dissonant whispers', source: 'PHB', level: 1, mode: 'known' as const, spellGrant: grant },
+            { name: 'calm emotions', source: 'PHB', level: 3, mode: 'known' as const, spellGrant: grant },
+            { name: 'detect thoughts', source: 'PHB', level: 3, mode: 'known' as const, spellGrant: grant },
+          ],
+        },
+      },
+    };
+    const phbSpells = ABERRANT_SPELLS.map(spec => spec.source ? spec : { ...spec, source: 'PHB' });
+    const old = await setupSorcerer('PHB', 'Aberrant Mind', phbSpells, { earlier, throughLevel: 3 });
+    const oldStart = await old.app.read();
+    const oldLv = old.app.levelTo(oldStart, old.klass, 3);
+    oldLv.build.classes[0].subclass = pcBuildOrigin(old.subclass);
+    let oldSheet = await old.app.saved([...oldLv.acquire, old.app.asks({ ...oldStart, build: previewClassRules(oldLv.build, old.klass) }, old.subclass)], { build: oldLv.build });
+    // Delete Calm Emotions by hand before import.
+    const withoutCalm: PcBuild = {
+      ...oldSheet.build,
+      spellSources: oldSheet.build.spellSources.map(s => ({ ...s, spells: s.spells.filter(sp => sp.name !== 'Calm Emotions') })),
+    };
+    oldSheet = await old.app.saved([], { build: withoutCalm });
+    await old.app.load(old.records);
+    const afterUpdate = (await old.app.command({
+      kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: (await old.app.read()).revisions.build },
+    }).expect(200)).body as PcSheet;
+    expect(afterUpdate.build.classes[0].subclass!.choices!.some(a => a.key === 'spells-1-known-3-1')).toBe(false);
+    const freshOldCatalog: Catalog = { options: new Map((await old.app.previewOptions()).map(e => [e.id, e])), failed: new Set() };
+    const oldItem = { optionId: old.subclass.id, classId: ID };
+    const restoreCalm = previewAcquire({ build: afterUpdate.build, previous: afterUpdate.build, entity: afterUpdate.entity }, [oldItem], {
+      ticks: {}, choices: { [acquireItemId(oldItem)]: { 'spells-1-known-3-1': { picks: old.pick('spells-1-known-3-1', 'Calm Emotions').selections, dirty: true } } },
+    }, freshOldCatalog);
+    await old.app.saved(restoreCalm.requests);
+    const finalOld = await old.app.read();
+    expect(finalOld.build.classes[0].subclass!.choices!.find(a => a.key === 'spells-1-known-3-1')?.selections[0].label).toBe('Calm Emotions');
+    expect(finalOld.calculated.spells.some(s => s.name === 'Calm Emotions')).toBe(true);
+  });
+
+  test('SL-R3: Aberrant Mind 7 from before import keeps points on exchanged Suggestion before Psionic Sorcery Update, and Psionic Sorcery Update names only departed Calm Emotions', async () => {
+    const grant = { groupId: 'spells-1', levelBasis: 'classLevel' as const };
+    const oldSubKey = 'subclass:aberrant mind|sorcerer|phb|tce';
+    const oldPsKey = 'subclassFeature:psionic sorcery|sorcerer|phb|aberrant mind|tce|6|tce';
+    const level7Spells: SpellSpec[] = [
+      ...ABERRANT_SPELLS.map(spec => spec.source ? spec : { ...spec, source: 'PHB' }),
+      { name: "Evard's Black Tentacles", level: 4, school: 'conjuration', classes: ['Wizard'], source: 'PHB' },
+      { name: 'Summon Aberration', level: 4, school: 'conjuration', classes: ['Warlock', 'Wizard'], source: 'TCE' },
+    ];
+    const earlier = {
+      [oldSubKey]: {
+        choices: [],
+        metadata: {
+          spellGroups: [{ id: 'spells-1', label: 'Spell package 1' }],
+          spellSuggestions: [
+            { name: 'mind sliver', source: 'TCE', level: 1, mode: 'known' as const, spellGrant: grant },
+            { name: 'arms of Hadar', source: 'PHB', level: 1, mode: 'known' as const, spellGrant: grant },
+            { name: 'dissonant whispers', source: 'PHB', level: 1, mode: 'known' as const, spellGrant: grant },
+            { name: 'calm emotions', source: 'PHB', level: 3, mode: 'known' as const, spellGrant: grant },
+            { name: 'detect thoughts', source: 'PHB', level: 3, mode: 'known' as const, spellGrant: grant },
+            { name: 'hunger of Hadar', source: 'PHB', level: 5, mode: 'known' as const, spellGrant: grant },
+            { name: 'sending', source: 'PHB', level: 5, mode: 'known' as const, spellGrant: grant },
+            { name: "evard's black tentacles", source: 'PHB', level: 7, mode: 'known' as const, spellGrant: grant },
+            { name: 'summon aberration', source: 'TCE', level: 7, mode: 'known' as const, spellGrant: grant },
+          ],
+        },
+      },
+      [oldPsKey]: {
+        metadata: {
+          spellGroups: [{ id: 'spells-1', label: 'Spell package 1' }],
+          spellSuggestions: [
+            ['arms of Hadar', 'PHB', 6, 1], ['dissonant whispers', 'PHB', 6, 1],
+            ['calm emotions', 'PHB', 6, 2], ['detect thoughts', 'PHB', 6, 2],
+            ['hunger of Hadar', 'PHB', 6, 3], ['sending', 'PHB', 6, 3],
+            ["evard's black tentacles", 'PHB', 7, 4], ['summon aberration', 'TCE', 7, 4],
+          ].map(([name, source, level, amount]) => ({
+            name: name as string, source: source as string, level: level as number, mode: 'innate' as const,
+            spellGrant: { ...grant, terms: { kind: 'resource' as const, resourceKey: 'sorcery-points' as const, amount: amount as number }, withSlot: false },
+          })),
+        },
+      },
+    };
+    const { app, records, klass, subclass, pick } = await setupSorcerer('PHB', 'Aberrant Mind', level7Spells, { earlier, throughLevel: 7 });
+
+    // Build pre-import Aberrant Mind 7 with all 8 levelled spells + Mind Sliver + 8 old Psionic Sorcery bound copies.
+    const start = await app.read();
+    const { build, acquire } = app.levelTo(start, klass, 7);
+    build.classes[0].subclass = pcBuildOrigin(subclass);
+    let sheet = await app.saved([...acquire, app.asks({ ...start, build: previewClassRules(build, klass) }, subclass)], { build });
+    const oldPsFeature = sheet.build.features.find(f => f.name === 'Psionic Sorcery')!;
+    const oldPsOption = await app.detail(oldPsFeature.source.catalogId!);
+    sheet = await app.saved([app.asks(sheet, oldPsOption, undefined, oldPsFeature.id)]);
+    expect(sheet.build.spellSources[0].spells.filter(s => s.binding?.kind === 'resource')).toHaveLength(8);
+
+    // Import new catalog, Update subclass, exchange Calm Emotions for Suggestion (before Updating Psionic Sorcery).
+    await app.load(records);
+    const freshOptions = await app.previewOptions();
+    const freshCatalog: Catalog = { options: new Map(freshOptions.map(entry => [entry.id, entry])), failed: new Set() };
+    const updatedSub = (await app.command({
+      kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: (await app.read()).revisions.build },
+    }).expect(200)).body as PcSheet;
+
+    const { previewAcquire, acquireItemId } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      previewAcquire: PreviewAcquire; acquireItemId: (item: object) => string;
+    };
+    const item = { optionId: subclass.id, classId: ID };
+    const exchanged = previewAcquire({ build: updatedSub.build, previous: updatedSub.build, entity: updatedSub.entity }, [item], {
+      ticks: {}, choices: { [acquireItemId(item)]: { 'spells-1-known-3-1': { picks: pick('spells-1-known-3-1', 'Suggestion').selections, dirty: true } } },
+    }, freshCatalog);
+    await app.saved(exchanged.requests);
+    const betweenUpdates = await app.read();
+
+    // Between the two Updates: Suggestion already casts with 2 Sorcery Points without waiting for Psionic Sorcery Update!
+    const pointsPool = betweenUpdates.build.pools.find(pool => pool.resourceKey === 'sorcery-points')!;
+    const suggestionBefore = betweenUpdates.calculated.spells.find(s => s.name === 'Suggestion')!;
+    expect(suggestionBefore.psionicPoolId).toBe(pointsPool.id);
+    const castBetween = (await app.command({
+      kind: 'cast', sourceId: suggestionBefore.sourceId, spellId: suggestionBefore.id,
+      payment: { kind: 'resource', poolId: pointsPool.id }, expected: { build: betweenUpdates.revisions.build, play: betweenUpdates.revisions.play },
+    }).expect(200)).body as PcSheet;
+    expect(castBetween.calculated.pools.find(p => p.id === pointsPool.id)!.current).toBe(5);
+
+    // Now Update Psionic Sorcery: refreshIssues must name ONLY departed Calm Emotions, not the 7 spells still held and paid with points!
+    const psUpdated = (await app.command({
+      kind: 'refreshOrigin', originRef: `feature:${oldPsFeature.id}`, expected: { build: castBetween.revisions.build },
+    }).expect(200)).body as PcSheet;
+    expect(psUpdated.refreshIssues).toEqual([{ field: 'spellSources.spells', message: 'Calm Emotions' }]);
+    expect(psUpdated.build.spellSources[0].spells.filter(s => s.binding?.kind === 'resource')).toEqual([]);
+    expect(psUpdated.calculated.spells.filter(s => s.psionicPoolId === pointsPool.id).map(s => s.name).sort()).toEqual([
+      'Arms of Hadar', 'Detect Thoughts', 'Dissonant Whispers', "Evard's Black Tentacles",
+      'Hunger of Hadar', 'Sending', 'Suggestion', 'Summon Aberration',
+    ]);
+  });
 });
