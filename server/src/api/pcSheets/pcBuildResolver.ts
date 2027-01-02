@@ -15,7 +15,7 @@ import { druidCircleIssue } from "shared/domain/encounters/dnd5e/pcDruid/rules.j
 import { readRangerPrintings } from "./pcSheetModel.js";
 import { OLD_SPECIALIZATION_CHOICE } from "shared/domain/encounters/dnd5e/pcBeastSpell.js";
 import { mistyWandererGrant } from "./pcRangerGrants.js";
-import { druidWalkerGrant } from "./pcDruidGrants.js";
+import { pcLendsFeature } from "./pcLentFeatures.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
   isPcBuildOriginRef, isPcOriginKind, ownerFeature, pcAcquireOwner, pcFamilyPickIds, pcFitsFamily, pcTrainingOwnerIds, pcTrainingOwners, pcOriginAt,
@@ -1845,7 +1845,8 @@ export class BuildResolver {
         }
       } else if (CLASS_OPTION_KINDS.includes(option.kind) && option.parent && caster
         && !(casterId !== undefined && pcTakesSubclass(casterId, lenders, option.parent.id)) && option.parent.id !== caster.subclass?.catalogId
-        && !druidWalkerGrant(caster, subclass, option, request.classLevel)) {
+        && !(option.kind === "subclassFeature" && caster.subclass?.catalogId !== undefined && await pcLendsFeature(
+          await this.ownedDetail(caster.subclass.catalogId), option.id, Math.min(caster.level, request.classLevel ?? caster.level), id => this.ownedDetail(id)))) {
         throw issue("classId", "This spell grant belongs to another class.");
       }
     }
