@@ -174,6 +174,20 @@ test("two free-cast counters of one name say which spells they pay for, and keep
   expect(labels({ ...build, pools: build.pools.slice(1) })[0]).toEqual(["spell-use-group-b", "Tiefling", 0]);
 });
 
+test("a subclass's free-cast counter names its spell, and one named by its spell stays as it is", () => {
+  const origin = { name: "The Depths", catalogId: 7 };
+  const pool = (id: string, label: string) => ({ id: id as PcManualPoolId, source: origin, label, capacity: 1, recovery: [] });
+  const spell = (name: string, poolId: string) => ({ id: name as PcSpellId, name, level: 4, availability: "alwaysPrepared" as const, freeUsePoolId: poolId as PcManualPoolId });
+  const build: PcBuild = {
+    ...initialPcBuild(entity),
+    classes: [{ id: "warlock" as PcClassId, origin: { name: "Warlock" }, subclass: { ...origin, choices: [] }, level: 10, hitDie: 8 }],
+    pools: [pool("spell-use-group-a", "The Depths"), pool("spell-use-group-b", "Fog Cloud")],
+    spellSources: [{ id: "depths" as PcSpellSourceId, origin, ability: "cha", spells: [spell("Black Tentacles", "spell-use-group-a"), spell("Fog Cloud", "spell-use-group-b")] }],
+  };
+  const labels = calculatePcSheet(entity, build, initialPcPlayState()).pools.map(row => row.label);
+  expect(labels).toEqual(expect.arrayContaining(["The Depths: Black Tentacles", "Fog Cloud"]));
+});
+
 describe("PC sheet projection", () => {
   test("a legacy noncaster opens with all checks and preserves authored stats, text and frequency groups", () => {
     const legacy: DnD5eEntityDetails = {

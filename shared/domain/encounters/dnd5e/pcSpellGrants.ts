@@ -224,13 +224,16 @@ export function pcSpellPool(owner: PcOriginRef, source: PcOrigin, spell: PcSpell
 }
 
 /**
- * A list's counter is stored under its source's name. Where one source has several (a species with two daily spells),
- * each also names the spells it pays for. Told from the held spells, so the stored counter and its spent uses stay as they are.
+ * A list's counter is stored under its source's name. Where one source has several (a species with two daily spells), and
+ * where the source is a subclass, whose name says nothing of what it pays for, each also names its spells. Told from the
+ * held spells, so the stored counter and its spent uses stay as they are.
  */
-export function pcWithSpellPoolNames<T extends Pick<PcPoolDefinition, "label"> & { id: PcPoolId }>(pools: T[], build: Pick<PcBuild, "spellSources">): T[] {
+export function pcWithSpellPoolNames<T extends Pick<PcPoolDefinition, "label" | "source"> & { id: PcPoolId }>(pools: T[], build: Pick<PcBuild, "spellSources" | "classes">): T[] {
   const lists = pools.filter(pool => pool.id.startsWith(PC_SPELL_POOL));
+  const subclasses = new Set(build.classes.flatMap(({ subclass }) => subclass?.catalogId ?? []));
   return pools.map(pool => {
-    if (!lists.includes(pool) || lists.filter(entry => entry.label === pool.label).length < 2) return pool;
+    const ofSubclass = pool.source.catalogId !== undefined && subclasses.has(pool.source.catalogId) && pool.label === pool.source.name;
+    if (!lists.includes(pool) || !ofSubclass && lists.filter(entry => entry.label === pool.label).length < 2) return pool;
     const spells = new Set(build.spellSources.flatMap(source => source.spells.filter(spell => spell.freeUsePoolId === pool.id).map(spell => spell.name)));
     spells.delete(pool.label);
     return spells.size > 0 ? { ...pool, label: `${pool.label}: ${[...spells].join(", ")}` } : pool;
