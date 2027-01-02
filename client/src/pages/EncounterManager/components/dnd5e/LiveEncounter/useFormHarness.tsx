@@ -87,6 +87,10 @@ const CASTS: Record<string, { level: number; concentration?: true; castingTime?:
     { when: ["ends"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "effect", variant: "tired" }] },
     { when: ["trigger"], targets: { who: "affected" }, test: null, results: [{ on: "always", kind: "end", own: true }] },
   ], effect: { duration: { kind: "manual" }, variants: [{ key: "tired", name: "Tired", rules: {} }] } } },
+  Web: { level: 2, concentration: true, cast: { steps: [
+    { targets: { who: "self" }, test: null, results: [{ on: "always", kind: "effect" }] },
+    { when: ["enters"], targets: { who: "creatures", count: null }, test: { kind: "save", ability: "dex" }, results: [{ on: "landed", kind: "effect" }] },
+  ], effect: { duration: { kind: "manual" } } } },
   Aid: { level: 2, cast: { steps: [{ targets: creatures(3), test: null, results: [{ on: "always", kind: "effect" }] }],
     effect: { duration: { kind: "manual" }, changes: [{ kind: "add", to: "hpMax", amount: { by: "slot", steps: [[2, 5], [3, 10]] }, current: true }] } } },
 };

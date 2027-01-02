@@ -275,7 +275,7 @@ export function settleDraft(use: ActionDraft, ids: number[], { rules, scale, ste
   if (rules.marks) {
     const marks = new Map(rows.filter(row => row.mark).map(row => [row.target, row.mark]));
     rows.forEach((row, index) => {
-      const mark = marks.get(row.target);
+      const mark = row.step === rules.markStep ? "heightened" : marks.get(row.target);
       if (mark && !row.mark && canMark(rules.steps[row.step], mark, row.target === actorId)) rows[index] = { ...row, mark };
     });
   }

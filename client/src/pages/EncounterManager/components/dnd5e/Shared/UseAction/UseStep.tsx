@@ -41,7 +41,7 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
   const titled = steps.length > 1;
   /** Whoever the use landed on, so nobody is chosen. */
   const derived = isDerived(rules, index), extra = rules.extras?.[extraAt(rules, index)];
-  const title = rules.markStep === index ? "Heightened target" : extra ? extra.name : self ? `On the ${owner && owner !== "spell" ? "user" : "caster"}` : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
+  const title = rules.markStep === index ? name : extra ? extra.name : self ? `On the ${owner && owner !== "spell" ? "user" : "caster"}` : steps.length > 1 && test ? name.charAt(0).toUpperCase() + name.slice(1) : repeat && each ? "Attacks" : limit === 1 ? "Target" : "Targets";
   const dc = dcAt(scale, index), attack = each ? form.attackAt(index) : undefined;
   const sent = form.reviewing && form.proposal ? dcAt({ rules, dc: form.proposal.dc }, index) : undefined;
   const dcText = dc !== undefined && `DC ${dc}${sent !== undefined && dc !== sent ? ` now, ${sent} when sent` : ""}`;
@@ -57,7 +57,10 @@ export function UseStep({ form, step: index }: { form: Form; step: number }) {
     const choose = (keys: string[]) => setAnswers(current => ({ ...current, [key]: keys }));
     return [{ row, ...save, ticked, choose, dice: save.dice && save.card && saveDice(save.card, ticked, save.dice.keep) }];
   }) : [];
-  const markAll = (outcome: "landed" | "resisted") => form.editRows(row => row.step === index ? { outcome, rolled: undefined } : undefined);
+  const markAll = (outcome: "landed" | "resisted") => form.editRows(row => {
+    if (row.step !== index || outcome === "landed" && row.mark === "careful") return;
+    return { outcome, rolled: undefined };
+  });
   /** Results with the same types to choose from are one roll of the spell, so its type is chosen once, beside the first that is asked. */
   const typed = new Set<string>();
   const typeOf = ({ damageTypes: types }: Extract<UseResult, { kind: "damage" }>) => {

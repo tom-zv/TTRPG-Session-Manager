@@ -83,7 +83,7 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
   const bonus = attack ? form.attackOn(row) : undefined;
   const dice: D20 | undefined = form.waits ? undefined : save?.dice ?? (bonus !== undefined ? { bonus, keep: rollChoice({}, row.mode).keep, dice: hits?.attack.dice } : undefined);
   const marks = rules.marks?.filter(({ mark }) => canMark(rules.steps[row.step], mark, row.target === form.actor.instanceId));
-  const changedRoll = row.rolled && row.rolled.keep !== dice?.keep;
+  const changedRoll = row.rolled ? row.rolled.keep !== dice?.keep : attack && outcome && row.mode && form.reviewing;
   const hurts = takesExtra(rules.steps[row.step], outcome);
   const asksWeapon = form.asksWeapon(row);
   const ready = hurts ? form.extrasFor(row) : [], lowered = hurts ? (hits?.damage.counts ?? []).filter(lowers) : [];
@@ -142,11 +142,17 @@ export function UseRow({ form, rows, resolved, told, repeat, first, number, save
     {(first && !!marks?.length || isGm && (attack || save)) && <div className={s.rollOptions}>
       {first && marks?.map(({ mark, name: option }) => <label className={s.tick} key={mark}>
         <input type="checkbox" aria-label={`${option} for ${name}`} checked={row.mark === mark}
-          onChange={event => form.editRows(entry => {
-            if (entry.target !== row.target) return;
-            const next = event.target.checked && canMark(rules.steps[entry.step], mark, entry.target === form.actor.instanceId) ? mark : undefined;
-            return { mark: next, known: undefined };
-          })} />{option}</label>)}
+          onChange={({ target: { checked } }) => {
+            if (!checked && row.step === rules.markStep) {
+              form.edit({ rows: use.rows.filter(entry => entry !== row) });
+              return;
+            }
+            form.editRows(entry => {
+              if (entry.target !== row.target) return;
+              const next = checked && canMark(rules.steps[entry.step], mark, entry.target === form.actor.instanceId) ? mark : undefined;
+              return { mark: next, known: undefined, ...(next === "careful" && { outcome: undefined, rolled: undefined }) };
+            });
+          }} />{option}</label>)}
       {isGm && (attack || save) && <RollSwitch label={name} mode={row.mode} change={mode => change({ mode })} />}
     </div>}
     {changedRoll && <p className={s.warn} role="status">Roll mode changed. Roll again to use it.</p>}

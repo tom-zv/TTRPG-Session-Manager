@@ -78,7 +78,7 @@ const RESULT_NAMES: Record<UseResult["kind"], string> = {
 };
 /** A step in a word or two, to tell it from the others of its cast: "Dexterity save", "ranged attack", "healing". */
 export const stepName = ({ test, results }: UseStep): string => test?.kind === "attack" ? `${test.reach} attack`
-  : test?.kind === "save" ? `${ABILITY_NAMES[test.ability]} save` : test ? "Hit Point check" : RESULT_NAMES[results[0].kind];
+  : test?.kind === "save" ? `${ABILITY_NAMES[test.ability]} save` : test ? "Hit Point check" : results.length ? RESULT_NAMES[results[0].kind] : "Heightened target";
 
 /** Those a step reaches without a count. Later it may be an area or one creature, and the format does not say which. */
 export const uncountedText = (when: readonly Moment[] = ["cast"]) => when.includes("cast") || when.includes("enters") ? "Area" : "Each target";

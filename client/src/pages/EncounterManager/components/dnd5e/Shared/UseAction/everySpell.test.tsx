@@ -6,7 +6,7 @@ import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import { pcFeatureValueMark } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
 import { rangerFixture, favored } from "shared/domain/encounters/dnd5e/pcRanger.testSupport.js";
 import type { UsesOption } from "shared/domain/encounters/dnd5e/useAction/bind.js";
-import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId, PcManualPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { Spell } from "shared/domain/dnd5e/spell.js";
 import type { SpellCast } from "shared/domain/dnd5e/spellCast.js";
 import type { LaterMoment } from "shared/domain/dnd5e/useRules.js";
@@ -152,6 +152,20 @@ const once = <T,>(make: (spell: Spell) => T) => {
 };
 const sheetOf = once(sheetWith);
 
+const withMetamagic = once((spell: Spell) => {
+  const sheet = sheetOf(spell), pool = "points" as PcManualPoolId;
+  const source = { name: "Training", catalogId: 7 };
+  const trained = reprojectSheet(sheet, { build: { ...sheet.build,
+    features: [{ id: "training" as PcFeatureId, name: source.name, category: "class", classId: wizard.id, poolIds: [pool], choices: [], paragraphs: [], source }],
+    pools: [{ id: pool, label: "Points", resourceKey: "points", capacity: 3, source, recovery: [{ on: "long", kind: "all" }] }],
+  } });
+  trained.featureCatalog = { 7: { kind: "classFeature", origin: "homebrew", revision: 1, uses: [
+    { key: "heightened", name: "Heightened Spell", onCast: { group: "metamagic", change: "heightened" }, cost: { pool: "points", amount: 2 }, steps: [] },
+    { key: "careful", name: "Careful Spell", onCast: { group: "metamagic", change: "careful" }, cost: { pool: "points", amount: 1 }, steps: [] },
+  ] } };
+  return trained;
+});
+
 afterEach(() => { cleanup(); sent = []; });
 
 test("an already paid mark directs the player to return its payment before casting", () => {
@@ -245,6 +259,35 @@ describe.skipIf(spells.length === 0)("every imported spell can be cast from what
       if (wrong) failed[[spell.name, spell.source, moment].join(" ")] = wrong;
     }
     expect(failed).toEqual({});
+  }, 60_000);
+
+  // Vary who is asked, at what moment, and what they roll for. Reuse the form for both ticks.
+  const shapes = Map.groupBy(spells, ({ cast: { steps, effect } }) => JSON.stringify([
+    steps.map(({ targets, when, test, results }) => [targets.who, targets.who === "creatures" && !!targets.count,
+      when, test?.kind, results.map(row => row.kind)]),
+    !!effect?.saves?.length, !!effect?.variants?.length,
+  ]));
+  test.each([true, false])("target options for each spell shape (GM %s)", gm => {
+    const offered = new Map<string, number>(), areas = new Set<string>();
+    for (const group of shapes.values()) {
+      const spell = group.find(row => row.name === "Web" || row.name === "Fireball") ?? group[0];
+      const { container } = render(<Form gm={gm} spell={spell} pick={pickOf(spell)} effects={effects} sheet={withMetamagic(spell)} apply={() => undefined} />);
+      try {
+        fireEvent.click(container.querySelector("button")!);
+        const ticks = all<HTMLInputElement>(container, '[aria-label="Metamagic"] input[type=checkbox]');
+        offered.set(spell.name, ticks.length);
+        for (const tick of ticks) {
+          fireEvent.click(tick);
+          expect(tick).toBeChecked();
+          expect(container.querySelector("[data-submit]")).toBeInTheDocument();
+          if (container.querySelector('[aria-label="Heightened target"]')) areas.add(spell.name);
+          fireEvent.click(tick);
+        }
+      } finally { cleanup(); }
+    }
+    expect(offered.get("Fireball")).toBe(2);
+    expect(offered.get("Web")).toBe(1);
+    expect(areas.has("Web")).toBe(true);
   }, 60_000);
 
   test.each([["Haste", "One more action a turn"], ["Stoneskin", "Resistance to Bludgeoning, Piercing, and Slashing damage"]])("the form says what %s gives", (name, given) => {

@@ -151,7 +151,7 @@ test("beside an attack the GM reads each target's Armor Class and the one it was
   expect(own.queryByText(/^AC/)).toBeNull();
   player.view.unmount();
 
-  const ray = { step: 0, target: copy(GOBLIN) }, other = { step: 0, target: copy(ORC) };
+  const ray = { step: 0, target: copy(GOBLIN), outcome: "landed" as const }, other = { step: 0, target: copy(ORC) };
   const source = { kind: "spell", sourceId: "book" as never, entryId: "Scorching Ray" as never, spell: { id: idOf("Scorching Ray"), revision: 1 } } as const;
   table.proposals = [fireball({ name: "Scorching Ray", dc: undefined, castLevel: 2, seenAc: { [GOBLIN]: pc.ac, [ORC]: pc.ac + 5 } }, { source, rows: [ray, other], totals: [],
     payment: { kind: "cast", casting: { kind: "slot", poolId: "slot:2" as never } } })];
@@ -160,6 +160,12 @@ test("beside an attack the GM reads each target's Armor Class and the one it was
   expect(form.getByRole("group", { name: /^Goblin/ })).toHaveTextContent(`AC Armor Class ${pc.ac}`);
   expect(form.getByRole("group", { name: /^Goblin/ })).not.toHaveTextContent("when sent");
   expect(form.getByRole("group", { name: /^Orc/ })).toHaveTextContent(`${pc.ac} now, ${pc.ac + 5} when sent`);
+  const goblin = within(form.getByRole("group", { name: /^Goblin/ }));
+  await gm.user.selectOptions(goblin.getByRole("combobox"), "lower");
+  expect(goblin.getByText(/Roll mode changed/)).toBeVisible();
+  expect(goblin.getByRole("button", { name: "Hit" })).toHaveAttribute("aria-pressed", "true");
+  await gm.user.click(goblin.getByRole("button", { name: /Roll d20/ }));
+  expect(goblin.queryByText(/Roll mode changed/)).toBeNull();
 });
 
 test("the GM returns a request with a note, and the marks stay in the private review", async () => {
@@ -1240,6 +1246,9 @@ test("Careful travels without a save, then spares the chosen target even when th
   expect(mark(gm, "Goblin", "Saved")).toHaveAttribute("aria-pressed", "true");
   await user.click(gm.getByRole("button", { name: /for the rest$/ }));
   expect(gm.getByRole("group", { name: "Goblin" })).not.toHaveTextContent(/ = |14 fire/i);
+  await user.click(gm.getByRole("button", { name: "All failed" }));
+  expect(mark(gm, "Goblin", "Saved")).toHaveAttribute("aria-pressed", "true");
+  expect(mark(gm, "Orc", "Failed")).toHaveAttribute("aria-pressed", "true");
   await user.click(mark(gm, "Goblin", "Failed"));
   expect(mark(gm, "Goblin", "Failed")).toHaveAttribute("aria-pressed", "true");
   await user.click(mark(gm, "Goblin", "Saved"));
@@ -1294,4 +1303,55 @@ test("a later area save remembers only the original Heightened creature", async 
   await choose(user, form, "Goblin");
   expect(form.getByRole("group", { name: "Orc" })).toHaveTextContent("Disadvantage · Heightened");
   expect(form.getByRole("group", { name: "Goblin" })).not.toHaveTextContent("Heightened");
+});
+
+test("choosing a Heightened target for Web sets the mark and unticking it removes the target", async () => {
+  table.sheet = targeting();
+  const { user } = open("phone"), form = await useSpell(user, "Web");
+  await user.click(form.getByRole("checkbox", { name: /Heightened Spell/ }));
+  expect(form.getByRole("region", { name: "Heightened target" })).toBeVisible();
+  await choose(user, form, "Orc");
+  const check = form.getByRole("checkbox", { name: "Heightened Spell for Orc" });
+  expect(check).toBeChecked();
+  await user.click(check);
+  expect(form.queryByRole("group", { name: "Orc" })).toBeNull();
+  expect(form.getByText(/Heightened Spell: no targets marked/)).toBeVisible();
+  await choose(user, form, "Goblin");
+  await send(user, form);
+  expect((await sentIntent()).rows).toEqual([{ step: 0, target: copy(PC) }, { step: 2, target: copy(GOBLIN), mark: "heightened" }]);
+});
+
+test("ticking Careful after a failed save clears the roll and protects the target", async () => {
+  table.sheet = targeting();
+  const { user } = open("gm"), form = await useSpell(user, "Fireball", "gm");
+  await user.click(form.getByRole("checkbox", { name: /Careful Spell/ }));
+  await choose(user, form, "Goblin");
+  await user.click(form.getByRole("button", { name: "Roll d20 for Goblin" }));
+  const row = form.getByRole("group", { name: "Goblin" });
+  expect(row).toHaveTextContent(/ = /);
+  const tick = form.getByRole("checkbox", { name: "Careful Spell for Goblin" });
+  await user.click(tick);
+  expect(row).not.toHaveTextContent(/ = /);
+  await user.click(tick);
+  await user.click(mark(form, "Goblin", "Failed"));
+  await user.click(tick);
+  expect(mark(form, "Goblin", "Saved")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a spell without rules keeps the option and warns that nobody is marked", async () => {
+  table.sheet = targeting();
+  const { user } = open("phone"), form = await useSpell(user, "Oddity");
+  await user.click(form.getByRole("checkbox", { name: /Heightened Spell/ }));
+  expect(form.getByText("Heightened Spell: no targets marked.")).toBeVisible();
+});
+
+test.each(["Careful", "Heightened"])("an unassigned %s Spell warns but still sends", async option => {
+  table.sheet = targeting();
+  const { user } = open("phone"), form = await useSpell(user, "Fireball");
+  await user.click(form.getByRole("checkbox", { name: new RegExp(option) }));
+  await choose(user, form, "Goblin");
+  await type(user, form.getByRole("textbox", { name: "Fire damage" }), "20");
+  expect(form.getByText(`${option} Spell: no targets marked.`)).toBeVisible();
+  await send(user, form);
+  expect((await sentIntent()).rows).toEqual([{ step: 0, target: copy(GOBLIN) }]);
 });

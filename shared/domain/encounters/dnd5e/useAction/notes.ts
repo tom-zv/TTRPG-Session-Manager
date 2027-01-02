@@ -99,7 +99,7 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
   const contested = steps.filter(({ test, rows }) => test || rows.some(row => row.damage.length));
   // What the caster has on counts for their own attack. A save is rolled by its target.
   const attacks = contested.some(({ test }) => test?.kind === "attack");
-  const open = stepsOf(use.rules, intent.source).filter(step => use.rules.steps[step].targets.who !== "self" && !isDerived(use.rules, step));
+  const open = stepsOf(use.rules, intent.source).filter(step => step !== use.rules.markStep && use.rules.steps[step].targets.who !== "self" && !isDerived(use.rules, step));
   const missing = open.filter(step => !intent.rows.some(row => row.step === step));
   const untargeted = missing.length === open.length
     // A form asks for the counted targets of a cast that has none yet.
@@ -115,6 +115,7 @@ export function useNotes(use: BoundUse, intent: UseIntent, steps: readonly Resol
     ...(use.turnSlot && slotUsed ? [{ text: `${slotUsed}.` }] : []),
     ...(use.rules.marks ?? []).flatMap(({ mark, name, limit }) => {
       const count = unique(intent.rows.filter(row => row.mark === mark).map(row => row.target.instanceId)).length;
+      if (!count) return [{ text: `${name}: no targets marked.` }];
       return count > limit ? [{ text: `${name}: ${count} chosen, normally up to ${limit}.` }] : [];
     }),
     ...(features.length ? [{ text: `May change this: ${features.join(", ")}.` }] : []),
