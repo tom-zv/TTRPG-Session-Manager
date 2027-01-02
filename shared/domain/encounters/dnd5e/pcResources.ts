@@ -60,6 +60,7 @@ import { afterFormCommand, restDruid } from "./pcDruid/recovery.js";
 import { afterDruidCast } from "./pcDruid/calls.js";
 import { planDruid } from "./pcDruid/commands.js";
 import { druidSpellBlock, naturalRecoveryCast, stowedStarMapPool } from "./pcDruid/spells.js";
+import { psionicSorceryCast } from "./pcPsionicSorcery.js";
 import { INNERVATE_SLOT, pcDruid } from "./pcDruid/rules.js";
 import { isBeastSpellPool, withBeastSpellReady, withOneBeastSpell } from "./pcBeastSpell.js";
 import { activeDeath, planPrimalBeast, restPrimalBeast } from "./pcRangerBeast.js";
@@ -394,8 +395,13 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
     case "ritual":
       return pcRitualAvailable(spell, source)
         ? { change: {}, cast } : conflict("eligibility", "This source cannot cast the spell as a ritual.", "build");
-    case "resource":
+    case "resource": {
       if (pcTelekinesisDie(sheet, spell) === payment.poolId) break;
+      const psionic = psionicSorceryCast(sheet.build, spell);
+      if (psionic?.poolId === payment.poolId) {
+        amount = psionic.amount;
+        break;
+      }
       if (binding?.kind !== "resource" || !rights?.poolId || rights.poolId !== payment.poolId || !isPcInteger(binding.amount, 1, 100)) {
         return conflict("eligibility", binding?.kind === "resource" && rights && !rights.poolId
           ? "The class's own counter for this spell is missing or was made manual, so nothing can pay for it."
@@ -403,6 +409,7 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
       }
       amount = binding.amount;
       break;
+    }
     case "freeUse":
       if (needsAtlas(sheet, payment.poolId)) return conflict("eligibility", "Carry your magical map for this free cast.", "play");
       if (naturalRecoveryCast(sheet.build, spell) === payment.poolId) break;

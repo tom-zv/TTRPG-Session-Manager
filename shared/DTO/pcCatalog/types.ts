@@ -492,6 +492,7 @@ export interface PcCatalogMetadata {
   wizardRule?: WizardRule;
   warcraftRule?: WarcraftRule;
   spellRecall?: true;
+  psionicSorcery?: true;
   hitDie?: PcCatalogDice;
   /** Full dice at each class level, starting with level one. */
   featureDice?: PcCatalogDice[];

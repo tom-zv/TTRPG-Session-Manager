@@ -17,6 +17,7 @@ import type {
 import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { PC_SPELL_POOL, pcFixedSpell, pcSpellPlaces, pcSpellRights, pcWithSpellPoolNames } from "./pcSpellGrants.js";
+import { psionicSpellOwners } from "./pcPsionicSorcery.js";
 import { pcRangerPayments } from "./pcRanger.js";
 import { pcUntrainedArmor } from "./pcArmorTraining.js";
 import { pcAttacksPerAction } from "./pcAttackCount.js";
@@ -463,6 +464,7 @@ export function calculatePcSheet(
     pcSpellUsePayments(build, effects.spellUses ?? [], level));
   const prepared = volumePreparations(build, spellPlay, pcPreparationViews(spellBuild, views), items);
   const spells = wizardSpellViews(build, spellPlay, prepared);
+  psionicSpellOwners(build, spells);
   hits.others = [...hits.others, ...druidSpellHits(build, play, spells, modifiers.wis)];
   const castingAbilities = [...build.classes.map(entry => classCasting(entry).ability), ...build.spellSources.filter(source => !pcIsSaveDcSource(build, source)).map(source => source.ability)]
     .filter(ability => ability !== undefined);

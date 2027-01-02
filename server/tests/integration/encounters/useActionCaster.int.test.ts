@@ -1,9 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import type { PcFeature } from "shared/DTO/pcSheets/types.js";
+import type { PcFeature, PcManualPoolId } from "shared/DTO/pcSheets/types.js";
 import type { UseActionRequest } from "shared/domain/encounters/dnd5e/useAction/types.js";
 import { ARTIFICER_MARK } from "shared/domain/encounters/dnd5e/artificer/rules.js";
+import { PSIONIC_SORCERY_MARK } from "shared/domain/encounters/dnd5e/pcPsionicSorcery.js";
+import { pcSpellKey, pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import * as recall from "shared/domain/encounters/dnd5e/pcSpellRecall.js";
 import { import5eToolsSpells } from "src/imports/5etools/5eToolsSpellImportService.js";
 import { parse5eToolsSpells } from "src/imports/5etools/convert/spell-converter.js";
@@ -89,4 +91,46 @@ test.skipIf(!existsSync(book))("a printed rider waits for the next attack on its
   expect(await riders()).toEqual([["guidingBolt", CAPTAIN], ["viciousMockery", ORIN]]);
   expect(await t.undo(swing, true)).toBe(true);
   expect(await riders()).toEqual([["guidingBolt", CAPTAIN], ["viciousMockery", CAPTAIN, ORIN]]);
+});
+
+test("an exchanged Psionic Spell is cast in a fight with Sorcery Points and restored on Undo, while a departed spell is refused", async () => {
+  const t = await useTable();
+  const pointsId = "sorcery-points" as PcManualPoolId;
+  const choiceKey = "spells-1-known-5-1";
+  const line = pcSpellKey(`200:spell:choice.${choiceKey}.burst`, "spells-1", undefined, undefined);
+  await rebuild(t.lin, build => {
+    const entry = build.classes[0];
+    const burst = build.spellSources[0].spells.find(spell => spell.id === "burst")!;
+    entry.level = 6;
+    entry.origin = { ...entry.origin, name: "Sorcerer", catalogId: 100, choices: [] };
+    entry.subclass = {
+      name: "Aberrant Mind", catalogId: 200,
+      choices: [{ key: choiceKey, selections: [{ key: "pick-1", label: burst.name, spellId: burst.spellId }] }],
+      applied: [pcSpellMark(burst.id, line, 5, "classLevel", choiceKey)],
+    };
+    build.features.push({
+      id: "psionic-sorcery" as PcFeature["id"], name: "Psionic Sorcery", category: "subclass", classId: entry.id,
+      source: { name: "Psionic Sorcery", catalogId: 201, applied: [PSIONIC_SORCERY_MARK] }, choices: [], paragraphs: [],
+    });
+    build.pools.push({
+      id: pointsId, label: "Sorcery Points", resourceKey: "sorcery-points", capacity: 0,
+      scaling: { kind: "formula", by: "classLevel", factor: 1, classId: entry.id },
+      source: { name: "Sorcerer", catalogId: 100 }, recovery: [{ on: "long", kind: "all" }],
+    });
+  });
+  await t.send({ type: "setCurrentHp", values: { targetId: ORIN, hp: 5 } });
+  const withPoints = { kind: "cast" as const, casting: { kind: "resource" as const, poolId: pointsId } };
+  const stand = async () => [(await t.member(CAPTAIN)).currentHp, await t.left(pointsId)];
+
+  // A spell that left Psionic Spells (held on the class source without an active subclass grant mark) cannot be paid with Sorcery Points.
+  expect(await t.apply(t.cast("mend", { rows: [t.row(ORIN)], totals: [{ step: 0, result: 0, amount: 7 }], payment: withPoints }))).toMatchObject({ success: false });
+  expect(await stand()).toEqual([30, 6]);
+
+  // The exchanged level-3 spell spends 3 Sorcery Points, and Undo/Redo restores and reapplies both points and HP.
+  const operation = await t.accept(t.cast("burst", { rows: [t.row(CAPTAIN, "landed")], totals: [{ step: 0, result: 0, amount: 12 }], payment: withPoints }, { saveDc: 11, defenses: t.plain([0, CAPTAIN]) }), t.table);
+  expect(await stand()).toEqual([18, 3]);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await stand()).toEqual([30, 6]);
+  expect(await t.undo(operation, true)).toBe(true);
+  expect(await stand()).toEqual([18, 3]);
 });

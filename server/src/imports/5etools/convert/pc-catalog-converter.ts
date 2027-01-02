@@ -2971,6 +2971,7 @@ function normalizeRow(
   }
   // XPHB p. 211 specifically requires Spellcasting. The data's spellcasting2020 also accepts Pact Magic.
   if (row.key === "feat:boon of spell recall|xphb") metadata.spellRecall = true;
+  if (row.key === "subclassFeature:psionic sorcery|sorcerer|phb|aberrant mind|tce|6|tce") metadata.psionicSorcery = true;
   const prerequisites = normalizePrerequisites(metadata.spellRecall ? [{ level: 19, spellcastingFeature: true }] : raw.prerequisite, context);
   row.content.prerequisites = prerequisites.sections;
   // Only voluntary picks are judged. A row without prerequisites states that it has none.

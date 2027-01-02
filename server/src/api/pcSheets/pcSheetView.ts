@@ -3,6 +3,7 @@ import { mayHoldBeastSpellPool } from "shared/domain/encounters/dnd5e/pcBeastSpe
 import { bondedCompanion, mayHoldPrimalBeast } from "shared/domain/encounters/dnd5e/pcRangerBeast.js";
 import { feySpellOwners } from "./pcRangerGrants.js";
 import { druidSpellOwners } from "shared/domain/encounters/dnd5e/pcDruid/spells.js";
+import { psionicSpellOwners } from "shared/domain/encounters/dnd5e/pcPsionicSorcery.js";
 import { wornGuardian } from "shared/domain/encounters/dnd5e/pcDruid/guardian.js";
 import { readDruidCalls, readDruidChoices } from "./pcDruidModel.js";
 import { readCompanionChoices } from "./pcRangerBeastModel.js";
@@ -497,6 +498,7 @@ export async function project(
   const leftOut = await leftOutClassFeatures(connection, row.build, scope, viewer);
   if (row.build && printed) feySpellOwners(row.build, sheet.calculated.spells, printed);
   if (row.build) druidSpellOwners(row.build, sheet.calculated.spells, sheet.play);
+  if (row.build) psionicSpellOwners(row.build, sheet.calculated.spells);
   const hide = wornGuardian(sheet.inventory.items, sheet.play.druid);
   const druidBeasts = await readDruidChoices(connection, viewer.campaignId, sheet.build, undefined, hide?.rules?.feralGuardian);
   const companionBeasts = bondedCompanion(sheet) && await readCompanionChoices(connection, viewer.campaignId);

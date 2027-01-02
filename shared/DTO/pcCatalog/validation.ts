@@ -180,6 +180,7 @@ const metadata = object<PcCatalogMetadata>({
   wizardRule: optional(oneOf(...WIZARD_RULES)),
   warcraftRule: optional(oneOf(...WARCRAFT_RULES)),
   spellRecall: optional(oneOf(true)),
+  psionicSorcery: optional(oneOf(true)),
   hitDie: optional(dice),
   featureDice: optional(byLevel(dice)),
   featureValues: optional(list(featureValue, 1, PC_FEATURE_VALUES_MAX)),

@@ -430,10 +430,6 @@ const printedSpells = new Map<string, PrintedSpell[]>([
     castTerms: { takes: "nothing", note: "Right after an Enchantment or Illusion spell that you cast with an action and a spell slot." } }]],
   // PHB p. 69.
   ["subclassFeature:thousand forms|druid|phb|moon|phb|14|phb", [{ spell: "alter self", level: 14, ...AT_WILL }]],
-  ["subclassFeature:psionic sorcery|sorcerer|phb|aberrant mind|tce|6|tce", psionicSorcery(
-    "arms of Hadar", "dissonant whispers", "calm emotions", "detect thoughts", "hunger of Hadar", "sending",
-    "Evard's black tentacles", "summon aberration|tce", "Rary's telepathic bond", "telekinesis",
-  )],
   ["subclassFeature:psionic sorcery|sorcerer|xphb|aberrant|xphb|6|xphb", psionicSorcery(
     "arms of hadar|xphb", "dissonant whispers|xphb", "calm emotions|xphb", "detect thoughts|xphb", "hunger of hadar|xphb",
     "sending|xphb", "evard's black tentacles|xphb", "summon aberration|xphb", "rary's telepathic bond|xphb", "telekinesis|xphb",

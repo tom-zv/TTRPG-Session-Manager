@@ -685,6 +685,7 @@ export interface PcSpellView extends PcSpell {
   /** On the actual Fey Wanderer awards only: casting guidance, and the right to a one-minute Summon Fey (`feyMinute`). */
   rangerGrant?: "reinforcements" | "wanderer";
   druidGrant?: "circle" | "companion" | "dreams";
+  psionicPoolId?: PcPoolId;
   starMapStowed?: true;
   potentSpellcasting?: number;
   /** Also accessible in a currently attuned physical spellbook, even if the original was lost. */

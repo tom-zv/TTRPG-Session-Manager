@@ -1313,6 +1313,70 @@ describe.skipIf(!existsSync(data))("printed cantrip defaults and exchange lines,
   test.each([["blessed", "Paladin", "Cleric"], ["druidic", "Ranger", "Druid"]])("%s Warrior says a cantrip can be replaced on a level, and starts on none", (name, holder, list) => {
     expect(cantrips(`optionalFeature:${name} warrior|tce`)).toEqual([[undefined, [`When you gain a ${holder} level, you can replace one of these cantrips with another ${list} cantrip.`]]]);
   });
+
+  test.each<[string, number[], string[], string[], string[], string]>([
+    [
+      "subclass:aberrant mind|sorcerer|phb|tce",
+      [1, 1, 3, 3, 5, 5, 7, 7, 9, 9],
+      ["divination", "enchantment"],
+      ["mind sliver"],
+      ["Arms of Hadar", "Dissonant Whispers", "Calm Emotions", "Detect Thoughts", "Hunger of Hadar", "Sending", "Evard's Black Tentacles", "Summon Aberration", "Rary's Telepathic Bond", "Telekinesis"],
+      "When you gain a Sorcerer level, you can replace one Psionic Spells spell with another Divination or Enchantment spell of its level from the Sorcerer, Warlock or Wizard list.",
+    ],
+    [
+      "subclass:aberrant mind|sorcerer|xphb|tce",
+      [3, 3, 3, 3, 5, 5, 7, 7, 9, 9],
+      ["divination", "enchantment"],
+      ["mind sliver"],
+      ["Arms of Hadar", "Dissonant Whispers", "Calm Emotions", "Detect Thoughts", "Hunger of Hadar", "Sending", "Evard's Black Tentacles", "Summon Aberration", "Rary's Telepathic Bond", "Telekinesis"],
+      "When you gain a Sorcerer level, you can replace one Psionic Spells spell with another Divination or Enchantment spell of its level from the Sorcerer, Warlock or Wizard list.",
+    ],
+    [
+      "subclass:clockwork soul|sorcerer|phb|tce",
+      [1, 1, 3, 3, 5, 5, 7, 7, 9, 9],
+      ["abjuration", "transmutation"],
+      [],
+      ["Alarm", "Protection from Evil and Good", "Aid", "Lesser Restoration", "Dispel Magic", "Protection from Energy", "Freedom of Movement", "Summon Construct", "Greater Restoration", "Wall of Force"],
+      "When you gain a Sorcerer level, you can replace one Clockwork Magic spell with another Abjuration or Transmutation spell of its level from the Sorcerer, Warlock or Wizard list.",
+    ],
+    [
+      "subclass:clockwork soul|sorcerer|xphb|tce",
+      [3, 3, 3, 3, 5, 5, 7, 7, 9, 9],
+      ["abjuration", "transmutation"],
+      [],
+      ["Alarm", "Protection from Evil and Good", "Aid", "Lesser Restoration", "Dispel Magic", "Protection from Energy", "Freedom of Movement", "Summon Construct", "Greater Restoration", "Wall of Force"],
+      "When you gain a Sorcerer level, you can replace one Clockwork Magic spell with another Abjuration or Transmutation spell of its level from the Sorcerer, Warlock or Wizard list.",
+    ],
+  ])("%s turns its levelled spells into exchangeable choices starting on the printed spells", (key, unlockLevels, schools, fixed, starts, reminder) => {
+    const row = rows.get(key)!;
+    expect((row.content.metadata.spellSuggestions ?? []).map(spell => spell.name.toLowerCase())).toEqual(fixed);
+    const spellChoices = row.content.choices.filter(choice => choice.kind === "spell");
+    expect(spellChoices).toHaveLength(10);
+    expect(spellChoices.map(choice => choice.level)).toEqual(unlockLevels);
+    expect(spellChoices.map(choice => choice.filter.levels)).toEqual([[1], [1], [2], [2], [3], [3], [4], [4], [5], [5]]);
+    expect(spellChoices.map(choice => choice.startsAs?.name)).toEqual(starts);
+    for (const choice of spellChoices) {
+      expect(choice).toMatchObject({
+        count: 1, mode: "known", spellGrant: { groupId: "spells-1", levelBasis: "classLevel" },
+        filter: { classes: ["Sorcerer", "Warlock", "Wizard"], schools },
+        allowances: [{ text: reminder }],
+      });
+    }
+  });
+
+  test("the 2024 Aberrant and Clockwork Sorcerer subclasses keep fixed spell grants and no spell choices", () => {
+    for (const key of ["subclass:aberrant|sorcerer|xphb|xphb", "subclass:clockwork|sorcerer|xphb|xphb"]) {
+      const row = rows.get(key)!;
+      expect(row.content.choices.filter(choice => choice.kind === "spell")).toEqual([]);
+      expect((row.content.metadata.spellSuggestions ?? []).length).toBeGreaterThanOrEqual(10);
+    }
+  });
+
+  test("TCE Psionic Sorcery carries the dynamic payment mark and no fixed duplicate spells", () => {
+    const row = rows.get("subclassFeature:psionic sorcery|sorcerer|phb|aberrant mind|tce|6|tce")!;
+    expect(row.content.metadata.psionicSorcery).toBe(true);
+    expect(row.content.metadata.spellSuggestions).toBeUndefined();
+  });
 });
 
 describe.skipIf(!existsSync(data))("Draconic, improvised weapons and mastery kinds, from the pinned records", () => {
