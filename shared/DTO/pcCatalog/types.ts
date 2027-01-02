@@ -586,6 +586,8 @@ export interface PcCatalogMetadata {
   consumes?: Array<{ resourceKey: string; amount: number }>;
   slotConversion?: PcCatalogSlotConversion;
   useRestores?: PcCatalogUseRestore[];
+  /** Restores expended Pact Magic slots when this feature's counter is spent (`half` rounded up, or `all`). */
+  pactRecovery?: "half" | "all";
   spellGroups?: PcCatalogSpellGroup[];
   spellLists?: PcCatalogSpellList[];
   spellSuggestions?: PcCatalogSuggestion[];

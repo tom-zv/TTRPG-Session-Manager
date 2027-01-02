@@ -668,16 +668,27 @@ async function refreshOrigin(
     state = { ...state, build: await resolver.leftOutMarks(build, state.build, command.originRef) };
     state = { ...state, build: await resolver.turnedDownMarks(build, state, command.originRef) };
     const taken = replaced !== unreplaced ? pcLineageLosses(unreplaced, state) : undefined;
-    // Adopting a fixed spell into an exchangeable bucket changes its spell-use pool ID; carry any spent use across.
+    // Adopting a single fixed spell into an exchangeable bucket replaces its 1:1 spell-use pool ID; carry any spent use across.
+    // A shared pool splitting into per-spell counters has no 1:1 owner, so its replacements start full.
     let migratedPlay: PcSheet["play"] | undefined;
     if (build && locked.row.play) {
-      const beforePools = new Map(build.spellSources.flatMap(source => source.spells.flatMap(spell =>
-        spell.freeUsePoolId?.startsWith(PC_SPELL_POOL) ? [[spell.id, spell.freeUsePoolId] as const] : [])));
+      const beforeSpells = build.spellSources.flatMap(source => source.spells);
+      const afterSpells = state.build.spellSources.flatMap(source => source.spells);
+      const fixedPrefix = `${PC_SPELL_POOL}fixed-`;
+      const beforePools = new Map(beforeSpells.flatMap(spell =>
+        spell.freeUsePoolId?.startsWith(fixedPrefix) ? [[spell.id, spell.freeUsePoolId] as const] : []));
+      const beforeCounts = new Map<string, number>();
+      for (const poolId of beforePools.values()) beforeCounts.set(poolId, (beforeCounts.get(poolId) ?? 0) + 1);
+      const afterCounts = new Map<string, number>();
+      for (const spell of afterSpells) {
+        if (spell.freeUsePoolId?.startsWith(PC_SPELL_POOL)) afterCounts.set(spell.freeUsePoolId, (afterCounts.get(spell.freeUsePoolId) ?? 0) + 1);
+      }
       let spent: PcSheet["play"]["spent"] | undefined;
-      for (const spell of state.build.spellSources.flatMap(source => source.spells)) {
+      for (const spell of afterSpells) {
         const was = beforePools.get(spell.id);
         const now = spell.freeUsePoolId;
         if (!was || !now || was === now || !now.startsWith(PC_SPELL_POOL)) continue;
+        if (beforeCounts.get(was) !== 1 || afterCounts.get(now) !== 1) continue;
         const used = locked.row.play.spent[was];
         if (used && !locked.row.play.spent[now]) {
           spent ??= { ...locked.row.play.spent };

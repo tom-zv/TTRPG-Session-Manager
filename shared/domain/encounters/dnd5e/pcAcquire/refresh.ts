@@ -304,7 +304,7 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
     default: {
       // A feature refreshed to maximum HP, dice or values, attacks per action or spell slot prices by class level, or to
       // a use, follows the one class holding its parent, as a direct add does.
-      const byClass = metadata.hitPointBonus?.by === "class" || metadata.attacksByLevel?.length || metadata.slotConversion || metadata.useRestores?.length || metadata.psionicSorcery
+      const byClass = metadata.hitPointBonus?.by === "class" || metadata.attacksByLevel?.length || metadata.slotConversion || metadata.useRestores?.length || metadata.pactRecovery || metadata.psionicSorcery
         || metadata.featureDice?.length || metadata.featureValues?.some(pcValueFollowsClass) || metadata.uses?.length;
       const follows = classId === undefined && byClass ? owningClass(option, { build })?.id : undefined;
       return linkCosts(build, { ...next, features: replaceWhere(next.features, feature => feature.id === id,

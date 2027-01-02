@@ -44,6 +44,7 @@ import { restPaladin } from "./pcPaladin/state.js";
 import { paladinPreparation, type PaladinCatalog } from "./pcPaladin/choices.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
 import { exchangeAmount, exchangePayers, pcExchange } from "./pcUseRestore.js";
+import { pcPactRecovery } from "./pcPactRecovery.js";
 import { pcRegainDie, pcTelekinesisDie } from "./pcFighterResources.js";
 import { PC_SPELL_POOL } from "./pcSpellGrants.js";
 import { refreshPcOrigin } from "./pcAcquire/refresh.js";
@@ -82,7 +83,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
   artificer: ["build", "play", "inventory"],
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
-  answerRecovery: ["build", "play"], convertSlot: ["build", "play"], exchangePool: ["build", "play"],
+  answerRecovery: ["build", "play"], convertSlot: ["build", "play"], exchangePool: ["build", "play"], recoverPactSlots: ["build", "play"],
   tireless: ["build", "play", "inventory"], primalBeast: ["build", "play"], druid: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
   setXp: ["play"], grantLevel: ["play"], addCoin: ["play"], spendCoin: ["play"],
@@ -94,7 +95,7 @@ const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = 
 
 /** Refused while an encounter holds the character's vitals (D3: settling waits for the release). */
 export const PERSISTENT_VITALS_COMMANDS: ReadonlySet<PcSheetCommandKind> = new Set([
-  "setHp", "damage", "setTempHp", "setConditions", "setExhaustion", "rest", "settleMaxHp", "tireless",
+  "setHp", "damage", "setTempHp", "setConditions", "setExhaustion", "rest", "settleMaxHp", "tireless", "recoverPactSlots",
 ]);
 
 export function expectedPcCommandDomains(kind: PcSheetCommandKind): ExpectedDomains {
@@ -967,6 +968,17 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       }
       // TCE pays for the next use itself. XPHB can bank a free use for later.
       return tradeUse(sheet, payerId, poolId, exchangeAmount(exchange), exchange.repeat);
+    }
+    case "recoverPactSlots": {
+      const { poolId } = command;
+      const recovery = pcPactRecovery(sheet.build, sheet.calculated.pools, poolId);
+      if (!recovery) return conflict("eligibility", "This counter cannot restore Pact Magic slots.", "build");
+      if (recovery.restores < 1) return conflict("resource", "All Pact Magic slots are already available.", "play");
+      const paid = planPool(sheet, { kind: "spendPool", poolId, amount: 1, expected: sheet.revisions });
+      if ("ok" in paid) return paid;
+      return planPool({ ...sheet, play: paid.change.play ?? sheet.play }, {
+        kind: "restorePool", poolId: recovery.pactPool.id, amount: recovery.restores, expected: sheet.revisions,
+      });
     }
     case "convertSlot":
       return planConversion(sheet, command);

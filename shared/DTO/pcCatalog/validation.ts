@@ -197,6 +197,7 @@ const metadata = object<PcCatalogMetadata>({
       : isRecord(value) && value.kind === "points" ? object({ kind: oneOf("points"), resourceKey: ruleId, amount: integer(1, 99) })(value, path)
       : object({ kind: oneOf("pact") })(value, path),
   }), 1)),
+  pactRecovery: optional(oneOf("half", "all")),
   featSpellSlot: optional(object({ resourceKey: ruleId, family: ruleId })),
   spellUse: optional(object({ resourceKey: ruleId, castLevelAt: list(integer(1, 20), 1) })),
   savingThrows: optional(list(ability)),

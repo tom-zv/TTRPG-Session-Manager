@@ -151,6 +151,16 @@ describe.skipIf(!existsSync(data))("the normal and the wider import of the pinne
     expect(blade).not.toMatch(/2024 Warlock/);
   });
 
+  test("Magical Cunning and Eldritch Master carry their Pact Magic slot recovery rules", () => {
+    const cunning = normal.get("classFeature:magical cunning|warlock|xphb|2|xphb")!.content.metadata;
+    expect(cunning.pactRecovery).toBe("half");
+    expect(cunning.resources).toMatchObject([{ key: "magical-cunning", capacity: { kind: "fixed", amount: 1 } }]);
+    expect(normal.get("classFeature:eldritch master|warlock|xphb|20|xphb")!.content.metadata.pactRecovery).toBe("all");
+    const older = wider.get("classFeature:eldritch master|warlock|phb|20|phb")!.content.metadata;
+    expect(older.pactRecovery).toBe("all");
+    expect(older.resources).toMatchObject([{ key: "eldritch-master", capacity: { kind: "fixed", amount: 1 } }]);
+  });
+
   test.each([
     "cutting words|bard|xphb|lore|xphb|3|xphb", "peerless skill|bard|xphb|lore|xphb|14|xphb", "mobile flourish|bard|phb|swords|xge|3|xge",
     "inspiring movement|bard|xphb|dance|xphb|6|xphb", "tandem footwork|bard|xphb|dance|xphb|6|xphb", "mantle of inspiration|bard|xphb|glamour|xphb|3|xphb",

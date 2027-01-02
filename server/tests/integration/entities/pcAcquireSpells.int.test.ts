@@ -7,7 +7,7 @@ import { describe, expect, test, vi } from 'vitest';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogSuggestion } from 'shared/DTO/pcCatalog/types.js';
 import type { PcChangeEntity } from 'shared/DTO/pcSheets/changePlan.js';
-import type { PcAcquireRequest, PcAttack, PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcSheet, PcSheetConflict, PcSpell } from 'shared/DTO/pcSheets/types.js';
+import type { PcAcquireRequest, PcAttack, PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcSheet, PcSheetConflict, PcSpell, PcSpellId, PcSpellSourceId } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquiredTrim, pcPlanUnprepared, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
@@ -32,9 +32,9 @@ vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/cho
 vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/build/BackgroundCustom.js', () => ({ owedParts: () => ({ owed: [] }) }));
 vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/build/originRows.js', () => ({ openOriginRows: () => [] }));
 type Catalog = { options: ReadonlyMap<number, PcCatalogOptionDetail>; failed: ReadonlySet<number> };
-type PreviewAcquire = (base: Pick<PcSheet, 'build' | 'entity'> & { previous: PcBuild }, items: object[], answers: object, catalog: Catalog) => { requests: PcAcquireRequest[] };
+type PreviewAcquire = (base: Pick<PcSheet, 'build' | 'entity'> & { previous: PcBuild }, items: object[], answers: object, catalog: Catalog) => { requests: PcAcquireRequest[]; nodes: { removes?: string[] }[] };
 type OpenDecisions = (build: PcBuild, entity: PcSheet['entity'], catalog: Catalog) => {
-  decisions: unknown[];
+  decisions: { choice?: { key: string } }[];
   answered: { stop: string; optionId?: number; featureId?: PcFeatureId; classId?: PcClassId; values: string[] }[];
 };
 /** What the stop of a later level offers under "You can also replace", drawn by the client's own component. */
@@ -3354,18 +3354,23 @@ describe.skipIf(!existsSync(pinnedData))('Mystic Arcanum can be exchanged on 202
   });
 
   test('a pre-import Warlock 12 keeps its fixed arcanum and spent use unchanged before Update, then adopts it on Update', async () => {
-    const oldWarlock = (row: PcCatalogOptionDetail) => ({
-      ...row,
+    const classFile = pinnedClasses(['warlock', 'XPHB']);
+    const plan = buildPcCatalogImportPlan({
+      classFiles: [{ file: 'class/class-pinned.json', data: classFile }],
+      races: { race: [], subrace: [] }, backgrounds: { background: [] }, itemsBase: { baseitem: [] }, items: { item: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    const rawWarlock = plan.rows.find(row => row.key === 'class:warlock|xphb')!.content;
+    const oldWarlock = {
       metadata: {
-        ...row.metadata,
-        spellcasting: { ...row.metadata.spellcasting!, fixedUnlocks: [{ level: 11, spellLevel: 6, count: 1 }, { level: 13, spellLevel: 7, count: 1 }, { level: 15, spellLevel: 8, count: 1 }, { level: 17, spellLevel: 9, count: 1 }] },
-        spellGroups: row.metadata.spellGroups?.filter(group => group.id !== 'mystic-arcanum'),
+        ...rawWarlock.metadata,
+        spellcasting: { ...rawWarlock.metadata.spellcasting!, fixedUnlocks: [{ level: 11, spellLevel: 6, count: 1 }, { level: 13, spellLevel: 7, count: 1 }, { level: 15, spellLevel: 8, count: 1 }, { level: 17, spellLevel: 9, count: 1 }] },
+        spellGroups: rawWarlock.metadata.spellGroups?.filter(group => group.id !== 'mystic-arcanum'),
       },
-      choices: row.choices.filter(choice => !choice.key.startsWith('mystic-arcanum-')),
-    });
+      choices: rawWarlock.choices.filter(choice => !choice.key.startsWith('mystic-arcanum-')),
+    };
     const { app, records, ids, options, klass, pick } = await setupWarlock('XPHB');
     // Rewrite catalog to pre-import shape (fixedUnlocks, no mystic-arcanum choices) and build Warlock 12.
-    await app.load(records, { 'class:warlock|xphb': oldWarlock(klass) });
+    await app.load(records, { 'class:warlock|xphb': oldWarlock });
     const oldKlass = (await app.previewOptions()).find(row => row.id === klass.id)!;
     const start = await app.read();
     const lv11 = app.levelTo(start, oldKlass, 11);
@@ -3427,5 +3432,92 @@ describe.skipIf(!existsSync(pinnedData))('Mystic Arcanum can be exchanged on 202
     expect(newEyebite.freeUsePoolId).toBe(adopted.freeUsePoolId);
     expect(swapped.calculated.pools.find(pool => pool.id === adopted.freeUsePoolId)).toMatchObject({ label: 'Eyebite', current: 0, capacity: 1 });
     expect(options.length).toBeGreaterThan(0);
+  });
+
+  test('Magical Cunning restores half Pact Magic slots rounded up, Eldritch Master restores all, and pre-import sheets wait for Update', async () => {
+    const records = { classFile: pinnedClasses(['warlock', 'XPHB']), throughLevel: 20 };
+    const app = await pinnedWorld(records);
+    const options = await app.previewOptions();
+    const klass = options.find(row => row.kind === 'class' && row.name === 'Warlock' && row.source === 'XPHB')!;
+    const cunningOpt = options.find(row => row.kind === 'classFeature' && row.name === 'Magical Cunning')!;
+    const masterOpt = options.find(row => row.kind === 'classFeature' && row.name === 'Eldritch Master')!;
+
+    // Build Warlock 11 with Magical Cunning acquired.
+    const start = await app.read();
+    const lv11 = app.levelTo(start, klass, 11);
+    let sheet = await app.saved(lv11.acquire, { build: lv11.build });
+    const cunningFeat = sheet.build.features.find(feature => feature.source.catalogId === cunningOpt.id)!;
+    sheet = await app.saved([app.asks(sheet, cunningOpt, [], cunningFeat.id)]);
+    const cunningPoolId = sheet.build.pools.find(pool => pool.resourceKey === 'magical-cunning')!.id;
+    const pactPoolId = `pact:${ID}` as const;
+    expect(sheet.calculated.pools.find(pool => pool.id === pactPoolId)).toMatchObject({ current: 3, capacity: 3 });
+
+    // Full Pact Magic slots -> refused (409), Magical Cunning untouched.
+    await app.command({ kind: 'recoverPactSlots', poolId: cunningPoolId, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(409);
+
+    // Spend all 3 Pact Magic slots -> Magical Cunning restores 2 (ceil(3/2)) and persists across reload.
+    sheet = (await app.command({ kind: 'spendPool', poolId: pactPoolId, amount: 3, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
+    const stalePlay = sheet.revisions.play;
+    sheet = (await app.command({ kind: 'recoverPactSlots', poolId: cunningPoolId, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
+    expect(sheet.calculated.pools.find(pool => pool.id === cunningPoolId)).toMatchObject({ current: 0, capacity: 1 });
+    expect(sheet.calculated.pools.find(pool => pool.id === pactPoolId)).toMatchObject({ current: 2, capacity: 3 });
+    // Stale and repeated requests are refused.
+    await app.command({ kind: 'recoverPactSlots', poolId: cunningPoolId, expected: { build: sheet.revisions.build, play: stalePlay } }).expect(409);
+    await app.command({ kind: 'recoverPactSlots', poolId: cunningPoolId, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(409);
+    const reloaded = await app.read();
+    expect(reloaded.calculated.pools.find(pool => pool.id === cunningPoolId)?.current).toBe(0);
+    expect(reloaded.calculated.pools.find(pool => pool.id === pactPoolId)?.current).toBe(2);
+
+    // Level to 20 (grants Eldritch Master), Long Rest, spend all 4 Pact Magic slots -> Magical Cunning restores all 4.
+    const lv20 = app.levelTo(reloaded, klass, 20);
+    sheet = await app.saved(lv20.acquire, { build: lv20.build });
+    expect(sheet.build.features.some(feature => feature.source.catalogId === masterOpt.id)).toBe(true);
+    sheet = (await app.command({ kind: 'rest', rest: { kind: 'long', completed: true }, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
+    sheet = (await app.command({ kind: 'spendPool', poolId: pactPoolId, amount: 4, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
+    sheet = (await app.command({ kind: 'recoverPactSlots', poolId: cunningPoolId, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }).expect(200)).body as PcSheet;
+    expect(sheet.calculated.pools.find(pool => pool.id === cunningPoolId)?.current).toBe(0);
+    expect(sheet.calculated.pools.find(pool => pool.id === pactPoolId)).toMatchObject({ current: 4, capacity: 4 });
+
+    // Pre-import character (features imported without pactRecovery): refused before Update, half after Magical Cunning Update, all after Eldritch Master Update.
+    const plan = buildPcCatalogImportPlan({
+      classFiles: [{ file: 'class/class-pinned.json', data: records.classFile }],
+      races: { race: [], subrace: [] }, backgrounds: { background: [] }, itemsBase: { baseitem: [] }, items: { item: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    const withoutPactRecovery = (key: string) => {
+      const metadata = { ...plan.rows.find(row => row.key === key)!.content.metadata };
+      delete metadata.pactRecovery;
+      return { metadata };
+    };
+    const oldApp = await pinnedWorld(records, {
+      'classFeature:magical cunning|warlock|xphb|2|xphb': withoutPactRecovery('classFeature:magical cunning|warlock|xphb|2|xphb'),
+      'classFeature:eldritch master|warlock|xphb|20|xphb': withoutPactRecovery('classFeature:eldritch master|warlock|xphb|20|xphb'),
+    });
+    const oldOpts = await oldApp.previewOptions();
+    const oldKlass = oldOpts.find(row => row.kind === 'class' && row.name === 'Warlock' && row.source === 'XPHB')!;
+    const oldCunningOpt = oldOpts.find(row => row.kind === 'classFeature' && row.name === 'Magical Cunning')!;
+    const oldMasterOpt = oldOpts.find(row => row.kind === 'classFeature' && row.name === 'Eldritch Master')!;
+    const oldLv20 = oldApp.levelTo(await oldApp.read(), oldKlass, 20);
+    let oldSheet = await oldApp.saved(oldLv20.acquire, { build: oldLv20.build });
+    const oldCunningFeat = oldSheet.build.features.find(feature => feature.source.catalogId === oldCunningOpt.id)!;
+    const oldMasterFeat = oldSheet.build.features.find(feature => feature.source.catalogId === oldMasterOpt.id)!;
+    oldSheet = await oldApp.saved([oldApp.asks(oldSheet, oldCunningOpt, [], oldCunningFeat.id)]);
+    const oldCunningPoolId = oldSheet.build.pools.find(pool => pool.resourceKey === 'magical-cunning')!.id;
+
+    // Re-import the new catalog: before Update, recoverPactSlots is refused (409).
+    await oldApp.load(records);
+    oldSheet = (await oldApp.command({ kind: 'spendPool', poolId: pactPoolId, amount: 4, expected: { build: oldSheet.revisions.build, play: oldSheet.revisions.play } }).expect(200)).body as PcSheet;
+    await oldApp.command({ kind: 'recoverPactSlots', poolId: oldCunningPoolId, expected: { build: oldSheet.revisions.build, play: oldSheet.revisions.play } }).expect(409);
+
+    // Update Magical Cunning -> restores half (2 of 4).
+    oldSheet = (await oldApp.command({ kind: 'refreshOrigin', originRef: `feature:${oldCunningFeat.id}`, expected: { build: oldSheet.revisions.build } }).expect(200)).body as PcSheet;
+    oldSheet = (await oldApp.command({ kind: 'recoverPactSlots', poolId: oldCunningPoolId, expected: { build: oldSheet.revisions.build, play: oldSheet.revisions.play } }).expect(200)).body as PcSheet;
+    expect(oldSheet.calculated.pools.find(pool => pool.id === pactPoolId)).toMatchObject({ current: 2, capacity: 4 });
+
+    // Update Eldritch Master -> Long Rest -> spend all 4 -> restores all 4.
+    oldSheet = (await oldApp.command({ kind: 'refreshOrigin', originRef: `feature:${oldMasterFeat.id}`, expected: { build: oldSheet.revisions.build } }).expect(200)).body as PcSheet;
+    oldSheet = (await oldApp.command({ kind: 'rest', rest: { kind: 'long', completed: true }, expected: { build: oldSheet.revisions.build, play: oldSheet.revisions.play } }).expect(200)).body as PcSheet;
+    oldSheet = (await oldApp.command({ kind: 'spendPool', poolId: pactPoolId, amount: 4, expected: { build: oldSheet.revisions.build, play: oldSheet.revisions.play } }).expect(200)).body as PcSheet;
+    oldSheet = (await oldApp.command({ kind: 'recoverPactSlots', poolId: oldCunningPoolId, expected: { build: oldSheet.revisions.build, play: oldSheet.revisions.play } }).expect(200)).body as PcSheet;
+    expect(oldSheet.calculated.pools.find(pool => pool.id === pactPoolId)).toMatchObject({ current: 4, capacity: 4 });
   });
 });

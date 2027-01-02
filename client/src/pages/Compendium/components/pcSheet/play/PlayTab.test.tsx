@@ -1520,3 +1520,61 @@ test("Cast prices a held option at the chosen slot level and sends it with that 
   await user.click(popup.getByRole("button", { name: /Level 2 slot.*2 Sorcery Points/ }));
   await waitFor(() => expect(recorder.runs).toMatchObject([{ kind: "cast", payment: { poolId: "slot:2" }, options: [{ use: "twin", poolId: pool }] }]));
 });
+
+test("Magical Cunning is one button that restores half Pact Magic slots rounded up, all with Eldritch Master, and stays disabled when full or hidden in a fight", async () => {
+  const user = userEvent.setup();
+  const warlock = "warlock" as PcClassId;
+  const cunning = "pool-cunning" as PcManualPoolId;
+  const source = { name: "Magical Cunning", applied: ["effect.pactRecovery=half"] };
+  const make = (level: number, spent: Record<string, number>, { master = false, commands = ["recoverPactSlots", "spendPool", "restorePool"] as PcSheet["context"]["capabilities"]["commands"] } = {}) => reprojectSheet(emptyCaster, {
+    build: {
+      ...emptyCaster.build, startingClassId: warlock,
+      classes: [{ id: warlock, origin: { name: "Warlock" }, level, hitDie: 8, rules: { spellcasting: { ability: "cha", progression: "pact", preparation: "prepared" } } }],
+      features: [
+        { id: "cunning" as PcFeatureId, name: "Magical Cunning", category: "class", classId: warlock, poolIds: [cunning], source, choices: [], paragraphs: [] },
+        ...(master ? [{ id: "master" as PcFeatureId, name: "Eldritch Master", category: "class" as const, classId: warlock, source: { name: "Eldritch Master", applied: ["effect.pactRecovery=all"] }, choices: [], paragraphs: [] }] : []),
+      ],
+      pools: [{ id: cunning, label: "Magical Cunning", resourceKey: "magical-cunning", capacity: 0, scaling: { kind: "fixed", amount: 1, classId: warlock }, source, recovery: [{ on: "long", kind: "all" }] }],
+    },
+    context: { ...emptyCaster.context, capabilities: { ...emptyCaster.context.capabilities, commands } },
+    play: { ...emptyCaster.play, spent },
+  });
+
+  // Full Pact Magic slots: nothing to press (disabled).
+  const full = renderSheet(<PlayTab layout="wide" />, { sheet: make(11, {}) });
+  expect(screen.getByRole("button", { name: "Restore 2 Pact Magic slots" })).toBeDisabled();
+  full.unmount();
+
+  // In a fight (recoverPactSlots capability absent): no Magical Cunning restore button.
+  const fighting = renderSheet(<PlayTab layout="wide" />, { sheet: make(11, { [`pact:${warlock}`]: 3 }, { commands: ["spendPool", "restorePool"] }) });
+  expect(screen.queryByRole("button", { name: /Restore .* Pact Magic/ })).toBeNull();
+  fighting.unmount();
+
+  // Warlock 11 with 3 of 3 Pact Magic slots spent -> restores 2 slots and spends Magical Cunning.
+  const sheet = make(11, { [`pact:${warlock}`]: 3 });
+  let current = sheet;
+  const { recorder, unmount } = renderSheet(adapter => {
+    current = adapter.sheet;
+    return <PlayTab layout="wide" />;
+  }, { sheet });
+  const button = screen.getByRole("button", { name: "Restore 2 Pact Magic slots" });
+  expect(button).toBeEnabled();
+  await user.click(button);
+  expect(recorder.runs).toEqual([{ kind: "recoverPactSlots", poolId: cunning, expected: { build: sheet.revisions.build, play: sheet.revisions.play } }]);
+  await waitFor(() => expect(screen.getByRole("status", { name: "Magical Cunning remaining" })).toHaveTextContent("0 / 1"));
+  expect(current.calculated.pools.find(pool => pool.id === `pact:${warlock}`)).toMatchObject({ current: 2, capacity: 3 });
+  expect(button).toBeDisabled();
+  unmount();
+
+  // Warlock 20 with Eldritch Master and 4 of 4 Pact Magic slots spent -> restores all 4.
+  const masterSheet = make(20, { [`pact:${warlock}`]: 4 }, { master: true });
+  let masterCurrent = masterSheet;
+  renderSheet(adapter => {
+    masterCurrent = adapter.sheet;
+    return <PlayTab layout="wide" />;
+  }, { sheet: masterSheet });
+  const allBtn = screen.getByRole("button", { name: "Restore 4 Pact Magic slots" });
+  await user.click(allBtn);
+  await waitFor(() => expect(screen.getByRole("status", { name: "Magical Cunning remaining" })).toHaveTextContent("0 / 1"));
+  expect(masterCurrent.calculated.pools.find(pool => pool.id === `pact:${warlock}`)).toMatchObject({ current: 4, capacity: 4 });
+});

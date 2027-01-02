@@ -481,11 +481,19 @@ const USE_RESTORES: Readonly<Record<string, PcCatalogUseRestore[]>> = {
 /** The features whose use a slot or points give back, for a test that buys each. */
 export const USE_RESTORE_KEYS = Object.keys(USE_RESTORES);
 
+// XPHB pp. 153, 155 and PHB p. 108: features that restore expended Pact Magic slots (half rounded up, or all).
+const PACT_RECOVERY: Readonly<Record<string, NonNullable<PcCatalogMetadata["pactRecovery"]>>> = {
+  "classFeature:magical cunning|warlock|xphb|2|xphb": "half",
+  "classFeature:eldritch master|warlock|xphb|20|xphb": "all",
+  "classFeature:eldritch master|warlock|phb|20|phb": "all",
+};
+
 /** Only the reviewed printing owns a counter. Repeated lineage text and later upgrades grant nothing. */
 export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries: unknown, unsupported: (message: string) => void): void {
   if (Object.hasOwn(FIGHTER_USES, key)) metadata.fighterUse = FIGHTER_USES[key];
   if (Object.hasOwn(REVIEWED_USES, key)) metadata.resources = REVIEWED_USES[key].map(entry => ({ ...entry, recovery: entry.recovery.map(rule => ({ ...rule })) }));
   if (Object.hasOwn(USE_RESTORES, key)) metadata.useRestores = structuredClone(USE_RESTORES[key]);
+  if (Object.hasOwn(PACT_RECOVERY, key)) metadata.pactRecovery = PACT_RECOVERY[key];
   if (Object.hasOwn(POOL_RULES, key)) metadata.poolRules = structuredClone(POOL_RULES[key]);
   switch (key) {
     case "class:wizard|phb":

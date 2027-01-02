@@ -1143,6 +1143,8 @@ export type PcSheetCommand =
     | { kind: "druid"; action: PcDruidAction }
     | { kind: "primalBeast"; action: PrimalBeastAction }
     | { kind: "exchangePool"; poolId: PcPoolId; payerId: PcPoolId }
+    /** Spends one use of `poolId` to restore expended Pact Magic slots (Magical Cunning / Eldritch Master). */
+    | { kind: "recoverPactSlots"; poolId: PcPoolId }
     /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
     | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
     | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment; options?: PcCastOption[]; plantGrowth?: PcPlantGrowth; feyMinute?: true; noQuarry?: true; winter?: WinterCasting; potionId?: number; artificer?: ArtificerCast; druidChoice?: number; wizard?: WizardCasting;

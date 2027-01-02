@@ -14,6 +14,7 @@ import { pcBranchedMark, pcMarkSelected } from "../pcBranchMarks.js";
 import { PC_ATTACK_COUNT_MARKS, pcAttacksMark, pcPactAttacksMark } from "../pcAttackCount.js";
 import { PC_SLOT_CONVERSION_MARK, pcSlotConversionMark } from "../pcSlotConversion.js";
 import { PC_USE_RESTORE_MARK, pcUseRestoreMark } from "../pcUseRestore.js";
+import { PC_PACT_RECOVERY_MARK, pcPactRecoveryMark } from "../pcPactRecovery.js";
 import { PC_MONK_MARK } from "../pcMonk/grants.js";
 import { PC_FEATURE_DICE_MARK, pcFeatureDiceMark } from "../pcFeatureDice.js";
 import { PC_FEATURE_VALUE_MARK, pcFeatureValueMark } from "../pcFeatureValueMarks.js";
@@ -306,14 +307,14 @@ export function pcWithCarriedRanks(
  * drops one drops its mark. What only one alternative of a group gives waits for its answer (`pcWithBranchEffects`).
  */
 export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
-  const { attunementLimit, jackOfAllTrades, walkingSpeeds, speeds, speedBranches, speedRestrictions, speedBonus, spellUse, weaponRules, unarmedRules, unarmedBranches, hitPointBonus, armorFormulas, changes, mediumArmorDexterity, sizeByLevel, featureDice, featureValues, attacksByLevel, pactWeaponAttacks, slotConversion, useRestores } = option.metadata;
+  const { attunementLimit, jackOfAllTrades, walkingSpeeds, speeds, speedBranches, speedRestrictions, speedBonus, spellUse, weaponRules, unarmedRules, unarmedBranches, hitPointBonus, armorFormulas, changes, mediumArmorDexterity, sizeByLevel, featureDice, featureValues, attacksByLevel, pactWeaponAttacks, slotConversion, useRestores, pactRecovery } = option.metadata;
   const walking = new Set((walkingSpeeds ?? []).map(pcWalkingMark));
   const branched = new Set(branchMarks(option).map(entry => entry.mark));
   // A record that states no proficiency at all says nothing about shields either.
   const trains = [...option.metadata.startingProficiencies ?? [], ...option.metadata.multiclassProficiencies ?? []];
   const noShield = option.kind === "class" && trains.length > 0 && !trains
     .some(entry => entry.kind === "armor" && /shield|\ball\b/i.test(`${entry.value} ${entry.label}`));
-  const automatic = [ARTIFICER_MARK, FIGHTER_USE_MARK, PALADIN_MARK, ...(["jack", "toolExpertise", "hp", "armor", "change", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_USE_RESTORE_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK, PC_DRUID_MARK, ...classMarkPrefixes, RANGER_MARK, WIZARD_MARK, WARCRAFT_MARK, SPELL_RECALL_MARK, PSIONIC_SORCERY_MARK];
+  const automatic = [ARTIFICER_MARK, FIGHTER_USE_MARK, PALADIN_MARK, ...(["jack", "toolExpertise", "hp", "armor", "change", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_USE_RESTORE_MARK, PC_PACT_RECOVERY_MARK, PC_SPELL_USE_MARK, PC_ITEM_PICK_MARK, PC_DRUID_MARK, ...classMarkPrefixes, RANGER_MARK, WIZARD_MARK, WARCRAFT_MARK, SPELL_RECALL_MARK, PSIONIC_SORCERY_MARK];
   const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !mark.startsWith(PC_MONK_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
     && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)))
     .concat((origin.applied ?? []).filter(mark => branched.has(mark)));
@@ -344,6 +345,7 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
     ...attacksByLevel?.length ? [pcAttacksMark(attacksByLevel)] : [], ...pactWeaponAttacks ? [pcPactAttacksMark(pactWeaponAttacks)] : [],
     ...slotConversion ? [pcSlotConversionMark(slotConversion)] : [],
     ...(useRestores ?? []).map(pcUseRestoreMark),
+    ...pactRecovery ? [pcPactRecoveryMark(pactRecovery)] : [],
     ...wizardMarks(option),
     ...classMarks(option),
     ...rangerMarks(option),

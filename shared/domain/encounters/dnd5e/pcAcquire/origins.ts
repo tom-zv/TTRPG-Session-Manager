@@ -338,7 +338,7 @@ export const followsOneClass = ({ metadata, choices }: PcCatalogOptionDetail) =>
   isOptionalMonkRule(metadata.monkRule)
   || metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
   || choices.some(choice => choice.kind === "spell" && choice.spellGrant?.terms && choice.spellGrant.levelBasis === "classLevel")
-  || !!metadata.consumes?.length || !!metadata.uses?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length || (metadata.featureValues?.some(pcValueFollowsClass) ?? false) || !!metadata.attacksByLevel?.length || !!metadata.slotConversion || !!metadata.useRestores?.length || !!metadata.psionicSorcery
+  || !!metadata.consumes?.length || !!metadata.uses?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length || (metadata.featureValues?.some(pcValueFollowsClass) ?? false) || !!metadata.attacksByLevel?.length || !!metadata.slotConversion || !!metadata.useRestores?.length || !!metadata.pactRecovery || !!metadata.psionicSorcery
   || metadata.changes?.some(({ row }) => "amount" in row && byClassLevel(row.amount))
   || (metadata.unarmedRules?.some(pcUnarmedDieFollowsClass) ?? false) || !!metadata.itemPick?.bonus?.raised;
 

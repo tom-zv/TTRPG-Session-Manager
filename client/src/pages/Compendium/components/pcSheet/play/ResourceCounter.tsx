@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { FiMinus, FiPlus } from "react-icons/fi";
 import type { PcInventoryRowId, PcPoolId, PcPoolView, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { pcRelentless } from "shared/domain/encounters/dnd5e/pcFighterResources.js";
+import { pcPactRecovery, type PcPactRecovery } from "shared/domain/encounters/dnd5e/pcPactRecovery.js";
 import { exchangeAmount, exchangePayers, pcExchange, type PcExchange } from "shared/domain/encounters/dnd5e/pcUseRestore.js";
 import { Button } from "src/components/Button/Button.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
@@ -247,6 +248,10 @@ export function PoolActions({ poolId }: { poolId: PcPoolId }) {
   const { sheet, context, inGrave, rollDie } = usePcSheetAdapter();
   const [roll, setRoll] = useState<number>();
   if (!inGrave && sheet.ranger?.tireless.includes(poolId)) return <Tireless poolId={poolId} />;
+  if (!inGrave && canRun(context, "recoverPactSlots")) {
+    const recovery = pcPactRecovery(sheet.build, sheet.calculated.pools, poolId);
+    if (recovery) return <RecoverPactSlots poolId={poolId} recovery={recovery} />;
+  }
   if (inGrave || !canRun(context, "exchangePool")) return null;
   if (pcRelentless(sheet.build, poolId)) return (
     <span className={styles.actionPills}>
@@ -257,6 +262,32 @@ export function PoolActions({ poolId }: { poolId: PcPoolId }) {
   );
   const exchange = pcExchange(sheet.build, poolId);
   return exchange && <ExchangeUse poolId={poolId} exchange={exchange} />;
+}
+
+function RecoverPactSlots({ poolId, recovery }: { poolId: PcPoolId; recovery: PcPactRecovery }) {
+  const { sheet } = usePcSheetAdapter();
+  const command = useCommand();
+  const pool = sheet.calculated.pools.find(row => row.id === poolId);
+  if (!pool) return null;
+  const count = recovery.restores || recovery.maximum;
+  const label = `Restore ${count} Pact Magic ${count === 1 ? "slot" : "slots"}`;
+  const build = (from: PcSheet): PcSheetCommand => ({
+    kind: "recoverPactSlots", poolId, expected: { build: from.revisions.build, play: from.revisions.play },
+  });
+  const describe = (next: PcSheet) => {
+    const pact = next.calculated.pools.find(row => row.id === recovery.pactPool.id);
+    return pact ? `${pact.label}: ${usesLeft(pact)}.` : describeCounter(pool.label, next.calculated.pools.find(row => row.id === poolId));
+  };
+  return (
+    <div>
+      <Button size="sm" variant="ghost" className={castStyles.convert}
+        disabled={command.blocked || pool.current < 1 || recovery.restores < 1}
+        onClick={() => void command.submit(build(sheet), { describe, current: describe, rebuild: build, optimistic: true })}>
+        {label}
+      </Button>
+      <CommandNote command={command} />
+    </div>
+  );
 }
 
 const slotName = ({ kind, slotLevel }: PcPoolView) => kind === "pact" ? "Pact Magic slot" : `level ${slotLevel} slot`;
