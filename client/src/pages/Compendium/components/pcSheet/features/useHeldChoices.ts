@@ -1,20 +1,41 @@
 import { useMemo, useState } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
-import { isPcOriginKind } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { pcAdoptsHeld, pcAskedAnswers, pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { isPcOriginKind, isPcOriginText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcBranchChoice, pcAdoptsHeld, pcAskedAnswers, pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcChoiceBranch } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcExpertiseOffers, pcExpertiseSkills } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcAbilityAward } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { pcHasBranchEffects } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { paladinOf } from "shared/domain/encounters/dnd5e/pcPaladin/traits.js";
 import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { wizardFeature } from "shared/domain/encounters/dnd5e/pcWizard/features.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { acquireItemId, isCastingAbilityChoice, NO_ANSWERS, type AcquireAnswers, type AcquireItem, type AcquireNode, type SlotTableView } from "./acquireDraft.js";
 import { choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import { useAcquirePreview } from "./useAcquirePreview.js";
+
+/**
+ * Whether this feature's package answer is owned by a dedicated Play control that also tracks play state
+ * (Transmuter's Stone lending/crumbling, Noble Genies Aura element), so Features must not offer a second editor
+ * that can disagree with Play.
+ */
+export function hasOwnSheetControl(build: PcBuild, feature: PcFeature, option: PcCatalogOptionDetail | undefined): boolean {
+  if (!option) return false;
+  if (option.metadata.wizardRule === "stone" && build.classes.some(entry => wizardFeature(build, entry, "stone")?.id === feature.id)) return true;
+  if (option.metadata.paladin === "shielding" && paladinOf(build)?.traits.shielding?.id === feature.id) return true;
+  return false;
+}
+
+/** The catalog option whose choices Features may edit for this held feature, or undefined when Build or Play owns them. */
+export function editableFeatureOption(
+  build: PcBuild, feature: PcFeature, option: PcCatalogOptionDetail | undefined,
+): PcCatalogOptionDetail | undefined {
+  return !option || isPcOriginText(build, feature) || hasOwnSheetControl(build, feature, option) ? undefined : option;
+}
 
 /** A feature's choices as Features offers them: an Expertise choice lists the skills the character is proficient in, as at a stop (N2), and what it holds already (F3-R2). */
 export function eligibleChoices(definitions: readonly PcCatalogChoice[], build: PcBuild, feature: PcFeature): PcCatalogChoice[] {
@@ -95,11 +116,12 @@ export const followerError = (node: AcquireNode, choice: PcCatalogChoice) => `${
  * feature editor: reached by the character's class and total level, a package's question first, and a changed answer
  * acquired by the same plan the Level stops send, so its spells, uses and payments are replaced in the one save (12-R4, R5).
  */
-export function useHeldChoices(feature: PcFeature, option: PcCatalogOptionDetail | undefined): HeldChoices {
+export function useHeldChoices(feature: PcFeature, rawOption: PcCatalogOptionDetail | undefined): HeldChoices {
   const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const [answers, setAnswers] = useState<AcquireAnswers>(NO_ANSWERS);
   const [rawDrafts, setRawDrafts] = useState<ChoiceDrafts>();
+  const option = editableFeatureOption(sheet.build, feature, rawOption);
   const legacy = option !== undefined && isPcOriginKind(option.kind);
   const optionId = legacy ? undefined : option?.id;
   const item = useMemo<AcquireItem[]>(() => optionId === undefined ? [] : [{
@@ -140,9 +162,9 @@ export function useHeldChoices(feature: PcFeature, option: PcCatalogOptionDetail
           && request.selections?.some(answer => answer.key === choice.key || (choice.branch && answer.key === `branch.${choice.branch.groupId}`)));
       };
       const requests = preview.requests.filter((request, at) => request.keys.length > 0 || casts(request, at) || adopts(request, at)
-        // A follower's own answer must change even if its new branch grants nothing. Perfected Armor
-        // drops the former model's counter when Dreadnaught replaces Guardian or Infiltrator.
-        || (request.featureId !== undefined && request.featureId !== feature.id && request.selections?.some(answer => answer.key === "branch.armor-model"))
+        // A changed package answer must reach the server even when the new alternative adds no plan lines, so displaced
+        // counters, traits, spells and followers (Perfected Armor, Lunar Empowerment) are reconciled in the same save.
+        || Boolean(request.selections?.some(answer => isPcBranchChoice(answer.key)))
         // So does an effect of an answer that no line names.
         || (option?.id === request.optionId && request.selections !== undefined && pcHasBranchEffects(option)));
       // A changed ability award is confirmed whole: the server releases the old award before it judges the new one, so a point

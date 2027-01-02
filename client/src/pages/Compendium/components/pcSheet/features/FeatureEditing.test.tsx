@@ -712,3 +712,205 @@ describe("a held ability award changed to overlap its old distribution (12-R7)",
     expectWhole(recorder.saves[0].acquire);
   });
 });
+
+describe("package-only features and features controlled on Play (SL-W2)", () => {
+  const CLASS_ID = nerisVoss.build.classes[0].id;
+  const phases = [
+    { id: "full-moon", label: "Full Moon", textOnly: true as const },
+    { id: "new-moon", label: "New Moon", textOnly: true as const },
+    { id: "crescent-moon", label: "Crescent Moon", textOnly: true as const },
+  ];
+  const bareEmbodiment: PcCatalogOptionDetail = {
+    id: 1910, kind: "subclassFeature", name: "Moon Phase", source: "IRONVALE", origin: "homebrew", level: 1,
+    sections: [{ text: "Choose a phase." }], references: [], choices: [],
+    metadata: { groups: [{ id: "lunar-phase", label: "Choose your lunar phase", alternatives: phases }] },
+  };
+  const empowerment: PcCatalogOptionDetail = {
+    id: 1911, kind: "subclassFeature", name: "Moon Power", source: "IRONVALE", origin: "homebrew", level: 14,
+    sections: [{ text: "Follows Moon Phase." }], references: [{ relation: "mention", option: bareEmbodiment }], choices: [],
+    metadata: {
+      groups: [{ id: "lunar-phase", label: "Choose your lunar phase", alternatives: [
+        { id: "full-moon", label: "Full Moon", textOnly: true },
+        { id: "new-moon", label: "New Moon", textOnly: true },
+        { id: "crescent-moon", label: "Crescent Moon" },
+      ] }],
+      defenses: [
+        { category: "resistances", value: "necrotic", branch: { groupId: "lunar-phase", alternativeId: "crescent-moon" } },
+        { category: "resistances", value: "radiant", branch: { groupId: "lunar-phase", alternativeId: "crescent-moon" } },
+      ],
+    },
+  };
+  const embodiment: PcCatalogOptionDetail = { ...bareEmbodiment, references: [{ relation: "mention", option: empowerment }] };
+  const EMB_ID = "feature-moon-phase" as PcFeatureId;
+  const EMP_ID = "feature-moon-power" as PcFeatureId;
+  const phaseChoice = (id: string, label: string): PcFeatureChoice => ({ key: "branch.lunar-phase", selections: [{ key: id, label }] });
+
+  const lunarSheet = (phase: "full-moon" | "crescent-moon", editBuild = true): PcSheet => {
+    const label = phase === "full-moon" ? "Full Moon" : "Crescent Moon";
+    const sheet = reprojectSheet(nerisVoss, {
+      build: {
+        ...nerisVoss.build,
+        classes: [{ ...nerisVoss.build.classes[0], level: 14 }],
+        startingClassId: CLASS_ID,
+        levels: Array.from({ length: 14 }, (_, index) => ({ level: index + 1, classId: CLASS_ID, spells: [] })),
+        features: [
+          { id: EMB_ID, name: embodiment.name, source: { name: embodiment.name, catalogId: embodiment.id }, category: "subclass", classId: CLASS_ID, level: 1, choices: [phaseChoice(phase, label)], paragraphs: [] },
+          {
+            id: EMP_ID, name: empowerment.name,
+            source: {
+              name: empowerment.name, catalogId: empowerment.id,
+              ...(phase === "crescent-moon" ? { applied: [
+                'trait.{"kind":"defense","category":"resistances","value":"necrotic","branch":{"groupId":"lunar-phase","alternativeId":"crescent-moon"}}',
+                'trait.{"kind":"defense","category":"resistances","value":"radiant","branch":{"groupId":"lunar-phase","alternativeId":"crescent-moon"}}',
+              ] } : {}),
+            },
+            category: "subclass", classId: CLASS_ID, level: 14, choices: [phaseChoice(phase, label)], paragraphs: [],
+          },
+        ],
+        pools: [],
+        spellSources: [],
+        attacks: [],
+      },
+      entity: phase === "crescent-moon" ? { ...nerisVoss.entity, resistances: [{ damageType: "necrotic" }, { damageType: "radiant" }] } : nerisVoss.entity,
+    });
+    return editBuild ? sheet : { ...sheet, context: { ...sheet.context, capabilities: { ...sheet.context.capabilities, editBuild: false } } };
+  };
+
+  test("a package-only feature offers Edit choices and updates its follower both ways in one save", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options: [embodiment, empowerment] });
+    const { recorder, unmount } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={EMB_ID} /></PcCatalogAdapterContext.Provider>,
+      { sheet: lunarSheet("full-moon") },
+    );
+    await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    const form = within(await screen.findByRole("form", { name: "Edit choices for Moon Phase" }));
+    await user.click(form.getByRole("button", { name: "Crescent Moon" }));
+    await user.click(form.getByRole("button", { name: "Save choices" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.features.find(entry => entry.id === EMB_ID)?.choices).toEqual([phaseChoice("crescent-moon", "Crescent Moon")]);
+    expect(recorder.saves[0].acquire?.find(request => request.featureId === EMP_ID)).toMatchObject({
+      optionId: empowerment.id,
+      selections: [phaseChoice("crescent-moon", "Crescent Moon")],
+      keys: expect.arrayContaining([expect.stringContaining("necrotic"), expect.stringContaining("radiant")]),
+    });
+    unmount();
+
+    // Switching back from Crescent Moon to Full Moon sends the follower's branch change even with no new lines, so resistances drop.
+    const second = renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={EMB_ID} /></PcCatalogAdapterContext.Provider>,
+      { sheet: lunarSheet("crescent-moon") },
+    );
+    await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+    const back = within(await screen.findByRole("form", { name: "Edit choices for Moon Phase" }));
+    await user.click(back.getByRole("button", { name: "Full Moon" }));
+    await user.click(back.getByRole("button", { name: "Save choices" }));
+    await waitFor(() => expect(second.recorder.saves).toHaveLength(1));
+    expect(second.recorder.saves[0].build.features.find(entry => entry.id === EMB_ID)?.choices).toEqual([phaseChoice("full-moon", "Full Moon")]);
+    expect(second.recorder.saves[0].acquire?.find(request => request.featureId === EMP_ID)).toMatchObject({
+      optionId: empowerment.id,
+      keys: [],
+      selections: [phaseChoice("full-moon", "Full Moon")],
+    });
+  });
+
+  test("Edit feature asks the same package question, and a viewer without editBuild gets neither button", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options: [embodiment, empowerment] });
+    const { recorder, unmount } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={EMB_ID} /></PcCatalogAdapterContext.Provider>,
+      { sheet: lunarSheet("full-moon") },
+    );
+    const dialog = await open(user);
+    await user.click(await dialog.findByRole("button", { name: "Edit choices" }));
+    await user.click(dialog.getByRole("button", { name: "New Moon" }));
+    await user.click(dialog.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.features.find(entry => entry.id === EMB_ID)?.choices).toEqual([phaseChoice("new-moon", "New Moon")]);
+    expect(recorder.saves[0].acquire?.find(request => request.featureId === EMP_ID)).toMatchObject({
+      optionId: empowerment.id,
+      keys: [],
+      selections: [phaseChoice("new-moon", "New Moon")],
+    });
+    unmount();
+
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={EMB_ID} /></PcCatalogAdapterContext.Provider>,
+      { sheet: lunarSheet("full-moon", false) },
+    );
+    expect(screen.queryByRole("button", { name: "Edit choices" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit feature" })).toBeNull();
+  });
+
+  test("features with their own Play control omit Edit choices and Choices in Edit feature, while PHB Stone keeps them", async () => {
+    const user = userEvent.setup();
+    const stoneAlternatives = [{ id: "darkvision", label: "Darkvision", textOnly: true as const }, { id: "not-carried", label: "Not carried", textOnly: true as const }];
+    const auStone: PcCatalogOptionDetail = {
+      id: 1920, kind: "subclassFeature", name: "Transmuter's Stone", source: "AU", origin: "imported", level: 3,
+      sections: [{ text: "Stone." }], references: [], choices: [],
+      metadata: { wizardRule: "stone", groups: [{ id: "stone-benefit", label: "Stone benefit", alternatives: stoneAlternatives }] },
+    };
+    const phbStone: PcCatalogOptionDetail = {
+      id: 1921, kind: "subclassFeature", name: "Transmuter's Stone", source: "PHB", origin: "imported", level: 6,
+      sections: [{ text: "Stone." }], references: [], choices: [],
+      metadata: { groups: [{ id: "stone-benefit", label: "Stone benefit", alternatives: stoneAlternatives }] },
+    };
+    const shielding: PcCatalogOptionDetail = {
+      id: 1922, kind: "subclassFeature", name: "Aura of Elemental Shielding", source: "FRHoF", origin: "imported", level: 7,
+      sections: [{ text: "Aura." }], references: [], choices: [],
+      metadata: { paladin: "shielding", groups: [{ id: "elemental-shielding", label: "Element", alternatives: [{ id: "fire", label: "Fire", textOnly: true }] }] },
+    };
+    const catalog = createFakeCatalog({ options: [auStone, phbStone, shielding] });
+    const AU_ID = "feature-au-stone" as PcFeatureId;
+    const PHB_ID = "feature-phb-stone" as PcFeatureId;
+    const AURA_ID = "feature-aura-shielding" as PcFeatureId;
+
+    // AU Transmuter's Stone owned by a Wizard class: Play's Wizard panel owns it.
+    const wizardSheet = reprojectSheet(nerisVoss, { build: {
+      ...nerisVoss.build,
+      classes: [{
+        ...nerisVoss.build.classes[0], level: 6,
+        origin: { ...nerisVoss.build.classes[0].origin, name: "Wizard", applied: ["effect.wizard=wizard"] },
+        subclass: { name: "Transmuter", choices: [], applied: ["effect.wizard=transmuter"] },
+      }],
+      features: [
+        { id: AU_ID, name: auStone.name, source: { name: auStone.name, book: "AU", catalogId: auStone.id, applied: ["effect.wizard=stone"] }, category: "subclass", classId: CLASS_ID, level: 3, choices: [], paragraphs: [] },
+        { id: PHB_ID, name: phbStone.name, source: { name: phbStone.name, book: "PHB", catalogId: phbStone.id }, category: "subclass", classId: CLASS_ID, level: 6, choices: [], paragraphs: [] },
+      ],
+    } });
+    const first = renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={AU_ID} /></PcCatalogAdapterContext.Provider>,
+      { sheet: wizardSheet },
+    );
+    await screen.findByRole("button", { name: "Edit feature" });
+    expect(screen.queryByRole("button", { name: "Edit choices" })).toBeNull();
+    const auDialog = await open(user);
+    expect(auDialog.queryByRole("button", { name: "Edit choices" })).toBeNull();
+    first.unmount();
+
+    // PHB Transmuter's Stone has no Play control, so Edit choices is offered.
+    const second = renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={PHB_ID} /></PcCatalogAdapterContext.Provider>,
+      { sheet: wizardSheet },
+    );
+    expect(await screen.findByRole("button", { name: "Edit choices" })).toBeVisible();
+    second.unmount();
+
+    // Aura of Elemental Shielding owned by a Paladin class: Play's Paladin Aura panel owns it.
+    const paladinSheet = reprojectSheet(nerisVoss, { build: {
+      ...nerisVoss.build,
+      classes: [{ ...nerisVoss.build.classes[0], level: 7, origin: { ...nerisVoss.build.classes[0].origin, name: "Paladin", applied: ["effect.paladin=paladin"] }, subclass: { name: "Oath of the Noble Genies", choices: [], applied: ["effect.paladin=genies"] } }],
+      features: [
+        { id: AURA_ID, name: shielding.name, source: { name: shielding.name, book: "FRHoF", catalogId: shielding.id, applied: ["effect.paladin=shielding"] }, category: "subclass", classId: CLASS_ID, level: 7, choices: [], paragraphs: [] },
+      ],
+    } });
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={AURA_ID} /></PcCatalogAdapterContext.Provider>,
+      { sheet: paladinSheet },
+    );
+    await screen.findByRole("button", { name: "Edit feature" });
+    expect(screen.queryByRole("button", { name: "Edit choices" })).toBeNull();
+    const auraDialog = await open(user);
+    expect(auraDialog.queryByRole("button", { name: "Edit choices" })).toBeNull();
+  });
+});

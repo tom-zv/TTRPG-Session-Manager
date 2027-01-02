@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
-import { isPcOriginText, pcTrainingOwnerIds } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcTrainingOwnerIds } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { withoutRetiredPools } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcCopyOwner, pcHeirOptionIds } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -22,7 +22,7 @@ import { useHeldVitals } from "./useHeldVitals.js";
 import { ChoiceFields } from "./ChoiceFields.js";
 import { FollowerChoices } from "./FollowerChoices.js";
 import { PcFeatureEditor } from "./PcFeatureEditor.js";
-import { eligibleChoices, useHeldChoices } from "./useHeldChoices.js";
+import { editableFeatureOption, useHeldChoices } from "./useHeldChoices.js";
 import { applyUses, featureManualPools, poolScaling, poolSharers } from "./featureUses.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
 import styles from "./FeaturesTab.module.css";
@@ -264,10 +264,9 @@ export function useFeatureEditing(feature: PcFeature, onRemoved: () => void): Fe
   const triggerRef = useRef<HTMLButtonElement>(null);
   const editable = context.capabilities.editBuild && sheet.build.features.some(entry => entry.id === feature.id);
   const option = catalog?.useDetail(editable ? feature.source.catalogId ?? null : null);
+  const editableOption = editable && option?.status === "ready" ? editableFeatureOption(sheet.build, feature, option.data) : undefined;
+  const held = useHeldChoices(feature, editableOption);
   if (!editable) return {};
-  // The text of the species or background asks nothing: those choices are the origin's own, answered in Build.
-  const originText = isPcOriginText(sheet.build, feature);
-  const definitions = option?.status === "ready" && !originText ? eligibleChoices(option.data?.choices ?? [], sheet.build, feature) : [];
 
   const close = () => setEditing(null);
   const openSection = (section: NonNullable<Editing>, event: MouseEvent<HTMLButtonElement>) => {
@@ -277,7 +276,7 @@ export function useFeatureEditing(feature: PcFeature, onRemoved: () => void): Fe
   // Generated pools (slots, Hit Dice) are configured by the class.
   return {
     edit: <Button size="sm" className={styles.featureControl} onClick={event => openSection("details", event)}>Edit feature</Button>,
-    choices: definitions.length > 0 && (
+    choices: held.definitions.length > 0 && (
       <Button size="sm" variant="ghost" className={styles.featureControl} onClick={event => openSection("choices", event)}>Edit choices</Button>
     ),
     uses: feature.poolIds?.some(isPcManualPoolId) && (
@@ -286,7 +285,7 @@ export function useFeatureEditing(feature: PcFeature, onRemoved: () => void): Fe
       </Button>
     ),
     panel: editing === "details" ? (
-      <PcFeatureEditor feature={feature} definitions={definitions} owner={option?.status === "ready" && !originText ? option.data : undefined} onClose={close} returnFocusRef={triggerRef}
+      <PcFeatureEditor feature={feature} owner={editableOption} onClose={close} returnFocusRef={triggerRef}
         renderFeedback={save => <SaveFeedback save={save} />}
         removal={<RemoveSection feature={feature} onRemoved={onRemoved} />} />
     ) : editing && (

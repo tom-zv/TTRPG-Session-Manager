@@ -189,7 +189,7 @@ export const sorcerer: ClassUses = {
     spend("strength-of-the-grave", "Strength of the Grave", "strength-of-the-grave", undefined, "At 0 HP from a noncritical hit or other damage except Radiant. Spend only on a successful Charisma save against 5 plus damage and stay at 1 HP."),
   ],
   "subclassFeature:waxing and waning|sorcerer|phb|lunar|dsotdq|6|dsotdq": [
-    spend("waxing-and-waning", "Waxing and Waning", "sorcery-points", "bonus action", "Switch lunar phases. Change the phase separately on the sheet."),
+    spend("waxing-and-waning", "Waxing and Waning", "sorcery-points", "bonus action", "Switch lunar phases. Change the phase in Features › Lunar Embodiment."),
   ],
 
   "subclassFeature:telepathic speech|sorcerer|xphb|aberrant|xphb|3|xphb": telepathy(),

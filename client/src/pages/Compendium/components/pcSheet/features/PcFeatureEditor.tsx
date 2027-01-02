@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSectionInput } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogOptionDetail, PcCatalogSectionInput } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeature, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { importedAsWords } from "shared/domain/dnd5e/richText.js";
 import { pcIsAcquiredText, pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
@@ -64,11 +64,9 @@ type UsesDraft = { poolId?: PcManualPoolId; label?: string; opening?: ResourceCo
 
 type PcFeatureEditorProps = {
   feature: PcFeature;
-  /** The linked option's choices; empty while there is nothing to choose. */
-  definitions: PcCatalogChoice[];
   /**
-   * The linked option the choices are on: its outright grants are left out of progression picks (`ChoiceFields`' `owner`), and
-   * its plan raises a changed training answer's new picks (`trainingAcquire`, 02-R13).
+   * The linked option whose choices are editable here: `useHeldChoices` derives its questions, its outright grants
+   * are left out of progression picks (`ChoiceFields`' `owner`), and its plan raises changed answers (`02-R13`).
    */
   owner?: PcCatalogOptionDetail;
   renderFeedback: (save: BuildSave) => ReactNode;
@@ -82,7 +80,7 @@ type PcFeatureEditorProps = {
  * change. Only fields changed since opening are written onto the latest feature, so its ID, catalog link,
  * untouched choices, pools, spells and attacks stay as they are.
  */
-export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, removal, onClose, returnFocusRef }: PcFeatureEditorProps) {
+export function PcFeatureEditor({ feature, owner, renderFeedback, removal, onClose, returnFocusRef }: PcFeatureEditorProps) {
   const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const save = useBuildSave();
@@ -259,7 +257,7 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
         onSubmit={() => void submit()}
         discard={discard}
       >
-        {(choosing || definitions.length > 0 || held.definitions.length > 0) && (
+        {(choosing || held.definitions.length > 0) && (
           <fieldset className={styles.group}>
             <legend>Choices</legend>
             {choosing ? (
