@@ -1017,12 +1017,15 @@ describe("Compendium drift (design §2 step 8)", () => {
     expect(runs[0]).toEqual({ kind: "refreshOrigin", originRef: `class:${RUNE_IDS.classId}`, expected: { build: 5 } });
   });
 
-  test("a class update offers the features it lacks, and no Ability Score Improvement, which Build asks for", async () => {
+  test.each([
+    ["no Ability Score Improvement feature, which Build asks for", "classFeature", 0],
+    ["an Ability Score Improvement feat it grants outright", "feat", 1],
+  ] as const)("a class update offers the features it lacks, and %s", async (_which, kind, offered) => {
     const user = userEvent.setup();
-    const added = (id: number, name: string) => catalogOption({ id, kind: "classFeature", name, source: "HB", origin: "homebrew", level: 3 });
-    const grown = [added(991, "Ability Score Improvement"), added(992, "Rune Sense")];
+    const added = (id: number, name: string, of: "classFeature" | "feat" = "classFeature") => catalogOption({ id, kind: of, name, source: "HB", origin: "homebrew", level: 3 });
+    const grown = [added(991, "Ability Score Improvement", kind), added(992, "Rune Sense")];
     const catalog = createFakeCatalog({ options: [
-      { ...changedRuneguard, references: [...changedRuneguard.references, ...grown.map(option => ({ relation: "progression" as const, option, level: 3 }))] },
+      { ...changedRuneguard, references: [...changedRuneguard.references, ...grown.map(option => ({ relation: option.kind === "feat" ? "grant" as const : "progression" as const, option, level: 3 }))] },
       ...runeguardCatalog().slice(1), ...grown,
     ] });
     renderSheet(
@@ -1032,7 +1035,7 @@ describe("Compendium drift (design §2 step 8)", () => {
     await user.click(screen.getByRole("button", { name: "Review update" }));
     const also = within(await screen.findByRole("group", { name: "Also add" }));
     expect(also.getByRole("checkbox", { name: "Rune Sense" })).toBeChecked();
-    expect(also.queryByRole("checkbox", { name: "Ability Score Improvement" })).toBeNull();
+    expect(also.queryAllByRole("checkbox", { name: "Ability Score Improvement" })).toHaveLength(offered);
   });
 
   test("after an update the review names the answers it dropped, though the class no longer drifts", async () => {

@@ -295,8 +295,8 @@ function RulesText({ label, paragraphs }: { label: string; paragraphs: string[] 
   );
 }
 
-/** A class's Ability Score Improvement is answered by the feat taken at its level, in Build. Adding its line would give nothing. */
-const isImprovement = ({ apply, label }: PcAcquireLine) => apply?.kind === "feature" && /^ability score improvement$/i.test(label);
+/** A class's Ability Score Improvement is answered by the feat taken at its level, in Build. Adding its line would give nothing. A feat of that name is a real grant. */
+const isImprovement = ({ apply, label }: PcAcquireLine) => apply?.kind === "feature" && apply.optionKind === "classFeature" && /^ability score improvement$/i.test(label);
 
 /**
  * The sheet's build as the update of `ref` leaves it, and the lines it could also add. `read`: the other options its plan
