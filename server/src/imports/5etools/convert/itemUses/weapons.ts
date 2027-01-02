@@ -68,7 +68,7 @@ export const weapons: ItemUses = {
       steps: [held], effect: { duration: next("source", "start"), conditions: [{ name: "invisible" }], ...remind("Ends early when you attack, cast a spell or deal damage.") } }),
   ],
 
-  "named:staff of striking|xdmg": [use("Force", { ...charges(1), note: `${meleeHit} Up to 3 charges, each for its own use.`, steps: [always(target, damage("always", dice(1, 6), "force"))] })],
+  "named:staff of striking|xdmg": charged("Force", 6, "force", meleeHit),
   "named:staff of swarming insects|xdmg": [use("Insect Cloud", { ...action, ...charges(1), ...runs(minutes(10), "30-foot Emanation is Heavily Obscured for others. A strong wind disperses it and ends the effect.") })],
   "named:staff of the adder|xdmg": [use("Snake head", { ...bonusAction, attack: "wis", steps: [held, on(["action"], attack("melee", damage("landed", dice(1, 6), "piercing"), damage("landed", dice(3, 6), "poison")))],
     effect: lasts(minutes(1), "One attack of your Attack action with the head, reach 5 feet. AC 15, HP 20, immune to Poison and Psychic. At 0 HP the staff is destroyed. Reverting by Bonus Action restores its HP.") })],

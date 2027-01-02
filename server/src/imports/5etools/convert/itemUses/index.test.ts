@@ -96,6 +96,7 @@ describe.skipIf(!existsSync(join(data, "items.json")))("the reviewed uses and sp
     ["named:blood fury tattoo|tce", 10, { "Bloodthirsty Strike": 1, "Retaliate": 1 }],
     ["named:crown of the wrath bringer|bgg", undefined, { "Wrath with a d6": "free", "Wrath with a d8": "free", "Wrath with a d10": "free", "Wrath with a d12": "free" }, { fear: "perRest" }],
     ["named:devlin's staff of striking|toa", 10, { "Force": 1, "Force with 2 charges": 2, "Force with 3 charges": 3 }],
+    ["named:staff of striking|xdmg", 10, { "Force": 1, "Force with 2 charges": 2, "Force with 3 charges": 3 }],
     ["named:eldritch staff|wbtw", 10, { "Lightning": 1, "Lightning with 2 charges": 2, "Lightning with 3 charges": 3, "Eldritch Escape": 3 }],
     ["named:fulminating treatise|tce", 3, { "Fulminate": 1, "Swap a prepared spell": 1 }],
     ["named:gauntlets of rage|coa", undefined, { "Fury": "free", "Fury Strike": "free" }],
