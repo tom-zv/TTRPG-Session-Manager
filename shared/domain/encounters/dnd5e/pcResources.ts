@@ -57,7 +57,8 @@ import { finishMonkBrew } from "./pcMonk/brewing.js";
 import { recoverWornItemUses } from "./pcWornItemUses.js";
 import { pcMonk } from "./pcMonk/grants.js";
 import { PC_CREATED_SLOT_LIMIT, pcCreatedSlots, pcSlotConversion, pcSlotPoolId } from "./pcSlotConversion.js";
-import { calculatePcCommandSheet, calculatePcPlaySheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcFollowPreparation, pcPoolSpent, pcPoolUsed, pcRestingPools, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
+import { poolTableEnded } from "./pcClassRules.js";
+import { calculatePcCommandSheet, calculatePcPlaySheet, hasPcConditionExpired, isPcInteger, pcActiveRecovery, pcConditionExpiry, pcFollowPreparation, pcPoolSpent, pcPoolUsed, pcRestingPools, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
 import { afterFormCommand, restDruid } from "./pcDruid/recovery.js";
 import { afterDruidCast } from "./pcDruid/calls.js";
 import { planDruid } from "./pcDruid/commands.js";
@@ -583,6 +584,15 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
   if (choices.size > 0) return conflict("resource", "A recovery refers to an unavailable pool.", "play");
   // The uses of a counter the lineage set aside come back as they would on the sheet.
   if (benefits.kind === "long") for (const { poolId } of pcRestingPools(build)) delete spent[poolId];
+  // A table counter that ran out at a higher level stays in the build for Undo, so a matching full rest clears its spent count too.
+  const capacityContext = { classes: build.classes, characterLevel: sheet.calculated.level, proficiency: sheet.calculated.proficiency };
+  for (const pool of build.pools) {
+    if (spent[pool.id] === undefined || !poolTableEnded(pool, capacityContext)) continue;
+    const recovery = pcActiveRecovery(pool, build.classes, build.features);
+    if (recovery.some(rule => (rule.on === benefits.kind && rule.kind === "all") || (dawn && rule.on === "dawn"))) {
+      delete spent[pool.id];
+    }
+  }
 
   if (benefits.kind === "short" && benefits.optional) {
     const selected = new Set(benefits.optional);

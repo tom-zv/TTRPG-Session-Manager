@@ -3373,3 +3373,45 @@ test("P8B-R5: Undo of an older Bard's level 11 still drops its level spell when 
   const undo = plan({ build, entity: ENTITY, play: initialPcPlayState() }, { kind: "removeLevels", fromLevel: 11 }, new Map([[bard.id, bard]]));
   expect(undo.build.spellSources[0].spells).toEqual([fireball, bless]);
 });
+
+test("SL-W3: Undo keeps a table counter that ran out at a higher level and still drops one not yet earned", () => {
+  const lunar = option(961, "subclassFeature", "Lunar Embodiment", { level: 1, source: "DSotDQ" });
+  const endedId = "pool-lunar-embodiment" as PcManualPoolId;
+  const charEndedId = "pool-char-ended" as PcManualPoolId;
+  const delayedId = "pool-delayed" as PcManualPoolId;
+  const featureId = "feat-lunar" as PcFeatureId;
+  const pools: PcPoolDefinition[] = [
+    {
+      id: endedId, label: "Lunar Embodiment", resourceKey: "lunar-embodiment", capacity: 0,
+      source: pcCatalogOrigin(lunar), recovery: [{ on: "long", kind: "all" }],
+      scaling: { kind: "table", by: "classLevel", classId: RG, table: [1, 1, 1, 1, 1, 0] },
+    },
+    {
+      id: charEndedId, label: "Early Boon", resourceKey: "early-boon", capacity: 0,
+      source: pcCatalogOrigin(lunar), recovery: [{ on: "long", kind: "all" }],
+      scaling: { kind: "table", by: "characterLevel", table: [1, 1, 1, 1, 1, 0] },
+    },
+    {
+      id: delayedId, label: "Delayed Surge", resourceKey: "delayed-surge", capacity: 0,
+      source: pcCatalogOrigin(runeguard), recovery: [{ on: "long", kind: "all" }],
+      scaling: { kind: "table", by: "classLevel", classId: RG, table: [0, 0, 1] },
+    },
+  ];
+  const build = withClasses([{ id: RG, origin: pcBuildOrigin(runeguard), level: 7, hitDie: 12 }], {
+    pools,
+    features: [{ id: featureId, name: "Lunar Embodiment", category: "subclass", classId: RG, source: pcCatalogOrigin(lunar), choices: [], paragraphs: [], poolIds: [endedId] }],
+  });
+  const catalog = new Map([...CATALOG, [lunar.id, lunar]]);
+  const undo7 = plan({ build, entity: ENTITY, play: initialPcPlayState() }, { kind: "removeLevels", fromLevel: 7 }, catalog);
+  expect(undo7.build.pools.map(pool => pool.id)).toEqual([endedId, charEndedId, delayedId]);
+  expect(undo7.build.features.find(entry => entry.id === featureId)?.poolIds).toEqual([endedId]);
+  expect(undo7.removes.filter(row => row.what === "pool")).toEqual([]);
+
+  const undo6 = plan({ build: undo7.build, entity: ENTITY, play: initialPcPlayState() }, { kind: "removeLevels", fromLevel: 6 }, catalog);
+  expect(undo6.build.pools.map(pool => pool.id)).toEqual([endedId, charEndedId, delayedId]);
+  expect(calculatePcSheet(ENTITY, undo6.build, initialPcPlayState()).pools.find(pool => pool.id === endedId)).toMatchObject({ capacity: 1, current: 1 });
+
+  const undo3 = plan({ build: undo6.build, entity: ENTITY, play: initialPcPlayState() }, { kind: "removeLevels", fromLevel: 3 }, catalog);
+  expect(undo3.build.pools.map(pool => pool.id)).toEqual([endedId, charEndedId]);
+  expect(undo3.removes.filter(row => row.what === "pool")).toMatchObject([{ id: delayedId }]);
+});

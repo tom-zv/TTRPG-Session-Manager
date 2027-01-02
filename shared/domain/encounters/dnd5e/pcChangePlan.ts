@@ -31,7 +31,7 @@ import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTraining
 import { pcClassPreparations } from "./pcClassPreparations.js";
 import { volumePage, wizardVolumeBuild, wizardVolumePlay } from "./pcWizard/volumes.js";
 import { isPcMysticArcanumChoiceMark, pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.js";
-import { poolClasses, poolClassUses } from "./pcClassRules.js";
+import { poolClassEarned, poolClasses, tableEarned } from "./pcClassRules.js";
 import { deathKnight } from "./pcPaladin/traits.js";
 import { asiFeatId, asiFeatLevel, PC_OUTSIDE_PREFIX, pcLevelsCoveredBy, pcTotalLevel, pcUncoveredLevels } from "./pcLevels.js";
 import { pcFeatureMasteryThroughLevel, pcHeldMasteries, pcMasteryMark, pcMasteryPicks } from "./pcMastery.js";
@@ -275,7 +275,7 @@ function planChange(
       for (const pool of build.pools) {
         const { scaling } = pool;
         if (pool.resourceKey !== undefined && scaling?.kind === "table" && scaling.by === "characterLevel"
-          && (total === 0 || scaling.table[Math.min(total, scaling.table.length) - 1] === 0)) draft.gonePools.add(pool.id);
+          && (total === 0 || !tableEarned(scaling.table, total))) draft.gonePools.add(pool.id);
       }
       break;
     }
@@ -291,7 +291,7 @@ function planChange(
       // The class that gains the level can give the first use of a pool both share.
       for (const pool of build.pools) {
         const from = poolClasses(pool.scaling);
-        if (from.length > 1 && poolClassUses(from, draft.classes) > 0) draft.gonePools.delete(pool.id);
+        if (from.length > 1 && poolClassEarned(from, draft.classes)) draft.gonePools.delete(pool.id);
       }
       // The hit points were rolled on the old class's die: the stop asks for them again.
       const left = loseHitPoints(draft, records, [record]);
@@ -617,12 +617,13 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   }
   draft.classes = draft.classes.map(candidate => candidate.id === classId ? lowered : candidate);
 
-  // A use whose table starts above the new level, as the acquire plan leaves it out until then. One shared across classes
-  // stays while another of them still gives a use.
+  // A use whose table starts above the new level, as the acquire plan leaves it out until then. One whose table
+  // already earned a use and later ends in 0 stays in the build; one shared across classes stays while any of them
+  // has reached its first use.
   for (const pool of draft.input.build.pools) {
     const { scaling } = pool;
     const from = poolClasses(scaling);
-    if (pool.resourceKey !== undefined && from.some(row => row.classId === classId) && poolClassUses(from, draft.classes) === 0) draft.gonePools.add(pool.id);
+    if (pool.resourceKey !== undefined && from.some(row => row.classId === classId) && !poolClassEarned(from, draft.classes)) draft.gonePools.add(pool.id);
   }
 }
 

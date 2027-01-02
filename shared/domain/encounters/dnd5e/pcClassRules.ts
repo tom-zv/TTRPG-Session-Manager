@@ -223,6 +223,43 @@ export const poolIsOf = (scaling: NonNullable<PcPoolDefinition["scaling"]>, clas
 export const poolClassUses = (from: readonly PcPoolSharer[], classes: PcBuild["classes"]): number =>
   Math.max(0, ...from.map(({ classId, table }) => atLevel(table, classes.find(entry => entry.id === classId)?.level ?? 0) ?? 0));
 
+/** The first level at which a level table grants a use, or undefined if every entry is 0. */
+export function tableFirstUseLevel(table: readonly number[]): number | undefined {
+  const at = table.findIndex(count => count > 0);
+  return at < 0 ? undefined : at + 1;
+}
+
+/** Whether a level has reached the first level at which a table grants a use (including after the table later drops to 0). */
+export function tableEarned(table: readonly number[], level: number): boolean {
+  const first = tableFirstUseLevel(table);
+  return first !== undefined && level >= first;
+}
+
+/** Whether any of the pool's classes has reached a level where its table has earned a use (including after the table ends in 0). */
+export const poolClassEarned = (from: readonly PcPoolSharer[], classes: PcBuild["classes"]): boolean =>
+  from.some(({ classId, table }) => tableEarned(table, classes.find(entry => entry.id === classId)?.level ?? 0));
+
+/**
+ * Whether a table-scaled pool has already earned uses at an earlier level and now gives 0 (and is neither unlimited nor
+ * lifted above 0 by a class-level bonus). Manual counters, fixed-0 counters, formula counters at 0 and unreached tables
+ * return false.
+ */
+export function poolTableEnded(
+  pool: Pick<PcPoolDefinition, "capacity" | "scaling">,
+  context: Pick<PcCapacityContext, "classes" | "characterLevel" | "proficiency">,
+): boolean {
+  const { scaling } = pool;
+  if (scaling?.kind !== "table" || poolUnlimited(pool, context)) return false;
+  const classLevel = context.classes.find(entry => entry.id === scaling.classId)?.level ?? 0;
+  const bonus = poolLevelBonus(scaling, classLevel);
+  if (scaling.by === "classLevel") {
+    const from = poolClasses(scaling);
+    return poolClassUses(from, context.classes) + bonus <= 0 && poolClassEarned(from, context.classes);
+  }
+  const amount = scaling.by === "characterLevel" ? context.characterLevel : context.proficiency;
+  return (atLevel(scaling.table, amount) ?? 0) + bonus <= 0 && tableEarned(scaling.table, amount);
+}
+
 /** Whether the pool's level has reached the one from which its uses have no limit (`unlimitedFrom`). */
 export function poolUnlimited({ scaling }: Pick<PcPoolDefinition, "scaling">, context: Pick<PcCapacityContext, "classes" | "characterLevel">): boolean {
   if (scaling?.kind !== "table" || scaling.unlimitedFrom === undefined) return false;

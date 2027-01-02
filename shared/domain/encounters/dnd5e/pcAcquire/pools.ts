@@ -1,7 +1,7 @@
 import type { PcCatalogOptionDetail, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcOrigin, PcPoolDefinition, PcPoolId, PcPoolSharer } from "shared/DTO/pcSheets/types.js";
 import { paysFor, pcSpellResourcePool } from "../pcSpellGrants.js";
-import { hasArcaneRecovery, poolClasses, poolClassUses } from "../pcClassRules.js";
+import { hasArcaneRecovery, poolClassEarned, poolClasses, tableEarned } from "../pcClassRules.js";
 import { calculatePcSheet, initialPcPlayState } from "../pcSheet.js";
 import { CONSUMES, PC_AWARD_MARK, PC_SUBCLASS_MARK, pcWithOptionMarks, UNLINKED } from "./marks.js";
 import { pcCatalogOrigin, replaceWhere, same } from "./origins.js";
@@ -81,7 +81,7 @@ export function releaseSharedPools(previous: PcBuild, next: PcBuild): PcBuild {
     const kept = from.filter(({ classId }) => holds(classId));
     // A pool of one class is settled with that class.
     if (from.length < 2 || kept.length === from.length) return [pool];
-    if (poolClassUses(kept, next.classes) > 0) return [filledBy(pool, kept, next.classes)];
+    if (poolClassEarned(kept, next.classes)) return [filledBy(pool, kept, next.classes)];
     lost.add(pool.id);
     return [];
   });
@@ -439,7 +439,7 @@ export function keepConsumedPools(previous: PcBuild, next: PcBuild): PcBuild {
   const missing = omitted.filter(pool => {
     if (!costs.has(pool.id)) return false;
     if (isAcrossClasses(pool.scaling)) {
-      return next.classes.some(candidate => ownedByClass(next, candidate, pool)) && poolClassUses(poolClasses(pool.scaling), next.classes) > 0;
+      return next.classes.some(candidate => ownedByClass(next, candidate, pool)) && poolClassEarned(poolClasses(pool.scaling), next.classes);
     }
     const entry = next.classes.find(candidate => candidate.id === pool.scaling?.classId);
     const owner = pool.source.catalogId;
@@ -447,7 +447,7 @@ export function keepConsumedPools(previous: PcBuild, next: PcBuild): PcBuild {
     const { scaling } = pool;
     if (scaling?.kind !== "table") return true;
     const level = scaling.by === "classLevel" ? entry?.level : next.classes.reduce((sum, candidate) => sum + candidate.level, 0);
-    return !!level && scaling.table[Math.min(level, scaling.table.length) - 1] > 0;
+    return !!level && tableEarned(scaling.table, level);
   });
   return missing.length ? { ...next, pools: [...next.pools, ...missing] } : next;
 }

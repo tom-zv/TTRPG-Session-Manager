@@ -22,7 +22,7 @@ import { pcRangerPayments } from "./pcRanger.js";
 import { pcUntrainedArmor } from "./pcArmorTraining.js";
 import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { pcPickAncestors } from "./pcAcquire/origins.js";
-import { classCasting, hasArcaneRecovery, PC_HIT_DICE, poolCapacity, poolClasses, poolNeedsClass, poolOwner, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
+import { classCasting, hasArcaneRecovery, PC_HIT_DICE, poolCapacity, poolClasses, poolNeedsClass, poolOwner, poolTableEnded, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemDefenses, itemSpeedReasons, itemSpellPools, itemSpellSources,
   pcItemWielder, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, addedWeaponAttacks, suggestedAttacks, withInfusedWeapon, withMarkedWeapons,
@@ -485,7 +485,7 @@ export function calculatePcSheet(
     };
   });
   const active = (effects.poolRules ? pcRuledPools(build, effects.poolRules) : build.pools)
-    .filter(pool => !waitingForClassLevel(pool, build.classes));
+    .filter(pool => !waitingForClassLevel(pool, build.classes) && !poolTableEnded(pool, context));
   const ruled = { ...build, pools: active };
   const { pools, effectiveCasterLevel } = buildPools(ruled, pool => poolCapacity(pool, context),
     withDrainedSlot(build, play, druidSlots(build, play, pcCreatedSlots(build, play))), items);

@@ -10,6 +10,7 @@ import {
   calculatePcModifier, calculatePcSheet, initialPcBuild, initialPcPlayState, pcAttunementLimit, pcGrantedEffects, pcJackOfAllTrades, projectPcSheet,
   reconcilePcPlayState, validatePcBuild,
 } from "./pcSheet.js";
+import { applyPcSheetCommand } from "./pcResources.js";
 import { validatePcBuildSave } from "./pcSheetValidation.js";
 import { PC_ARMOR_FORMULAS, pcChangeMark } from "./pcVitals.js";
 
@@ -975,4 +976,60 @@ test("a spell of a feature's own source takes the casting ability of the feature
   // Charisma 14 and Proficiency Bonus +2.
   expect(calculatePcSheet(entity, build(warlock.id), initialPcPlayState()).spells[0]).toMatchObject({ ability: "cha", dc: 12, attack: 4 });
   expect(calculatePcSheet(entity, build(), initialPcPlayState()).spells[0].dc).toBeUndefined();
+});
+
+test("SL-W5: an ended table counter is hidden and unspendable, while manual, fixed-0 and formula-0 counters stay visible", () => {
+  const sorcerer = pcClass("Sorcerer", 6, "full");
+  const endedId = "pool-ended" as PcManualPoolId;
+  const manualZeroId = "pool-manual-zero" as PcManualPoolId;
+  const fixedZeroId = "pool-fixed-zero" as PcManualPoolId;
+  const formulaZeroId = "pool-formula-zero" as PcManualPoolId;
+  const buildAt = (level: number): PcBuild => ({
+    ...initialPcBuild(entity),
+    classes: [{ ...sorcerer, level }],
+    levels: Array.from({ length: level }, (_, index) => ({ level: index + 1, classId: sorcerer.id, spells: [] })),
+    features: [{
+      id: "feat-lunar" as PcFeature["id"], name: "Lunar Embodiment", category: "subclass", classId: sorcerer.id,
+      source: { name: "Lunar Embodiment" }, choices: [], paragraphs: [], poolIds: [endedId],
+    }],
+    pools: [
+      {
+        id: endedId, label: "Lunar Embodiment", resourceKey: "lunar-embodiment", capacity: 0,
+        source: { name: "Lunar Embodiment" }, recovery: [{ on: "long", kind: "all" }],
+        scaling: { kind: "table", by: "classLevel", classId: sorcerer.id, table: [1, 1, 1, 1, 1, 0] },
+      },
+      { id: manualZeroId, label: "Manual Zero", capacity: 0, source: { name: "Manual" }, recovery: [{ on: "long", kind: "all" }] },
+      {
+        id: fixedZeroId, label: "Fixed Zero", capacity: 0, source: { name: "Fixed" }, recovery: [{ on: "long", kind: "all" }],
+        scaling: { kind: "fixed", amount: 0, classId: sorcerer.id },
+      },
+      {
+        id: formulaZeroId, label: "Strength Formula", capacity: 0, source: { name: "Formula" }, recovery: [{ on: "long", kind: "all" }],
+        scaling: { kind: "formula", by: "classLevel", factor: 0, ability: "str", minimum: 0, classId: sorcerer.id },
+      },
+    ],
+  });
+
+  const at6 = projectPcSheet({
+    entity, build: buildAt(6),
+    context: { campaignId: 3, authority: { kind: "persistent" }, capabilities: { editBuild: true, commands: ["spendPool", "rest"], liveActions: false } },
+  });
+  expect(validatePcBuild(at6.build)).toEqual([]);
+  const idsAt6 = at6.calculated.pools.map(pool => pool.id);
+  expect(idsAt6).not.toContain(endedId);
+  expect(idsAt6).toEqual(expect.arrayContaining([manualZeroId, fixedZeroId, formulaZeroId]));
+
+  // Spending an ended table counter is refused.
+  expect(applyPcSheetCommand(at6, { kind: "spendPool", poolId: endedId, amount: 1, expected: at6.revisions }))
+    .toMatchObject({ ok: false, issue: { kind: "conflict", reason: "resource" } });
+
+  // A long rest taken at level 6 still clears spent uses stored from level 5 so Undo returns it full.
+  const spentAt6 = { ...at6, play: { ...at6.play, spent: { [endedId]: 1 } } };
+  const rested = applyPcSheetCommand(spentAt6, { kind: "rest", rest: { kind: "long", completed: true }, expected: spentAt6.revisions });
+  expect(rested.ok).toBe(true);
+  if (rested.ok) {
+    const play = rested.change.play ?? spentAt6.play;
+    expect(play.spent[endedId]).toBeUndefined();
+    expect(calculatePcSheet(entity, buildAt(5), play).pools.find(pool => pool.id === endedId)).toMatchObject({ capacity: 1, current: 1 });
+  }
 });
